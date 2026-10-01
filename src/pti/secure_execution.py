@@ -48,6 +48,21 @@ class ExecutionContract:
     memory_mb: int = 128
     cpus: float = 0.5
     pids_limit: int = 32
+    contract_version: int = 1
+    runtime_ecosystem: str = 'NONE'
+    dependency_mode: str = 'NONE'
+    build_command: tuple[str, ...] = ()
+    build_network_policy: str = 'NONE'
+    lifecycle_policy: str = 'DISABLED'
+    credential_requirements: tuple[str, ...] = ()
+    execution_mode: str = 'ONE_SHOT'
+    host_access: str = 'EXPLICIT_READ_ONLY_INPUT'
+    privilege: str = 'UNPRIVILEGED'
+    data_sensitivity: str = 'PUBLIC'
+    environment_policy: str = 'MINIMAL_NO_SECRETS'
+    cleanup: str = 'DESTROY_CONTAINER_AND_NETWORK'
+    rollback: str = 'REMOVE_ARTIFACT_RESTORE_POINTER'
+    network_purpose: str = ''
 
     @classmethod
     def from_dict(cls, data: dict) -> ExecutionContract:
@@ -59,18 +74,49 @@ class ExecutionContract:
             if not isinstance(value.get(key), (list, tuple)):
                 raise SandboxRejected('COMMAND_AND_OUTPUT_LIST_REQUIRED')
             value[key] = tuple(value[key])
+        for key in ('build_command', 'credential_requirements'):
+            if key in value:
+                if not isinstance(value[key], (list, tuple)):
+                    raise SandboxRejected('INVALID_V2_LIST')
+                value[key] = tuple(value[key])
         try:
             spec = cls(**value)
         except TypeError as error:
             raise SandboxRejected('INCOMPLETE_EXECUTION_CONTRACT') from error
-        if spec.sandbox_backend != BACKEND or spec.runtime_type not in {'CLI', 'PYTHON'}:
+        if spec.sandbox_backend != BACKEND or spec.runtime_type not in {'CLI', 'PYTHON', 'NODE'}:
             raise SandboxRejected('UNSUPPORTED_SANDBOX_RUNTIME')
         if not isinstance(spec.sandbox_image, str) or not IMAGE.fullmatch(spec.sandbox_image):
             raise SandboxRejected('DIGEST_PINNED_IMAGE_REQUIRED')
         if not isinstance(spec.source_pin, str) or not PIN.fullmatch(spec.source_pin):
             raise SandboxRejected('PINNED_SOURCE_REQUIRED')
-        if spec.network_policy != 'NONE' or spec.working_directory != '/candidate':
+        if spec.contract_version not in (1, 2) or isinstance(spec.contract_version, bool):
+            raise SandboxRejected('UNSUPPORTED_CONTRACT_VERSION')
+        if spec.working_directory != '/candidate' or (spec.contract_version == 1 and spec.network_policy != 'NONE'):
             raise SandboxRejected('OFFLINE_FIXED_WORKDIR_REQUIRED')
+        choices = {'runtime_ecosystem': {'NONE', 'NPM'}, 'dependency_mode': {'NONE', 'LOCKED', 'UNLOCKED'},
+                   'build_network_policy': {'NONE', 'BUILD_ONLY'}, 'network_policy': {'NONE', 'PUBLIC_EGRESS'},
+                   'lifecycle_policy': {'DISABLED', 'REVIEWED_BUILD_ONLY', 'HUMAN_REVIEW', 'UNKNOWN'},
+                   'execution_mode': {'ONE_SHOT', 'EPHEMERAL_SERVICE', 'PERSISTENT_SERVICE', 'UNKNOWN'},
+                   'host_access': {'NO_HOST_ACCESS', 'EXPLICIT_READ_ONLY_INPUT', 'EXPLICIT_OUTPUT',
+                                   'SELECTED_USER_FILES', 'SENSITIVE_HOST_ACCESS', 'UNKNOWN'},
+                   'privilege': {'UNPRIVILEGED', 'ADMIN', 'UNKNOWN'},
+                   'data_sensitivity': {'PUBLIC', 'SENSITIVE', 'UNKNOWN'},
+                   'environment_policy': {'MINIMAL_NO_SECRETS'},
+                   'cleanup': {'DESTROY_CONTAINER_AND_NETWORK'},
+                   'rollback': {'REMOVE_ARTIFACT_RESTORE_POINTER'}}
+        if any(not isinstance(getattr(spec, key), str) or getattr(spec, key) not in options
+               for key, options in choices.items()):
+            raise SandboxRejected('UNSUPPORTED_RISK_POLICY_FIELD')
+        if spec.contract_version == 1 and (spec.dependency_mode != 'NONE' or spec.build_command
+                or spec.build_network_policy != 'NONE' or spec.runtime_ecosystem != 'NONE'):
+            raise SandboxRejected('V2_REQUIRED_FOR_DEPENDENCY_BUILD')
+        if (len(spec.build_command) > 24 or any(not isinstance(x, str) or not x or len(x) > 1024
+                or '\x00' in x for x in spec.build_command)
+                or len(spec.credential_requirements) > 8
+                or any(not isinstance(x, str) or not re.fullmatch(r'[A-Z][A-Z0-9_]{0,63}', x)
+                       for x in spec.credential_requirements)
+                or not isinstance(spec.network_purpose, str) or len(spec.network_purpose) > 500):
+            raise SandboxRejected('INVALID_V2_BOUNDS')
         if not 1 <= len(spec.command) <= 24 or any(not isinstance(x, str) or not x or
                 len(x) > 1024 or '\x00' in x for x in spec.command):
             raise SandboxRejected('BOUNDED_COMMAND_REQUIRED')
@@ -179,11 +225,15 @@ class DockerWSL2Backend:
         return allowed
 
     def _call(self, *args: str, timeout: float = 20, check: bool = True, binary: bool = False,
-              output_limit: int = 1_048_576):
+              output_limit: int = 1_048_576, input_bytes: bytes | None = None):
         # Tempfile capture bounds memory and prevents untrusted stdout flooding the app.
-        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr, tempfile.TemporaryFile() as stdin:
+            if input_bytes is not None:
+                stdin.write(input_bytes)
+                stdin.seek(0)
             process = subprocess.Popen([str(self.executable), '--host', ENDPOINT, *args],
-                                       env=self.env, stdout=stdout, stderr=stderr)
+                                       env=self.env, stdout=stdout, stderr=stderr,
+                                       stdin=stdin if input_bytes is not None else subprocess.DEVNULL)
             deadline = time.monotonic() + timeout
             try:
                 while process.poll() is None:
@@ -278,6 +328,13 @@ class DockerWSL2Backend:
 
     def run(self, spec: ExecutionContract, workspace: Path) -> dict:
         spec = ExecutionContract.from_dict(spec.to_dict())
+        if spec.contract_version == 2:
+            from .tiered_execution import run_tiered
+            return run_tiered(self, spec, workspace)
+        if (spec.credential_requirements or spec.execution_mode != 'ONE_SHOT'
+                or spec.host_access != 'EXPLICIT_READ_ONLY_INPUT' or spec.privilege != 'UNPRIVILEGED'
+                or spec.data_sensitivity != 'PUBLIC' or spec.lifecycle_policy != 'DISABLED'):
+            raise SandboxRejected('RISK_FIELDS_REQUIRE_V2_HUMAN_POLICY')
         base = self.root / 'state/secure_execution/runs'
         if workspace.absolute().parent != base.absolute() or workspace.resolve() != workspace.absolute():
             raise SandboxRejected('EXECUTION_WORKSPACE_OUTSIDE_ALLOWLIST')

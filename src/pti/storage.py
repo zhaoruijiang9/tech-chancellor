@@ -156,6 +156,10 @@ class Database:
                 category TEXT NOT NULL, blocker TEXT NOT NULL,
                 audited_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )""")
+            connection.execute("""CREATE TABLE IF NOT EXISTS risk_assessments (
+                implementation_id TEXT PRIMARY KEY, assessment_json TEXT NOT NULL,
+                evidence_ref TEXT NOT NULL, assessed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""")
             connection.execute("""CREATE TABLE IF NOT EXISTS canonical_candidates (
                 github_repository_id INTEGER PRIMARY KEY,
                 scan_run_id TEXT, evaluation_json TEXT NOT NULL,

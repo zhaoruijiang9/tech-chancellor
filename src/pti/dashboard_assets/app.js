@@ -94,15 +94,17 @@ function sourceInsight(item) {
   return '<section class="surface history-panel"><div class="section-head"><div><h2>来源与版本</h2><p>上游变化不会自动改动本地能力</p></div></div><dl class="clean-list"><div><dt>对应能力</dt><dd><ul>' + (linked || '<li>暂无结构化映射</li>') + '</ul></dd></div><div><dt>当前发布</dt><dd>' + esc(freshness.current_release_tag || '无发布记录') + '</dd></div><div><dt>评审时发布</dt><dd>' + esc(freshness.reviewed_release_tag || '待核对') + '</dd></div><div><dt>最近检查</dt><dd>' + esc(date(freshness.last_upstream_check)) + '</dd></div><div><dt>最近变化</dt><dd>' + esc(date(freshness.last_upstream_change)) + '</dd></div><div><dt>评审状态</dt><dd>' + esc(reviewState) + '</dd></div>' + (review.review_outcome ? '<div><dt>最新复审</dt><dd>' + esc(DELTA_LABELS[review.review_outcome] || review.review_outcome) + '</dd></div>' : '') + '</dl></section>';
 }
 
-var READINESS_LABELS = {READY_WITH_EXISTING_ADAPTER:'现有适配器可继续',NEEDS_SAFE_ADAPTER:'需要安全适配器',REQUIRES_OS_SANDBOX:'需要系统级隔离',HUMAN_GATE:'需要人工决定',NO_MEANINGFUL_DELTA:'暂无明确增益',WAITING_UPSTREAM_CHANGE:'等待上游变化',NOT_WORTH_ACTIVATING:'当前不值得激活'};
+var READINESS_LABELS = {READY_WITH_EXISTING_ADAPTER:'现有适配器可继续',NEEDS_SAFE_ADAPTER:'需要安全适配器',REQUIRES_OS_SANDBOX:'需要系统级隔离',HUMAN_GATE:'需要人工决定',NO_MEANINGFUL_DELTA:'暂无明确增益',WAITING_UPSTREAM_CHANGE:'等待上游变化',NOT_WORTH_ACTIVATING:'当前不值得激活',NEEDS_DEPENDENCY_BUILD:'需要依赖构建与来源审查',NEEDS_RUNTIME_NETWORK:'需要受控运行时联网',NEEDS_CREDENTIAL_CHANNEL:'需要凭据通道审查',NEEDS_SERVICE_LIFECYCLE:'需要服务生命周期控制',NEEDS_SENSITIVE_HOST_ACCESS:'需要敏感主机访问授权',NEEDS_TASK_ADAPTER_AND_EVALUATION:'需要任务适配与价值评估'};
 function operationInsight(item) {
   var readiness = item.activation_readiness || {}; var usage = item.capability_usage || {};
-  if (!readiness.category && !usage.consumer) return '';
+  var risk = item.risk_policy || {};
+  if (!readiness.category && !usage.consumer && risk.risk_tier == null) return '';
   var health = usage.health || {}; var result = usage.last_material_summary || {};
   var useText = usage.last_material_use_at ? '新增 ' + (result.new_count || 0) + ' 个候选，初步语义筛选 ' + (result.semantic_reviewed_count || 0) + ' 个；不代表最终采用' : '尚无有效生产使用';
   return '<section class="surface history-panel"><div class="section-head"><div><h2>调用与阻断</h2></div></div><dl class="clean-list">' +
     '<div><dt>激活准备度</dt><dd>' + esc(READINESS_LABELS[readiness.category] || readiness.category || (item.activation_state === 'USED' ? '已实际使用' : '尚未审计')) + '</dd></div>' +
     (readiness.blocker ? '<div><dt>当前阻断</dt><dd>' + esc(readiness.blocker) + '</dd></div>' : '') +
+    (risk.risk_tier == null ? '' : '<div><dt>风险分层</dt><dd>T' + esc(risk.risk_tier) + '</dd></div><div><dt>执行配置</dt><dd>' + esc(risk.execution_profile) + '</dd></div><div><dt>评估依据</dt><dd>' + esc(risk.assessment_basis) + '</dd></div><div><dt>需要的控制</dt><dd>' + esc((risk.required_controls || []).join(' · ')) + '</dd></div><div><dt>还缺什么</dt><dd>' + esc((risk.missing_controls || []).join(' · ') || '无') + '</dd></div><div><dt>人工批准</dt><dd>' + (risk.human_approval_required ? '需要' : '不需要额外授权') + '</dd></div>') +
     '<div><dt>生产使用方</dt><dd>' + esc(usage.consumer === 'RADAR_DISCOVERY' ? 'Radar 发现流程' : usage.consumer || '尚无') + '</dd></div>' +
     '<div><dt>最近真实使用</dt><dd>' + esc(usage.last_material_use_at ? date(usage.last_material_use_at) : '尚无') + '</dd></div>' +
     '<div><dt>使用结果</dt><dd>' + esc(useText) + '</dd></div>' +
@@ -162,6 +164,10 @@ function renderSystem() {
   document.querySelector('.runtime-panel').insertAdjacentHTML('beforeend', monitor);
   var sandbox = state.summary && state.summary.secure_execution || {};
   document.querySelector('.runtime-panel').insertAdjacentHTML('beforeend', '<div class="runtime-row"><span class="runtime-icon">S</span><div><strong>第三方代码隔离执行</strong><p>' + (sandbox.status === 'VERIFIED_RECEIPT' ? 'Docker / WSL2 · 已留存隔离验证；执行前再次检查运行状态' : '可选组件 · 未通过验证时禁止执行第三方代码') + '</p></div>' + chip(sandbox.label || '未配置') + '</div>');
+  var profiles = state.summary && state.summary.execution_profiles || {};
+  [['D','依赖构建',profiles.dependency_build],['N','受控公共联网',profiles.controlled_network]].forEach(function (row) {
+    document.querySelector('.runtime-panel').insertAdjacentHTML('beforeend', '<div class="runtime-row"><span class="runtime-icon">' + row[0] + '</span><div><strong>' + row[1] + '</strong><p>' + esc(profiles.verified_at ? date(profiles.verified_at) : '尚无有效本机验证') + '</p></div>' + chip(row[2], {AVAILABLE:'已验证可用',NOT_CONFIGURED:'未配置',DEGRADED:'验证需更新'}[row[2]] || '未配置') + '</div>');
+  });
 }
 
 function renderDocuments() {

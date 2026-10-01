@@ -27,9 +27,17 @@ def validate_plan(plan: dict) -> dict:
     if not isinstance(plan, dict) or set(plan) != {'execution', 'target_capability', 'evaluation'}:
         raise SandboxRejected('EXPLICIT_BOUNDED_EXECUTION_PLAN_REQUIRED')
     spec = ExecutionContract.from_dict(plan['execution'])
-    if plan['target_capability'] != 'CONTEXT_COMPRESSION':
+    if plan['target_capability'] not in {'CONTEXT_COMPRESSION', 'DOCUMENT_TEXT_PROCESSING',
+                                       'CODE_BLOCK_EXTRACTION', 'WEB_TEXT_EXTRACTION'}:
         raise SandboxRejected('NO_EXECUTABLE_EVALUATOR_FOR_TARGET_CAPABILITY')
     evaluation = plan['evaluation']
+    if isinstance(evaluation, dict) and evaluation.get('kind') == 'BOUNDED_EXACT_TEXT_TRANSFORM':
+        if (spec.contract_version != 2 or set(evaluation) != {'kind', 'input_text', 'expected_output', 'baseline_output'}
+                or any(not isinstance(evaluation[key], str) or not 1 <= len(evaluation[key].encode()) <= 65536
+                       for key in ('input_text', 'expected_output', 'baseline_output'))
+                or len(spec.expected_outputs) != 1):
+            raise SandboxRejected('INVALID_BOUNDED_EXACT_TEXT_EVALUATION')
+        return {**plan, 'execution': spec.to_dict()}
     if not isinstance(evaluation, dict) or set(evaluation) != {'kind', 'input_text', 'required_facts', 'minimum_reduction'}:
         raise SandboxRejected('EXPLICIT_SYNTHETIC_EVALUATION_REQUIRED')
     text, facts, minimum = evaluation['input_text'], evaluation['required_facts'], evaluation['minimum_reduction']
@@ -47,7 +55,7 @@ def plan_digest(plan: dict) -> str:
     return hashlib.sha256(json.dumps(validate_plan(plan), sort_keys=True).encode()).hexdigest()
 
 
-def extract_reviewed_source(payload: bytes, scope: Path) -> dict:
+def extract_reviewed_source(payload: bytes, scope: Path, execution: dict | None = None) -> dict:
     # Existing archive validator runs first. This adds Windows filename and
     # full-source restrictions before any candidate file is written.
     from .activation_worker import safe_readme_from_archive
@@ -56,6 +64,7 @@ def extract_reviewed_source(payload: bytes, scope: Path) -> dict:
     if scope.resolve() != scope or scope.name != 'source':
         raise SandboxRejected('SOURCE_SCOPE_LINK_FORBIDDEN')
     contents = {}
+    tiered = execution is not None and execution.get('contract_version') == 2
     with zipfile.ZipFile(io.BytesIO(payload)) as archive:
         prefix = None
         for member in archive.infolist():
@@ -73,7 +82,7 @@ def extract_reviewed_source(payload: bytes, scope: Path) -> dict:
                     raise SandboxRejected('UNSAFE_WINDOWS_ARCHIVE_PATH')
             if member.is_dir():
                 continue
-            if len(path.parts) < 2 or member.file_size > 200_000:
+            if len(path.parts) < 2 or member.file_size > (2_000_000 if tiered else 200_000):
                 raise SandboxRejected('BOUNDED_FULL_STATIC_REVIEW_REQUIRED')
             relative = PurePosixPath(*path.parts[1:]).as_posix()
             if relative.lower() in {key.lower() for key in contents}:
@@ -82,7 +91,8 @@ def extract_reviewed_source(payload: bytes, scope: Path) -> dict:
             try:
                 raw.decode('utf-8', errors='strict')
             except UnicodeError as error:
-                raise SandboxRejected('V01_TEXT_SOURCE_ONLY_NO_OPAQUE_BINARIES') from error
+                if not tiered or path.suffix.lower() not in {'.png', '.jpg', '.jpeg', '.gif', '.ico'}:
+                    raise SandboxRejected('V01_TEXT_SOURCE_ONLY_NO_OPAQUE_BINARIES') from error
             contents[relative] = raw
     scope.mkdir(parents=True, exist_ok=True)
     expected = {key: hashlib.sha256(raw).hexdigest() for key, raw in contents.items()}
@@ -96,9 +106,13 @@ def extract_reviewed_source(payload: bytes, scope: Path) -> dict:
     analysis = analyze_tree(scope)
     forbidden = {'symlink', 'oversized_file', 'credential_access', 'service_install',
                  'privilege_escalation', 'protected_path', 'postinstall', 'malformed_manifest'}
+    if tiered and execution.get('lifecycle_policy') == 'DISABLED':
+        forbidden.remove('postinstall')
+        analysis['lifecycle_classification'] = 'DISABLED_PENDING_REVIEW'
     if set(analysis['findings']) & forbidden:
         raise SandboxRejected('EXECUTABLE_STATIC_REVIEW_REQUIRES_HUMAN')
-    analysis.update(reviewed_surface='entire bounded UTF-8 source snapshot', source_hashes=expected,
+    analysis.update(reviewed_surface=('bounded source plus hashed inert image assets' if tiered else
+                                     'entire bounded UTF-8 source snapshot'), source_hashes=expected,
                     upstream_code_executed=False, documentation_commands_executed=False)
     return analysis
 
@@ -114,11 +128,22 @@ def functional_execution(root: Path, job_id: int, contract: dict, review: dict) 
     backend = DockerWSL2Backend(root)
     workspace = backend.prepare(spec, source, plan['evaluation']['input_text'], job_id)
     result = backend.run(spec, workspace)
+    if spec.contract_version == 2 and result.get('artifact_cleanup') not in {'REMOVED', 'NOT_CREATED'}:
+        raise SandboxRejected('ARTIFACT_CLEANUP_REQUIRED')
     if (result.get('timed_out') or result.get('exit_code') != 0
             or result.get('cleanup') != 'CONTAINER_DESTROYED' or not result.get('filesystem_input_unchanged')):
         raise SandboxRejected('SANDBOX_FUNCTIONAL_EXECUTION_FAILED')
     output = result.pop('outputs')[spec.expected_outputs[0]]
     task = plan['evaluation']
+    if task['kind'] == 'BOUNDED_EXACT_TEXT_TRANSFORM':
+        if output != task['expected_output']:
+            raise SandboxRejected('GOLDEN_TEXT_OUTPUT_MISMATCH')
+        evaluation = {'outcome': 'IMPROVED' if task['baseline_output'] != output else 'NO_MEANINGFUL_DELTA',
+                      'metric': 'EXACT_GOLDEN_TEXT_ON_DECLARED_SYNTHETIC_TASK',
+                      'baseline_correct': task['baseline_output'] == output, 'candidate_correct': True,
+                      'scope': 'single trusted declared synthetic baseline; not general usefulness or quality'}
+        result.update(output_sha256=hashlib.sha256(output.encode()).hexdigest(), upstream_code_executed=True)
+        return result, evaluation
     if not all(fact in output for fact in task['required_facts']):
         raise SandboxRejected('REQUIRED_SYNTHETIC_FACTS_NOT_RETAINED')
     baseline, candidate = len(task['input_text'].encode()), len(output.encode())

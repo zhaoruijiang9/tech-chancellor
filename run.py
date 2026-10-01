@@ -27,7 +27,7 @@ from pti import __version__
 def main() -> int:
     parser = argparse.ArgumentParser(description="Manual Phase 1 technology intelligence run")
     parser.add_argument("--version", action="version", version=__version__)
-    parser.add_argument("action", nargs="?", choices=["init", "scan", "stage-b", "repair-stranded-candidates", "activation-run", "activation-status", "activation-search", "activation-readiness", "feedback", "pending-count", "health", "build-library", "my-capabilities", "search-capabilities", "dashboard", "install-shortcut", "migrate-capabilities", "check-upstream", "review-upstream", "review-delta"], default="scan")
+    parser.add_argument("action", nargs="?", choices=["init", "scan", "stage-b", "repair-stranded-candidates", "activation-run", "activation-status", "activation-search", "activation-readiness", "risk-readiness", "feedback", "pending-count", "health", "build-library", "my-capabilities", "search-capabilities", "dashboard", "install-shortcut", "migrate-capabilities", "check-upstream", "review-upstream", "review-delta"], default="scan")
     parser.add_argument("repo", nargs="?")
     parser.add_argument("label", nargs="?")
     parser.add_argument("note", nargs="?", default="")
@@ -54,6 +54,14 @@ def main() -> int:
     parser.add_argument("--review-evidence", default="")
     args = parser.parse_args()
     root = Path(__file__).parent
+    if args.action == 'risk-readiness':
+        from pti.risk_library import audit_library_risk
+        db = Database(root / 'state/intelligence.db')
+        db.initialize()
+        review_path = root / 'state/risk-reviews.local.json'
+        reviews = json.loads(review_path.read_text(encoding='utf-8')) if review_path.is_file() else {}
+        print(json.dumps(audit_library_risk(root, db, reviews), ensure_ascii=False, indent=2))
+        return 0
     if args.action == "repair-stranded-candidates":
         if not args.repo:
             parser.error("repair-stranded-candidates requires one canonical repository name")

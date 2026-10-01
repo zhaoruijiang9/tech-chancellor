@@ -16,6 +16,8 @@ from pathlib import Path
 from .activation_policy import TIER_1, TIER_2, evaluate_activation_policy, evaluate_validation_eligibility, transition_activation
 from .execution_adapter import ADAPTER, load_execution_plan, plan_digest, extract_reviewed_source, functional_execution
 from .secure_execution import DockerWSL2Backend, SandboxRejected, _tree_hashes
+from .risk_policy import evaluate_risk_policy
+from .tiered_execution import load_profile
 from .capability_intelligence import project_activation_state, revoke_activation_availability
 from .quarantine import quarantine_public_repo_archive
 from .runtime_lock import CrashSafeLock, LockState
@@ -174,12 +176,23 @@ def _contract(db, repository_id: int, job_id: int, root: Path) -> dict:
         if row is None:
             raise HumanGate('REVIEWED_EXECUTABLE_CAPABILITY_MAPPING_REQUIRED')
         DockerWSL2Backend(root).health()
+        risk = None
+        if plan['execution'].get('contract_version') == 2:
+            load_profile(root)
+            risk = evaluate_risk_policy(plan['execution'], {},
+                {'backend': True, 'dependency_build': True, 'public_egress': True})
+            if risk['human_approval_required']:
+                raise HumanGate('RISK_HUMAN_APPROVAL_REQUIRED:' + ';'.join(risk['human_gate_reasons']))
         return {'implementation_id': row['implementation_id'], 'source_id': row['source_id'],
                 'target_capability': plan['target_capability'], 'source_url': repository.url,
                 'source_version': plan['execution']['source_pin'], 'adapter': ADAPTER,
                 'activation_tier': TIER_2, 'execution_plan': plan, 'execution_plan_sha256': plan_digest(plan),
-                'fetch_strategy': 'GITHUB_COMMIT_ARCHIVE', 'install_strategy': 'PINNED_SOURCE_DATA_ONLY',
-                'dependency_behavior': 'NONE_HOST_OR_RUNTIME', 'network_requirements': 'FETCH_ONLY',
+                'risk_policy': risk,
+                'fetch_strategy': 'GITHUB_COMMIT_ARCHIVE',
+                'install_strategy': 'CONTAINER_BUILD_IMMUTABLE_ARTIFACT' if risk else 'PINNED_SOURCE_DATA_ONLY',
+                'dependency_behavior': plan['execution'].get('dependency_mode', 'NONE') if risk else 'NONE_HOST_OR_RUNTIME',
+                'network_requirements': {'build': plan['execution'].get('build_network_policy'),
+                                         'runtime': plan['execution'].get('network_policy')} if risk else 'FETCH_ONLY',
                 'credential_requirements': 'NONE', 'service_behavior': 'NONE',
                 'filesystem_scope': 'RO_CANDIDATE_RO_SYNTHETIC_INPUT_TMPFS_OUTPUT',
                 'environment_allowlist': ['PATH', 'HOME', 'LANG', 'PYTHONDONTWRITEBYTECODE'],
@@ -375,7 +388,7 @@ def _advance(root: Path, db, job: dict, provider) -> dict:
         scope = root / "state" / "activation_work" / str(job_id)
         scope.mkdir(parents=True, exist_ok=True)
         (scope / "README.md").write_text(text, encoding="utf-8")
-        analysis = extract_reviewed_source(payload, scope / 'source') if executable else analyze_tree(scope)
+        analysis = extract_reviewed_source(payload, scope / 'source', contract['execution_plan']['execution']) if executable else analyze_tree(scope)
         if set(analysis["findings"]) & {"symlink", "oversized_file", "credential_access", "service_install",
                                          "privilege_escalation", "protected_path"}:
             raise HumanGate("STATIC_REVIEW_REQUIRES_HUMAN")
@@ -413,7 +426,9 @@ def _advance(root: Path, db, job: dict, provider) -> dict:
             shutil.copytree(source, destination, dirs_exist_ok=True)
         rollback = _rollback_test(_active_pointer(root, repository_id), sha)
         job = db.update_activation_job(job_id, "ISOLATED_INSTALL_PASS", {
-            "install": {"path": str(version), "strategy": "DATA_ONLY_NO_DEPENDENCIES"}, "rollback": rollback})
+            "install": {"path": str(version), "strategy": (
+                "PINNED_SOURCE_STAGED_CONTAINER_BUILD_AT_FUNCTIONAL_PHASE" if contract.get('risk_policy')
+                else "DATA_ONLY_NO_DEPENDENCIES")}, "rollback": rollback})
         _record(db, repository_id, tier, "STATIC_ANALYSIS_PASS", rollback_status="READY")
         phase = "ISOLATED_INSTALL_PASS"
     if phase == "ISOLATED_INSTALL_PASS":
@@ -461,6 +476,17 @@ def _advance(root: Path, db, job: dict, provider) -> dict:
                 raise HumanGate('CLEANUP_REQUIRED_BEFORE_PROMOTION')
             if _tree_hashes(_version_root(root, repository_id, sha) / 'source') != evidence['static_review']['source_hashes']:
                 raise SandboxRejected('MANAGED_SOURCE_CHANGED_AFTER_REVIEW')
+            if contract['execution_plan']['execution'].get('contract_version') == 2:
+                load_profile(root)
+                risk = evaluate_risk_policy(contract['execution_plan']['execution'], {
+                    'source_reviewed': True,
+                    'lock_verified': evidence['functional'].get('dependency_provenance', {}).get('lock_verified'),
+                    'functional_pass': True, 'cleanup_pass': True,
+                    'rollback_pass': evidence.get('rollback', {}).get('tested') is True,
+                    'evaluation': evidence['evaluation']['outcome']},
+                    {'backend': True, 'dependency_build': True, 'public_egress': True})
+                if not risk['auto_promotion_eligible']:
+                    raise HumanGate('RISK_PROMOTION_CONTROLS_MISSING:' + risk['why_blocked'])
         pointer = _active_pointer(root, repository_id)
         previous_path = _promote_pointer(pointer, sha, job_id)
         _record(db, repository_id, tier, "TRIAL_ENABLED", trial_status="ENABLED_CONTROLLED",

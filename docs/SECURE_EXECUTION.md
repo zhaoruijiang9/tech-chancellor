@@ -1,5 +1,9 @@
 # Optional Secure Execution Backend V0.1
 
+The original V0.1 offline profile below remains intact. The optional extended
+V2 npm build/public-egress profiles are documented in [Risk Tiers](RISK_TIERS.md).
+They require separate real local qualification, not just Docker installation.
+
 This post-v0.2.0 development feature is optional. Initialization, discovery,
 read-only capability adapters and the dashboard still work without Docker.
 Installing Docker is not permission to execute arbitrary repositories.

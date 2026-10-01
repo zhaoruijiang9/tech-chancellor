@@ -9,6 +9,7 @@ from .health import health_report
 from .human_library import load_human_library_evidence, project_human_library_item
 from .human_toolbox import _with_usage
 from .secure_execution import secure_execution_status
+from .tiered_execution import profile_status
 
 
 LIFECYCLE_LABELS = {
@@ -135,6 +136,12 @@ class DashboardReadModel:
                 FROM activation_readiness r JOIN capability_implementations i USING(implementation_id)
                 WHERE i.source_id=? ORDER BY r.audited_at DESC LIMIT 1""", (source_id,)).fetchone()
         usage = None
+        risk = None
+        if self._table_exists(connection, 'risk_assessments'):
+            risk_row = connection.execute('''SELECT r.assessment_json FROM risk_assessments r
+                JOIN capability_implementations i USING(implementation_id) WHERE i.source_id=?
+                ORDER BY r.assessed_at DESC,r.implementation_id LIMIT 1''', (source_id,)).fetchone()
+            risk = _json(risk_row[0], {}) if risk_row else None
         if self._table_exists(connection, "capability_invocations"):
             rows = connection.execute("""SELECT v.* FROM capability_invocations v
                 JOIN capability_implementations i USING(implementation_id)
@@ -161,6 +168,7 @@ class DashboardReadModel:
             "source_freshness": dict(freshness) if freshness else None,
             "latest_delta_review": dict(review) if review else None,
             "activation_readiness": dict(readiness) if readiness else None,
+            "risk_policy": risk,
             "capability_usage": usage,
         }
 
@@ -558,6 +566,7 @@ class DashboardReadModel:
             "status": "异常" if health.get("status") == "NOT_EVALUATED" else "提醒" if str(health.get("status", "")).startswith("DEGRADED") else "正常",
             "health": health,
             "secure_execution": secure_execution_status(self.root),
+            "execution_profiles": profile_status(self.root),
             "counts": {
                 "total": len(cards),
                 "reviewed_projects": sum(card.get("semantic_action") != "PENDING_EXTERNAL_REVIEW" for card in cards),

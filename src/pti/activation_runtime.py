@@ -3,6 +3,7 @@
 from .activation_readiness import sandbox_capability_verified
 from .execution_adapter import load_execution_plan
 from .secure_execution import SandboxRejected
+from .risk_policy import evaluate_risk_policy
 
 from .activation_policy import (
     TIER_0,
@@ -71,6 +72,12 @@ def postprocess_semantic_decision(db, repository_id: int, decision: dict, packet
                 _mark_boundary(db, repository_id, "KEEP_REFERENCE_ONLY", category)
                 return {"status": "ACTIVATION_NOT_ELIGIBLE", "reason": category}
             capability['activation_tier'] = TIER_2
+            if plan['execution'].get('contract_version') == 2:
+                risk = evaluate_risk_policy(plan['execution'])
+                if risk['human_approval_required']:
+                    _readiness(db, repository, 'HUMAN_GATE', risk['why_blocked'])
+                    _mark_boundary(db, repository_id, 'BLOCKED_HUMAN', risk['why_blocked'])
+                    return {'status': 'ACTIVATION_BLOCKED_HUMAN', 'reason': 'HUMAN_GATE', 'risk_policy': risk}
         else:
             capability["activation_tier"] = TIER_1
     policy_decision = evaluate_validation_eligibility(capability)
@@ -112,7 +119,9 @@ def postprocess_semantic_decision(db, repository_id: int, decision: dict, packet
         queue_id = db.enqueue_activation(repository_id, policy_decision.tier, "QUARANTINED",
                                           ";".join(policy_decision.reason_codes))
         if packet is not None:
-            _readiness(db, repository, "READY_WITH_EXISTING_ADAPTER", "Read-only Markdown index adapter; worker still validates pinned evidence")
+            _readiness(db, repository, "READY_WITH_EXISTING_ADAPTER",
+                       "Explicit executable plan; worker validates risk controls, pin, dependencies and delta"
+                       if not safe_mapping else "Read-only Markdown index adapter; worker still validates pinned evidence")
         return {"status": "ACTIVATION_QUEUED", "tier": policy_decision.tier, "queue_id": queue_id}
     if policy_decision.tier in {TIER_3, TIER_4}:
         queue_id = db.enqueue_activation(repository_id, policy_decision.tier, "QUARANTINED", "HUMAN_APPROVAL_REQUIRED")
