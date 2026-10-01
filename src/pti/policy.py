@@ -52,6 +52,7 @@ class Evaluation:
     source_provenance: list[dict[str, Any]] = field(default_factory=list)
     repository_evidence: dict[str, Any] = field(default_factory=dict)
     intent_relevant: bool = True
+    discovery_intent: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -81,6 +82,7 @@ class Evaluation:
             "review_reason": self.review_reason,
             "source_provenance": self.source_provenance,
             "repository_evidence": self.repository_evidence,
+            "discovery_intent": self.discovery_intent,
         }
 
 

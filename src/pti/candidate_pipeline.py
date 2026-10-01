@@ -158,6 +158,7 @@ def build_stage_b_packet(item: Evaluation, db, scan_run_id: str | None) -> dict:
         "repository_identity": {"github_repository_id": item.candidate.github_repository_id,
                                 "canonical_owner_repo": item.candidate.name, "url": item.candidate.url},
         "discovery_domain": item.primary_route,
+        "discovery_intent": item.discovery_intent,
         "metadata": {"description": item.candidate.description[:1000], "stars": item.candidate.stars},
         "source_provenance": item.source_provenance,
         "repository_evidence": {**item.repository_evidence, "readme": item.candidate.readme[:6000],

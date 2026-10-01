@@ -56,6 +56,27 @@ class CandidatePipelineTests(unittest.TestCase):
         self.assertTrue(candidate_admission(evaluation())["admitted"])
         self.assertTrue(candidate_admission(evaluation(source="CAPABILITY"))["admitted"])
 
+    def test_task_intent_persists_through_canonical_backlog_and_packet(self):
+        from pti.candidate_pipeline import review_backlog, build_stage_b_packet
+        item = evaluation()
+        item.discovery_intent = {'target_capability': 'TEXT_EXTRACTION',
+            'execution_constraints': ['offline', 'no package installation'],
+            'desired_delta': 'Structured source extraction', 'candidate_form': 'EXECUTABLE_TOOL'}
+        self.persist(item)
+        restored = review_backlog(self.db)[0]
+        self.assertEqual(restored.discovery_intent, item.discovery_intent)
+        self.assertEqual(build_stage_b_packet(restored, self.db, 'scan-a')['discovery_intent'], item.discovery_intent)
+
+    def test_legacy_canonical_evaluation_without_task_intent_remains_readable(self):
+        from pti.candidate_pipeline import review_backlog
+        self.persist(evaluation())
+        with self.db._connect() as connection:
+            row = connection.execute('SELECT evaluation_json FROM canonical_candidates').fetchone()
+            payload = json.loads(row[0])
+            payload.pop('discovery_intent')
+            connection.execute('UPDATE canonical_candidates SET evaluation_json=?', (json.dumps(payload),))
+        self.assertEqual(review_backlog(self.db)[0].discovery_intent, {})
+
     def test_intent_mismatch_missing_readme_low_quality_are_rejected(self):
         from pti.candidate_pipeline import candidate_admission
         for change, reason in (("intent", "INTENT_MISMATCH"), ("readme", "MISSING_README"),

@@ -17,6 +17,16 @@ python run.py dashboard --browser
 
 The first scan can use `python run.py scan --config config/discovery.quickstart.json --dry-run`. Public reads are request-bounded, subject to GitHub rate limits and recorded separately from final review. `--dry-run` does not mean no local writes: scan evidence and pending packets may be persisted. It does mean no third-party installation or execution.
 
+For a bounded task-directed scan, an ignored local discovery config may include
+`discovery_intent` with `target_capability`, `execution_constraints` (1-12 short
+strings), and `desired_delta`. These are carried into the existing formal
+Chancellor packet, not execution authorization. Optional `candidate_form` is
+`ANY` (default) or `EXECUTABLE_TOOL`; the latter keeps obvious resource catalogs
+in observations but does not spend enrichment slots on them. This is a metadata
+prefilter, not proof that a repository is executable, safe or dependency-free.
+Existing query, request, candidate and enrichment budgets still apply. No intent
+changes the safety gates or installs a runtime.
+
 The dashboard binds only to `127.0.0.1`. For scripted checks use `python run.py dashboard --no-browser --port 8766`. The desktop launcher starts the same local server in an app-style browser window. `python run.py install-shortcut` explicitly creates a desktop shortcut; initialization does not.
 
 ## Codex and Models

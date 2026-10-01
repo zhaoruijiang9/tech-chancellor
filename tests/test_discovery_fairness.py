@@ -29,6 +29,74 @@ class QueryClient:
 
 
 class DiscoveryFairnessTests(unittest.TestCase):
+    def test_task_intent_survives_discovery_and_formal_packet_without_changing_rank(self):
+        from pti.candidate_pipeline import build_stage_b_packet
+        intent = {'target_capability': 'BOUNDED_CODE_OR_DOCUMENT_PROCESSING',
+                  'execution_constraints': ['offline', 'no dependency installation'],
+                  'desired_delta': 'Repeatable structured output for coding research'}
+        with tempfile.TemporaryDirectory() as directory:
+            db = Database(Path(directory) / 'state/intelligence.db')
+            db.initialize()
+            client = QueryClient({'targeted': [repo(1, 'owner/tool')]})
+            config = {'query_groups': [{'domain': 'AI_AGENT', 'queries': ['targeted']}],
+                      'enrichment_candidate_cap': 0}
+            baseline = run_discovery(config, client, db, {}).decisions[0]
+            result = run_discovery({**config, 'discovery_intent': intent}, client, db, {}).decisions[0]
+            self.assertEqual(result.discovery_intent, intent)
+            self.assertEqual(result.total, baseline.total)
+            self.assertEqual(build_stage_b_packet(result, db, 'intent-test')['discovery_intent'], intent)
+
+    def test_invalid_task_intent_rejected_before_source_calls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Database(Path(directory) / 'state.db')
+            db.initialize()
+            client = QueryClient({})
+            for intent in ({'choose_repository': 'owner/tool'},
+                           {'target_capability': 'x', 'execution_constraints': ['x'] * 13,
+                            'desired_delta': 'x'},
+                           {'target_capability': 'x', 'execution_constraints': ['offline'],
+                            'desired_delta': 'x', 'candidate_form': []}):
+                with self.subTest(intent=intent), self.assertRaises(ValueError):
+                    run_discovery({'discovery_intent': intent}, client, db, {})
+            self.assertEqual(client.calls, [])
+
+    def test_executable_intent_preserves_tools_processing_lists(self):
+        from pti.discovery import _matches_candidate_form
+        tool = repo(1, 'owner/file-extractor')
+        tool.description = 'Extract code from a list of files into bounded context'
+        catalog = repo(2, 'owner/resource-index')
+        catalog.description = 'A list of resources for agent development'
+        intent = {'candidate_form': 'EXECUTABLE_TOOL'}
+        self.assertTrue(_matches_candidate_form(tool, intent))
+        self.assertFalse(_matches_candidate_form(catalog, intent))
+
+    def test_executable_intent_does_not_spend_enrichment_budget_on_catalogs(self):
+        from pti.models import EnrichmentEvidence
+        class EnrichClient(QueryClient):
+            def __init__(self, responses):
+                super().__init__(responses)
+                self.enriched = []
+
+            def enrich_repository(self, owner, name, level='LIGHT'):
+                self.enriched.append(f'{owner}/{name}')
+                return EnrichmentEvidence(level=level, readme='# Standalone tool')
+
+        with tempfile.TemporaryDirectory() as directory:
+            db = Database(Path(directory) / 'state.db')
+            db.initialize()
+            db.start_scan_run('intent-test', '2026-10-01T00:00:00Z')
+            client = EnrichClient({'query': [repo(1, 'owner/awesome-tools', 100000),
+                                           repo(2, 'owner/extractor', 10)]})
+            result = run_discovery({'query_groups': [{'domain': 'AI_AGENT', 'queries': ['query']}],
+                'enrichment_candidate_cap': 1, 'discovery_intent': {
+                    'target_capability': 'TEXT_EXTRACTION', 'execution_constraints': ['offline'],
+                    'desired_delta': 'Structured text extraction', 'candidate_form': 'EXECUTABLE_TOOL'}},
+                client, db, {}, 'intent-test')
+            self.assertEqual(client.enriched, ['owner/extractor'])
+            self.assertFalse(next(item for item in result.decisions if item.candidate.github_repository_id == 1).intent_relevant)
+            with db._connect() as connection:
+                self.assertEqual(connection.execute('SELECT count(*) FROM candidate_observations').fetchone()[0], 2)
+
     def run_case(self, responses, queries, total_cap=20):
         with tempfile.TemporaryDirectory() as directory:
             db = Database(Path(directory) / "state.db")

@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+import re
 from typing import Any
 
 from .github_api import ApiResult
@@ -16,6 +17,40 @@ class DiscoveryRun:
     failures: list[dict[str, str]] = field(default_factory=list)
     request_count: int = 0
     capability_invocations: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _discovery_intent(config: dict) -> dict:
+    intent = config.get('discovery_intent', {})
+    if intent == {}:
+        return {}
+    fields = {'target_capability', 'execution_constraints', 'desired_delta'}
+    if (not isinstance(intent, dict) or not fields <= set(intent)
+            or set(intent) - fields - {'candidate_form'}):
+        raise ValueError('INVALID_DISCOVERY_INTENT_FIELDS')
+    candidate_form = intent.get('candidate_form', 'ANY')
+    if not isinstance(candidate_form, str) or candidate_form not in {'ANY', 'EXECUTABLE_TOOL'}:
+        raise ValueError('INVALID_DISCOVERY_CANDIDATE_FORM')
+    if any(not isinstance(intent[key], str) or not intent[key].strip() or len(intent[key]) > 1000
+           for key in ('target_capability', 'desired_delta')):
+        raise ValueError('BOUNDED_DISCOVERY_INTENT_TEXT_REQUIRED')
+    constraints = intent['execution_constraints']
+    if (not isinstance(constraints, list) or not 1 <= len(constraints) <= 12
+            or any(not isinstance(value, str) or not value.strip() or len(value) > 300
+                   for value in constraints)):
+        raise ValueError('BOUNDED_DISCOVERY_CONSTRAINTS_REQUIRED')
+    return {**intent, 'execution_constraints': list(constraints)}
+
+
+def _matches_candidate_form(record: RepositoryRecord, intent: dict) -> bool:
+    if intent.get('candidate_form') != 'EXECUTABLE_TOOL':
+        return True
+    name = record.canonical_owner_repo.rsplit('/', 1)[-1].lower()
+    description = record.description.lower()
+    catalog = (name.startswith('awesome-') or name.endswith('-awesome')
+               or bool(re.search(
+                   r'\b(curated (list|collection)|(list|collection) of (links|resources)|learning resources)\b',
+                   description)))
+    return not catalog
 
 
 def _candidate(record: RepositoryRecord, domain: str, historical: RepositoryRecord | None) -> Candidate:
@@ -38,6 +73,7 @@ def run_discovery(config: dict[str, Any], client: Any, db: Database, capability_
                   run_id: str | None = None, *, capability_root=None,
                   consumer_bindings: list[dict] | None = None) -> DiscoveryRun:
     result = DiscoveryRun()
+    discovery_intent = _discovery_intent(config)
     query_groups = config.get("query_groups", [])
     per_query_cap = int(config.get("per_query_cap", 5))
     total_cap = int(config.get("total_candidate_cap", 20))
@@ -143,17 +179,20 @@ def run_discovery(config: dict[str, Any], client: Any, db: Database, capability_
         evaluation.source_query = query
         evaluation.source_group = domain
         evaluation.source_provenance = hit["provenance"]
+        evaluation.discovery_intent = discovery_intent
+        evaluation.intent_relevant = _matches_candidate_form(record, discovery_intent)
         prepared.append({"record": record, "evaluation": evaluation, "historical": historical,
                          "eligibility": eligibility, "hits": hit["hits"],
                          "enrichment_level": None, "enrichment_failures": []})
 
-    prepared.sort(key=lambda item: (-item["evaluation"].total, -item["record"].stars,
+    prepared.sort(key=lambda item: (not item['evaluation'].intent_relevant, -item["evaluation"].total, -item["record"].stars,
                                     item["record"].canonical_owner_repo, item["record"].github_repository_id))
-    rank = lambda item: (-item.total, -item.candidate.stars, item.candidate.name, item.candidate.github_repository_id)
+    rank = lambda item: (not item.intent_relevant, -item.total, -item.candidate.stars, item.candidate.name, item.candidate.github_repository_id)
     selected_evaluations = select_source_diverse([item["evaluation"] for item in prepared], total_cap, rank)
     selected = [item for evaluation in selected_evaluations for item in prepared if item["evaluation"] is evaluation]
     selected_ids = {item["record"].github_repository_id for item in selected}
-    enrich_eligible = [item for item in selected if item["evaluation"].priority in {"HIGH_PRIORITY", "SECONDARY"}]
+    enrich_eligible = [item for item in selected if item['evaluation'].intent_relevant
+                       and item["evaluation"].priority in {"HIGH_PRIORITY", "SECONDARY"}]
     enrich_ids = {item.candidate.github_repository_id for item in
                   select_source_diverse([item["evaluation"] for item in enrich_eligible], enrichment_cap, rank)}
     for item in selected:
