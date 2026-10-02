@@ -62,6 +62,12 @@ Windows Scheduler is optional. The scheduled scripts do not register tasks thems
 
 Review script side effects first: a scheduled scan may trigger the separately installed Chancellor task, and Chancellor may invoke the bounded activation worker. Do not create tasks on first install merely to make health appear green. Missing tasks are `NOT_INSTALLED`, not a base-product failure.
 
+Chancellor also picks up already-admitted local backlog through the existing packet builder. `run_scheduled_chancellor.ps1 -Limit 1` bounds a manual recovery to one packet; the scheduled default remains three. No-work, concurrent-runner and completed human/terminal business outcomes exit successfully. Review, output-contract, persistence and projection failures return nonzero, including partial failures.
+
+Review retries are persisted in `stage_b_packet_state`: at most three attempts per packet, with 60/120-second backoff before another attempt. Exhausted packets and evidence are retained for diagnosis, not deleted or silently completed. A replay reuses the authoritative decision for the same packet and scan, then reconciles projections without adding a second decision. Runner summaries are written to ignored `state/background-runner.jsonl`.
+
+Health separates `background_processing_health`, automatable pending/stalled work, human waiting and explained terminal business outcomes. Normal backlog or an existing human gate is not a process failure. Historical duplicate decisions remain visible as history-only warnings; they are not removed to improve health.
+
 ## Upgrade
 
 Before updating from v0.1.0, stop your own background runs and copy `state/`, `managed_capabilities/`, `user_artifacts/` and ignored/local config to a backup directory **outside the checkout**. Some old releases tracked installation manifests; Git may remove them when advancing to v0.2.0. Restore those specific local files from your backup after updating. Do not overwrite newer user data or delete the database.

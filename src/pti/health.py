@@ -46,6 +46,7 @@ def health_report(root: str | Path) -> dict:
     if not db_path.is_file():
         return {
             "status": "NOT_INITIALIZED",
+            'background_processing_health': 'BLOCKED',
             "active_pending": 0,
             "locks": {"scan.lock": "ABSENT", "chancellor.lock": "ABSENT"},
             "tasks": [],
@@ -72,6 +73,12 @@ def health_report(root: str | Path) -> dict:
         history_count = connection.execute("SELECT count(*) FROM chancellor_decision_history").fetchone()[0]
         unique_history = connection.execute("SELECT count(DISTINCT github_repository_id) FROM chancellor_decision_history").fetchone()[0]
         legacy_incomplete = connection.execute("SELECT count(*) FROM scan_runs WHERE completed_at IS NULL").fetchone()[0]
+        from .background_queue import inventory
+        queue_inventory = inventory(root, connection)
+        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        human_waiting = connection.execute("SELECT count(*) FROM activation_records WHERE activation_state='BLOCKED_HUMAN'").fetchone()[0] if 'activation_records' in tables else 0
+        terminal_explained = sum(json.loads(row[0]).get('ACTION') in {'IGNORE', 'ARCHIVE'} for row in
+            connection.execute('SELECT decision_json FROM chancellor_decisions')) if 'chancellor_decisions' in tables else 0
     finally:
         connection.close()
     locks = {}
@@ -96,7 +103,8 @@ def health_report(root: str | Path) -> dict:
              {"name": task["name"], "status": "NOT_INSTALLED", "last_result": "UNKNOWN"}
              for task in tasks]
     task_failures = [task["name"] for task in tasks
-                     if _task_belongs_to_root(task, root) and task.get("last_result") not in {"0", "UNKNOWN"}]
+                     if _task_belongs_to_root(task, root) and task.get("last_result") not in {"0", "UNKNOWN"}
+                     and not (task.get('status') == 'Running' and task.get('last_result') == '267009')]
     active = active_pending_count(root / "chancellor_pending")
     status = "HEALTHY"
     issues = []
@@ -111,9 +119,18 @@ def health_report(root: str | Path) -> dict:
     if legacy_incomplete:
         status = "NOT_EVALUATED"
         issues.append("INCOMPLETE_SCAN_RUN")
-    if active:
-        status = "NOT_EVALUATED"
-        issues.append("ACTIVE_PENDING_PACKETS")
+    retry_failures = [item for item in queue_inventory if item['classification'] in {'RETRYABLE_FAILURE', 'TERMINAL_FAILURE', 'ORPHANED_STATE'}]
+    if retry_failures:
+        status = 'DEGRADED'
+        issues.append('BACKGROUND_REVIEW_FAILURE')
+    stale_processing = [item for item in queue_inventory if item.get('processing')
+                        and time.time() - item['file_updated_at'] >= 900]
+    if stale_processing:
+        status = 'DEGRADED'
+        issues.append('STALE_PROCESSING_PACKET')
+    if stage_b and stage_b.get('exit_status') not in {None, 0}:
+        status = 'DEGRADED'
+        issues.append('STAGE_B_PROCESS_FAILURE')
     if task_failures:
         status = "NOT_EVALUATED"
         issues.append("TASK_LAST_RESULT_NONZERO")
@@ -130,7 +147,13 @@ def health_report(root: str | Path) -> dict:
             status = "DEGRADED"
     codex = os.environ.get("PTI_CODEX_EXE") or shutil.which("codex")
     codex_available = bool(codex and (Path(codex).is_file() or shutil.which(codex)))
+    automatable_pending = sum(item['classification'] in {'VALID_WAITING', 'RETRYABLE_FAILURE'} for item in queue_inventory)
+    background_issues = [issue for issue in issues if issue not in {'LEGACY_DUPLICATE_HISTORY_PRESERVED'} and not issue.startswith('UPSTREAM_')]
     return {"status": status, "active_pending": active, "pipeline_stalled": stalled, "locks": locks, "tasks": tasks,
+            'background_processing_health': 'DEGRADED' if background_issues else 'HEALTHY',
+            'automatable_pending': automatable_pending, 'automatable_stalled': len(stalled) + len(stale_processing),
+            'human_waiting': human_waiting, 'terminal_explained': terminal_explained,
+            'queue_inventory': queue_inventory,
             "optional_components": {"codex": "AVAILABLE_AUTH_NOT_CHECKED" if codex_available else "NOT_CONFIGURED",
                                     "github": "ENV_AUTH_CONFIGURED" if os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") else "PUBLIC_ANONYMOUS",
                                     "scheduler": "INSTALLED" if any(task["status"] != "NOT_INSTALLED" for task in tasks) else "NOT_INSTALLED"},

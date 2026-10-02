@@ -162,7 +162,8 @@ def main(project_root: Path | None = None) -> int:
     if args.action == "stage-b":
         result = run_stage_b(root, limit=args.limit, repository=args.repo)
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0 if result["status"] in {"CHANCELLOR_SUCCESS", "CHANCELLOR_SUCCESS_NO_PENDING"} else 1
+        from pti.stage_b import runner_exit_code
+        return runner_exit_code(result)
     if args.action == "feedback":
         if not args.repo or not args.label:
             parser.error("feedback requires REPO LABEL [NOTE]")

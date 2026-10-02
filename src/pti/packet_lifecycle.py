@@ -34,15 +34,16 @@ def recover_stale_processing(root: str | Path, max_age_seconds: int = 900) -> li
     return recovered
 
 
-def list_active_pending_packets(root: str | Path) -> list[Path]:
+def list_active_pending_packets(root: str | Path, *, recover: bool = True) -> list[Path]:
     root = Path(root)
-    recover_stale_processing(root)
+    if recover:
+        recover_stale_processing(root)
     return sorted(path for path in root.glob("*.json")
                   if _is_packet(path) and not path.with_name(path.stem + ".processed.json").exists())
 
 
 def active_pending_count(root: str | Path) -> int:
-    return len(list_active_pending_packets(root))
+    return len(list_active_pending_packets(root, recover=False))
 
 
 def claim_packet(path: str | Path) -> Path:

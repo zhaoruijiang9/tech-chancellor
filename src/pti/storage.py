@@ -100,6 +100,12 @@ class Database:
                 no_pending INTEGER NOT NULL DEFAULT 0, already_active INTEGER NOT NULL DEFAULT 0,
                 exit_status INTEGER
             )""")
+            connection.execute("""CREATE TABLE IF NOT EXISTS stage_b_packet_state (
+                packet_name TEXT PRIMARY KEY, repository_id INTEGER NOT NULL, scan_run_id TEXT,
+                attempt_count INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL,
+                last_error TEXT, next_attempt_at REAL NOT NULL DEFAULT 0,
+                projection_complete INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+            )""")
             connection.execute("""CREATE TABLE IF NOT EXISTS activation_records (
                 github_repository_id INTEGER PRIMARY KEY,
                 activation_tier TEXT NOT NULL,
@@ -496,6 +502,13 @@ class Database:
     def record_chancellor_decision(self, repository_id: int, decision: dict, packet_name: str,
                                    scan_run_id: str | None = None) -> None:
         with self._connect() as connection:
+            existing = connection.execute('''SELECT decision_json FROM chancellor_decision_history
+                WHERE github_repository_id=? AND packet_name=? AND scan_run_id IS ? LIMIT 1''',
+                (repository_id, packet_name, scan_run_id)).fetchone()
+            if existing:
+                if json.loads(existing[0]) != decision:
+                    raise ValueError('conflicting decision for the same review packet')
+                return
             connection.execute("""INSERT INTO chancellor_decisions (github_repository_id, decision_json, packet_name)
                 VALUES (?, ?, ?)
                 ON CONFLICT(github_repository_id) DO UPDATE SET decision_json=excluded.decision_json,

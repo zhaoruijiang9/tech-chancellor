@@ -1,20 +1,52 @@
+param([ValidateRange(1, 20)][int]$Limit = 3)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '.')).Path
 $state = Join-Path $root 'state'
-$psi = [Diagnostics.ProcessStartInfo]::new()
-$psi.FileName = if (Test-Path (Join-Path $root '.venv\Scripts\python.exe')) { Join-Path $root '.venv\Scripts\python.exe' } elseif (Get-Command python -ErrorAction SilentlyContinue) { (Get-Command python).Source } else { throw 'Python 3 is required.' }
-$psi.WorkingDirectory = $root
-$psi.UseShellExecute = $false
-$psi.CreateNoWindow = $true
-$psi.RedirectStandardOutput = $true
-$psi.RedirectStandardError = $true
-$psi.Arguments = '"' + (Join-Path $root 'run.py') + '" stage-b'
-$process = [Diagnostics.Process]::Start($psi)
-$out = $process.StandardOutput.ReadToEndAsync()
-$err = $process.StandardError.ReadToEndAsync()
-$process.WaitForExit()
-$out.Result | Out-File -LiteralPath (Join-Path $state 'chancellor.log') -Append -Encoding utf8
-$err.Result | Out-File -LiteralPath (Join-Path $state 'chancellor.error.log') -Append -Encoding utf8
-if ($process.ExitCode -ne 0) { exit $process.ExitCode }
-& (Join-Path $root 'run_scheduled_activation.ps1')
-exit $LASTEXITCODE
+New-Item -ItemType Directory -Force -Path $state | Out-Null
+$watch = [Diagnostics.Stopwatch]::StartNew()
+$stage = 'START'
+$runId = $null
+
+function Write-RunnerRecord([int]$Code, [string]$Reason, [string]$Outcome) {
+    [ordered]@{ at = [DateTime]::UtcNow.ToString('o'); stage = $stage; run_id = $runId;
+        reason_code = $Reason; business_outcome = $Outcome; process_exit = $Code;
+        duration_seconds = [Math]::Round($watch.Elapsed.TotalSeconds, 3) } |
+        ConvertTo-Json -Compress | Out-File -LiteralPath (Join-Path $state 'background-runner.jsonl') -Append -Encoding utf8
+}
+
+function Protect-ErrorText([string]$Text) {
+    $Text -replace '(?i)(gh[pousr]_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]+|bearer\s+\S+)', '[REDACTED]' -replace '(?i)[a-z]:[\\/]\S+', '[LOCAL_PATH]'
+}
+
+try {
+    $stage = 'STAGE_B'
+    $psi = [Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = if (Test-Path (Join-Path $root '.venv\Scripts\python.exe')) { Join-Path $root '.venv\Scripts\python.exe' } elseif (Get-Command python -ErrorAction SilentlyContinue) { (Get-Command python).Source } else { throw 'PYTHON_NOT_CONFIGURED' }
+    $psi.WorkingDirectory = $root
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.Arguments = '"' + (Join-Path $root 'run.py') + '" stage-b --limit ' + $Limit
+    $process = [Diagnostics.Process]::Start($psi)
+    $out = $process.StandardOutput.ReadToEndAsync()
+    $err = $process.StandardError.ReadToEndAsync()
+    $process.WaitForExit()
+    $out.Result | Out-File -LiteralPath (Join-Path $state 'chancellor.log') -Append -Encoding utf8
+    (Protect-ErrorText $err.Result) | Out-File -LiteralPath (Join-Path $state 'chancellor.error.log') -Append -Encoding utf8
+    try { $result = $out.Result | ConvertFrom-Json; $runId = $result.run_id } catch { $result = $null }
+    if ($process.ExitCode -ne 0) {
+        Write-RunnerRecord $process.ExitCode 'STAGE_B_PROCESS_FAILURE' $(if ($result) { $result.status } else { 'NOT_COMPLETED' })
+        exit $process.ExitCode
+    }
+    if ($result.status -notin @('CHANCELLOR_SUCCESS', 'CHANCELLOR_SUCCESS_NO_PENDING', 'CHANCELLOR_SUCCESS_NO_WORK', 'CHANCELLOR_ALREADY_ACTIVE')) { throw 'INVALID_RUNNER_OUTPUT' }
+    Write-RunnerRecord 0 'STAGE_B_COMPLETE' $result.status
+    $stage = 'ACTIVATION'
+    & (Join-Path $root 'run_scheduled_activation.ps1')
+    $code = $LASTEXITCODE
+    Write-RunnerRecord $code $(if ($code -eq 0) { 'RUNNER_COMPLETE' } else { 'ACTIVATION_PROCESS_FAILURE' }) $result.status
+    exit $code
+} catch {
+    Write-RunnerRecord 1 'RUNNER_EXCEPTION' $_.Exception.GetType().Name
+    exit 1
+}

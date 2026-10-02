@@ -114,11 +114,11 @@ def review_backlog(db) -> list[Evaluation]:
 
 def find_existing_packet(root: Path, repository_id: int, *, active_only: bool = False) -> Path | None:
     for path in sorted((root / "chancellor_pending").glob("*.json")):
-        if active_only and ".processed" in path.stem:
+        if active_only and ".processed" in path.stem.lower():
             continue
         try:
             packet = json.loads(path.read_text(encoding="utf-8"))
-            if int(packet.get("repository_identity", {}).get("github_repository_id", -1)) == repository_id:
+            if isinstance(packet, dict) and int(packet.get("repository_identity", {}).get("github_repository_id", -1)) == repository_id:
                 return path
         except (OSError, ValueError, TypeError):
             continue
@@ -322,7 +322,7 @@ def stalled_candidates(root: str | Path, max_age_seconds: int = 86400) -> list[d
         stalled = []
         for row in rows:
             age = (now - datetime.fromisoformat(row["screened_at"].replace("Z", "+00:00"))).total_seconds()
-            if age > max_age_seconds and find_existing_packet(root, row["github_repository_id"]) is None:
+            if age > max_age_seconds and find_existing_packet(root, row["github_repository_id"], active_only=True) is None:
                 stalled.append({"repository": row["canonical_owner_repo"], "age_seconds": int(age)})
         return stalled
     finally:

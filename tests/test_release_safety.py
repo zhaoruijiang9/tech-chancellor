@@ -91,6 +91,10 @@ class ReleaseSafetyTests(unittest.TestCase):
             (root / "chancellor_pending").mkdir()
             packet = root / "chancellor_pending/test.json"
             packet.write_text('{"status":"PENDING_CODEX_REVIEW","repository_identity":{"github_repository_id":1}}')
+            db = Database(root / 'state/intelligence.db')
+            db.initialize()
+            from pti.models import RepositoryRecord
+            db.upsert_repository(RepositoryRecord(1, 'example/project', 'https://github.com/example/project'))
             with patch("pti.stage_b.CODEX_EXE", Path(temp) / "absent-codex"):
                 result = run_stage_b(root)
             self.assertEqual(result["failures"][0]["code"], "CODEX_NOT_CONFIGURED")
@@ -103,10 +107,14 @@ class ReleaseSafetyTests(unittest.TestCase):
             (root / "chancellor_pending").mkdir()
             packet = root / "chancellor_pending/test.json"
             packet.write_text('{"status":"PENDING_CODEX_REVIEW","repository_identity":{"github_repository_id":1}}')
+            db = Database(root / 'state/intelligence.db')
+            db.initialize()
+            from pti.models import RepositoryRecord
+            db.upsert_repository(RepositoryRecord(1, 'example/project', 'https://github.com/example/project'))
             failed = subprocess.CompletedProcess([], 1, stdout="", stderr="Authentication required: run codex login")
             with patch("pti.stage_b.subprocess.run", return_value=failed):
                 result = run_stage_b(root)
-            self.assertIn("Authentication required", result["failures"][0]["message"])
+            self.assertEqual(result["failures"][0]["code"], 'CODEX_AUTH_REQUIRED')
             self.assertEqual(result["processed"], 0)
             self.assertTrue(packet.exists())
             self.assertFalse((root / "state/chancellor.lock").exists())
