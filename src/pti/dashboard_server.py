@@ -225,6 +225,11 @@ class DashboardServer:
                     if path == "/api/health":
                         self._api(model.snapshot().get("health", {}))
                         return
+                    if path in {'/api/gaps', '/api/personal-capability-profile'}:
+                        from .gap_engine import gap_projection
+                        projection = gap_projection(self.server.root)
+                        self._api({'items': projection['gaps']} if path == '/api/gaps' else projection['profile'])
+                        return
                     if path == "/api/capabilities":
                         params = parse_qs(parsed.query)
                         filters = {key: values[0] for key, values in params.items() if values}

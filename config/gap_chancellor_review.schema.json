@@ -1,0 +1,159 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "decision",
+    "gap_assessment"
+  ],
+  "properties": {
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "WHAT_IS_IT",
+        "WHY_NOW",
+        "WHY_USER_MIGHT_CARE",
+        "WHAT_PROBLEM_DOES_IT_SOLVE",
+        "WHAT_USER_ALREADY_HAS",
+        "CAPABILITY_DELTA",
+        "IS_IT_ACTUALLY_BETTER",
+        "DUPLICATION",
+        "CURRENT_NEED_MATCH",
+        "INTEGRATION_COST",
+        "SECURITY_RISK",
+        "MATURITY",
+        "MAINTENANCE_RISK",
+        "BEST_ROUTE",
+        "ACTION"
+      ],
+      "properties": {
+        "WHAT_IS_IT": {
+          "type": "string"
+        },
+        "WHY_NOW": {
+          "type": "string"
+        },
+        "WHY_USER_MIGHT_CARE": {
+          "type": "string"
+        },
+        "WHAT_PROBLEM_DOES_IT_SOLVE": {
+          "type": "string"
+        },
+        "WHAT_USER_ALREADY_HAS": {
+          "type": "string"
+        },
+        "CAPABILITY_DELTA": {
+          "type": "string"
+        },
+        "IS_IT_ACTUALLY_BETTER": {
+          "type": "string"
+        },
+        "DUPLICATION": {
+          "type": "string"
+        },
+        "CURRENT_NEED_MATCH": {
+          "type": "string"
+        },
+        "INTEGRATION_COST": {
+          "type": "string"
+        },
+        "SECURITY_RISK": {
+          "type": "string"
+        },
+        "MATURITY": {
+          "type": "string"
+        },
+        "MAINTENANCE_RISK": {
+          "type": "string"
+        },
+        "BEST_ROUTE": {
+          "type": "string",
+          "enum": ["AI_AGENT", "AI_EXPERIENCE", "QUANT_DATA", "PRODUCTIVITY", "BUSINESS_MONEY", "RESEARCH_LEARNING", "WATCHLIST", "CHANGE_SIGNAL", "GENERAL"]
+        },
+        "ACTION": {
+          "type": "string",
+          "enum": [
+            "IGNORE",
+            "ARCHIVE",
+            "REFERENCE_ONLY",
+            "WATCH",
+            "CANDIDATE_FOR_QUARANTINE",
+            "USER_REVIEW_RECOMMENDED"
+          ]
+        }
+      }
+    },
+    "gap_assessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fit",
+        "value",
+        "capability_delta",
+        "baseline_comparison",
+        "must_have_coverage",
+        "risk_tier",
+        "risk_rationale",
+        "required_controls",
+        "license",
+        "maintenance",
+        "implementation_cost"
+      ],
+      "properties": {
+        "fit": {
+          "type": "string",
+          "enum": [
+            "DIRECT",
+            "PARTIAL",
+            "ADJACENT",
+            "NO_FIT"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "enum": [
+            "SIGNIFICANT",
+            "SMALL",
+            "NONE",
+            "UNKNOWN"
+          ]
+        },
+        "capability_delta": {
+          "type": "string"
+        },
+        "baseline_comparison": {
+          "type": "string"
+        },
+        "must_have_coverage": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "risk_tier": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "risk_rationale": {
+          "type": "string"
+        },
+        "required_controls": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "license": {
+          "type": "string"
+        },
+        "maintenance": {
+          "type": "string"
+        },
+        "implementation_cost": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

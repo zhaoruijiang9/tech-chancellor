@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repository_id", "rationale"],
+  "properties": {
+    "repository_id": {"type": "integer"},
+    "rationale": {"type": "string"}
+  }
+}

@@ -531,7 +531,7 @@ def enqueue_selected_pilots(db, *, limit: int = 1) -> list[dict]:
     return selected
 
 
-def run_activation_worker(root: str | Path, db, *, provider=None, limit: int = 3) -> list[dict]:
+def run_activation_worker(root: str | Path, db, *, provider=None, limit: int = 3, repository_id: int | None = None) -> list[dict]:
     from .protected_roots import check_writable
     check_writable(root)
     for directory in ('state/activation_work', 'managed_capabilities', 'quarantine', 'state/activation_receipts'):
@@ -544,7 +544,8 @@ def run_activation_worker(root: str | Path, db, *, provider=None, limit: int = 3
     results = []
     try:
         jobs = [job for job in db.list_activation_queue()
-                if job["status"] in {"PENDING", "RETRYABLE", "PROCESSING"}][:max(0, limit)]
+                if job["status"] in {"PENDING", "RETRYABLE", "PROCESSING"}
+                and (repository_id is None or job['repository_id'] == repository_id)][:max(0, limit)]
         for job in jobs:
             if job["attempt_count"] >= 3:
                 db.complete_activation(job["id"], "FAILED_TERMINAL", "MAX_RETRIES_EXCEEDED")

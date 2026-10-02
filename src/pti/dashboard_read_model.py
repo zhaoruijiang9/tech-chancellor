@@ -547,6 +547,8 @@ class DashboardReadModel:
         return "开发历史"
 
     def snapshot(self) -> dict[str, Any]:
+        from .gap_engine import gap_projection
+        gaps = gap_projection(self.root, self.db_path)
         cards = self.capabilities()
         entities = self._entity_snapshot()
         owned_capabilities = entities["capability_entities"]
@@ -566,6 +568,8 @@ class DashboardReadModel:
         return {
             "product": "TechChancellor",
             "name_zh": "技术丞相",
+            'personal_capability_profile': gaps['profile'],
+            'capability_gaps': gaps['gaps'],
             "status": "异常" if health.get("status") == "NOT_EVALUATED" else "提醒" if str(health.get("status", "")).startswith("DEGRADED") else "正常",
             "health": health,
             "secure_execution": secure_execution_status(self.root),

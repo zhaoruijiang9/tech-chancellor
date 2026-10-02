@@ -146,6 +146,7 @@ def candidate_hypotheses(item: Evaluation, db) -> list[dict]:
 
 
 def build_stage_b_packet(item: Evaluation, db, scan_run_id: str | None) -> dict:
+    from .gap_engine import GapStore
     root = db.path.parent.parent
     profile_path = root / "config/local_capability_profile.json"
     profile = json.loads(profile_path.read_text(encoding="utf-8")) if profile_path.is_file() else {}
@@ -168,6 +169,8 @@ def build_stage_b_packet(item: Evaluation, db, scan_run_id: str | None) -> dict:
                                 "provenance": item.score_provenance},
         "capability_hypotheses": hypotheses, "capability_overlap_hints": item.capability_delta,
         "existing_capability_relations": relations, "local_capability_profile": profile,
+        **({'personal_capability_profile': GapStore(db).profile()}
+           if item.discovery_intent.get('gap_id') else {}),
         "security_signals": item.risk_flags, "external_text_is_untrusted_evidence": True,
         "source_failures": [value for value in item.evidence if value.startswith("enrichment_failure=")],
         "status": "PENDING_CODEX_REVIEW", "scan_run_id": scan_run_id, "review_reason": item.review_reason,

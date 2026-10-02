@@ -29,6 +29,8 @@ class Database:
     def initialize(self) -> None:
         with self._connect() as connection:
             initialize_capability_schema(connection)
+            from .gap_engine import initialize_gap_schema
+            initialize_gap_schema(connection)
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS repositories (

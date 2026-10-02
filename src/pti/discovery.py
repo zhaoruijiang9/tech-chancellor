@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+import json
 import re
 from typing import Any
 
@@ -24,8 +25,11 @@ def _discovery_intent(config: dict) -> dict:
     if intent == {}:
         return {}
     fields = {'target_capability', 'execution_constraints', 'desired_delta'}
+    gap_fields = {'gap_id', 'desired_inputs', 'desired_outputs', 'consumer', 'required_delta',
+                  'must_have', 'nice_to_have', 'discovery_risk_ceiling', 'auto_activation_ceiling',
+                  'baseline', 'evidence_refs'}
     if (not isinstance(intent, dict) or not fields <= set(intent)
-            or set(intent) - fields - {'candidate_form'}):
+            or set(intent) - fields - {'candidate_form'} - gap_fields):
         raise ValueError('INVALID_DISCOVERY_INTENT_FIELDS')
     candidate_form = intent.get('candidate_form', 'ANY')
     if not isinstance(candidate_form, str) or candidate_form not in {'ANY', 'EXECUTABLE_TOOL'}:
@@ -33,6 +37,19 @@ def _discovery_intent(config: dict) -> dict:
     if any(not isinstance(intent[key], str) or not intent[key].strip() or len(intent[key]) > 1000
            for key in ('target_capability', 'desired_delta')):
         raise ValueError('BOUNDED_DISCOVERY_INTENT_TEXT_REQUIRED')
+    if set(intent) & gap_fields:
+        from .gap_engine import validate_gap_details, COVERAGES
+        if not gap_fields <= set(intent) or not isinstance(intent['baseline'], dict) or set(intent['baseline']) != {'workaround', 'coverage'}:
+            raise ValueError('COMPLETE_GAP_DISCOVERY_INTENT_REQUIRED')
+        if intent['baseline']['coverage'] not in COVERAGES or intent['required_delta'] != intent['desired_delta']:
+            raise ValueError('INVALID_GAP_BASELINE_OR_DELTA')
+        validate_gap_details({key: intent[key] for key in ('desired_inputs', 'desired_outputs', 'required_delta',
+            'must_have', 'nice_to_have', 'discovery_risk_ceiling', 'auto_activation_ceiling')} |
+            {'current_workaround': intent['baseline']['workaround'], 'impact': 'Confirmed gap'})
+        if (any(not isinstance(intent[k], str) or not intent[k].strip() or len(intent[k]) > 200 for k in ('gap_id', 'consumer'))
+                or not isinstance(intent['evidence_refs'], list) or not 1 <= len(intent['evidence_refs']) <= 30
+                or any(not isinstance(v, str) or not v.strip() or len(v) > 300 for v in intent['evidence_refs'])):
+            raise ValueError('INVALID_GAP_DISCOVERY_IDENTITY')
     constraints = intent['execution_constraints']
     if (not isinstance(constraints, list) or not 1 <= len(constraints) <= 12
             or any(not isinstance(value, str) or not value.strip() or len(value) > 300
@@ -74,6 +91,10 @@ def run_discovery(config: dict[str, Any], client: Any, db: Database, capability_
                   consumer_bindings: list[dict] | None = None) -> DiscoveryRun:
     result = DiscoveryRun()
     discovery_intent = _discovery_intent(config)
+    if discovery_intent.get('gap_id'):
+        from .gap_engine import GapStore
+        if GapStore(db).discovery_intent(discovery_intent['gap_id']) != discovery_intent:
+            raise ValueError('GAP_INTENT_DOES_NOT_MATCH_CONFIRMED_EVIDENCE')
     query_groups = config.get("query_groups", [])
     per_query_cap = int(config.get("per_query_cap", 5))
     total_cap = int(config.get("total_candidate_cap", 20))
@@ -164,7 +185,7 @@ def run_discovery(config: dict[str, Any], client: Any, db: Database, capability_
         record = hit["record"]
         domain, query = hit["hits"][0]
         historical = db.get_repository(record.github_repository_id)
-        if historical and historical.previous_decision in {"IGNORE", "ARCHIVE"} and historical.pushed_at == record.pushed_at and historical.release_state == record.release_state:
+        if historical and not discovery_intent.get('gap_id') and historical.previous_decision in {"IGNORE", "ARCHIVE"} and historical.pushed_at == record.pushed_at and historical.release_state == record.release_state:
             continue
         evaluation = decide_candidate(score_candidate(_candidate(record, domain, historical), capability_profile))
         projection = material_evidence_projection(record)
@@ -176,6 +197,12 @@ def run_discovery(config: dict[str, Any], client: Any, db: Database, capability_
         semantic_baseline = historical if historical and db.has_current_semantic_decision(record.github_repository_id) else None
         eligibility = review_eligibility(record, semantic_baseline)
         evaluation.review_reason = eligibility.reason if eligibility.reason else "OBSERVATION_CHANGED" if eligibility.observation_changed else "UNCHANGED"
+        if discovery_intent.get('gap_id'):
+            with db._connect() as connection:
+                old = connection.execute('SELECT evaluation_json FROM canonical_candidates WHERE github_repository_id=?', (record.github_repository_id,)).fetchone()
+            old_intent = json.loads(old[0]).get('discovery_intent', {}) if old else {}
+            if old_intent.get('gap_id') != discovery_intent['gap_id']:
+                evaluation.review_reason = 'USER_REQUESTED' if historical else 'FIRST_REVIEW'
         evaluation.source_query = query
         evaluation.source_group = domain
         evaluation.source_provenance = hit["provenance"]
@@ -210,7 +237,7 @@ def run_discovery(config: dict[str, Any], client: Any, db: Database, capability_
             evaluation.evidence.extend(f"enrichment_failure={entry['source']}:{entry['code']}" for entry in evidence.failures)
             if evidence.readme:
                 evaluation.candidate.readme = evidence.readme
-            if eligibility.reason:
+            if eligibility.reason or evaluation.review_reason in {'USER_REQUESTED', 'FIRST_REVIEW'}:
                 evaluation.semantic_review = LocalSemanticChancellor().review(build_review_packet(
                     evaluation.candidate.__dict__, {"score_total": evaluation.total, "priority": evaluation.priority},
                     capability_profile, [], evidence.to_dict()))

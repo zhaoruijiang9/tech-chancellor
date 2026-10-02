@@ -26,7 +26,7 @@ from pti import __version__
 def main(project_root: Path | None = None) -> int:
     parser = argparse.ArgumentParser(description="TechChancellor local technical intelligence")
     parser.add_argument("--version", action="version", version=__version__)
-    parser.add_argument("action", nargs="?", choices=["init", "scan", "stage-b", "repair-stranded-candidates", "activation-run", "activation-status", "activation-search", "activation-readiness", "risk-readiness", "feedback", "pending-count", "health", "build-library", "my-capabilities", "search-capabilities", "dashboard", "install-shortcut", "migrate-capabilities", "check-upstream", "review-upstream", "review-delta"], default="scan")
+    parser.add_argument("action", nargs="?", choices=["personal-profile", "gap-detect", "gap-list", "gap-observe", "gap-confirm", "gap-intent", "gap-discover", "gap-select", "gap-activate", "init", "scan", "stage-b", "repair-stranded-candidates", "activation-run", "activation-status", "activation-search", "activation-readiness", "risk-readiness", "feedback", "pending-count", "health", "build-library", "my-capabilities", "search-capabilities", "dashboard", "install-shortcut", "migrate-capabilities", "check-upstream", "review-upstream", "review-delta"], default="scan")
     parser.add_argument("repo", nargs="?")
     parser.add_argument("label", nargs="?")
     parser.add_argument("note", nargs="?", default="")
@@ -51,12 +51,55 @@ def main(project_root: Path | None = None) -> int:
     parser.add_argument("--review-id", type=int)
     parser.add_argument("--review-outcome", default="")
     parser.add_argument("--review-evidence", default="")
+    parser.add_argument('--gap-id')
+    parser.add_argument('--query', action='append', default=[])
+    parser.add_argument('--evidence-file', type=Path)
     args = parser.parse_args()
     root = (args.root or project_root or Path.cwd()).resolve()
     from pti.cli import validate_output_root
     guard = validate_output_root(root)
     if not guard.allowed:
         parser.error(guard.reason)
+    if args.action.startswith('gap-') or args.action == 'personal-profile':
+        from pti.gap_engine import GapStore, gap_projection
+        if args.action in {'gap-list', 'personal-profile'}:
+            result = gap_projection(root)
+            if args.action == 'personal-profile':
+                result = result['profile']
+        else:
+            db = Database(root / 'state/intelligence.db')
+            db.initialize()
+            store = GapStore(db)
+            if args.action == 'gap-detect':
+                result = store.detect()
+            elif args.action == 'gap-observe':
+                if not args.evidence_file:
+                    parser.error('gap-observe requires --evidence-file containing an explicit request')
+                from pti.protected_roots import check_target
+                path = check_target(root, args.evidence_file if args.evidence_file.is_absolute() else root / args.evidence_file)
+                if not path.is_relative_to(root / 'state/gap-evidence') or path.stat().st_size > 50000:
+                    parser.error('gap evidence intake must be a bounded local state/gap-evidence JSON file')
+                data = json.loads(path.read_text(encoding='utf-8'))
+                store.register_request(data['request_id'], data['request'])
+                result = store.detect()
+            else:
+                if not args.gap_id:
+                    parser.error(args.action + ' requires --gap-id')
+                if args.action == 'gap-intent':
+                    result = store.discovery_intent(args.gap_id)
+                elif args.action == 'gap-confirm':
+                    result = store.confirm(args.gap_id)
+                elif args.action == 'gap-select':
+                    from pti.gap_discovery import select_for_gap
+                    result = {'best_candidate': select_for_gap(root, args.gap_id), 'gap': store.get(args.gap_id)}
+                elif args.action == 'gap-activate':
+                    from pti.gap_discovery import activate_selected_for_gap
+                    result = activate_selected_for_gap(root, args.gap_id)
+                else:
+                    from pti.gap_discovery import discover_for_gap
+                    result = discover_for_gap(root, args.gap_id, args.query)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result.get('status', '') not in {'GAP_DISCOVERY_PARTIAL', 'GAP_DISCOVERY_LOCKED'} else 1
     if args.action == 'risk-readiness':
         from pti.risk_library import audit_library_risk
         db = Database(root / 'state/intelligence.db')

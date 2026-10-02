@@ -82,6 +82,18 @@ For a known historical handoff problem, first run `python run.py repair-stranded
 
 `python run.py activation-run --limit 1` uses the current worker and existing safety adapters, not arbitrary executable third-party packages. `python run.py activation-search QUERY` reads only an already validated local index. An empty installation has no active index.
 
+## Evidence-backed capability gaps
+
+`python run.py personal-profile` queries actually qualified AVAILABLE/USED
+capabilities. `python run.py gap-detect` identifies supported needs from current
+history; platform activation blockers remain observations rather than workflow
+priorities. `gap-intent`, `gap-discover`, `stage-b` and `gap-select` continue the
+bounded existing Radar/Chancellor pipeline. Discovery includes T3/T4 solutions,
+while activation retains the existing ceilings and human gates.
+
+See [Gap model, evidence intake, lifecycle and APIs](GAPS.md) for contracts and
+examples. Availability alone cannot mark a gap FILLED.
+
 ## Development Checks
 
 ```powershell
