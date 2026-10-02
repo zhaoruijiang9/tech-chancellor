@@ -55,7 +55,8 @@ def plan_digest(plan: dict) -> str:
     return hashlib.sha256(json.dumps(validate_plan(plan), sort_keys=True).encode()).hexdigest()
 
 
-def extract_reviewed_source(payload: bytes, scope: Path, execution: dict | None = None) -> dict:
+def extract_reviewed_source(payload: bytes, scope: Path, execution: dict | None = None,
+                            policy_root: Path | None = None) -> dict:
     # Existing archive validator runs first. This adds Windows filename and
     # full-source restrictions before any candidate file is written.
     from .activation_worker import safe_readme_from_archive
@@ -103,7 +104,7 @@ def extract_reviewed_source(payload: bytes, scope: Path, execution: dict | None 
         path = scope / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(raw)
-    analysis = analyze_tree(scope)
+    analysis = analyze_tree(scope, policy_root=policy_root)
     forbidden = {'symlink', 'oversized_file', 'credential_access', 'service_install',
                  'privilege_escalation', 'protected_path', 'postinstall', 'malformed_manifest'}
     if tiered and execution.get('lifecycle_policy') == 'DISABLED':

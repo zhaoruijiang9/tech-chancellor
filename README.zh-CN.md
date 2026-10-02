@@ -35,7 +35,7 @@ python -m venv .venv
 在另一终端开始一次有界、只读的公开发现：
 
 ```powershell
-.venv\Scripts\python.exe run.py scan --config config/discovery.quickstart.json --dry-run
+.venv\Scripts\python.exe run.py scan --config config/discovery.quickstart.json
 .venv\Scripts\python.exe run.py build-library
 .venv\Scripts\python.exe run.py my-capabilities
 ```

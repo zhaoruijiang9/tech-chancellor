@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "techchancellor"
+version = "0.2.0"
+description = "Local, evidence-bounded technical intelligence and capability library"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+dependencies = []
+
+[project.scripts]
+techchancellor = "pti.entrypoint:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+pti = ["data/*.json", "data/defaults/*.json", "dashboard_assets/*", "public_egress_proxy.js"]

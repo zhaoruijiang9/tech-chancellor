@@ -163,6 +163,9 @@ class DashboardReadModel:
                                     "consecutive_failures": failures}}
         return {
             "source_id": source_id,
+            "implementation_states": [row[0] for row in connection.execute('''SELECT p.state
+                FROM personal_states p JOIN capability_implementations i ON i.implementation_id=p.subject_id
+                WHERE p.subject_type='IMPLEMENTATION' AND i.source_id=?''', (source_id,))],
             "source_type": source["source_type"],
             "capability_mappings": mappings,
             "source_freshness": dict(freshness) if freshness else None,

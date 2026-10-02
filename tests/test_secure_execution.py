@@ -39,7 +39,7 @@ class SecureExecutionTests(unittest.TestCase):
             self.spec(network_policy='HOST')
 
     def test_rejects_credentials_and_arbitrary_mounts(self):
-        for extra in ({'environment': {'GH_TOKEN': 'synthetic'}}, {'mounts': ['D:\\money']},
+        for extra in ({'environment': {'GH_TOKEN': 'synthetic'}}, {'mounts': ['C:/ProtectedProject']},
                       {'privileged': True}, {'docker_socket': True}, {'service_behavior': 'DAEMON'}):
             with self.subTest(extra=extra), self.assertRaises(SandboxRejected):
                 self.spec(**extra)

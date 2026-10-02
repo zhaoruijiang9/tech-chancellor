@@ -7,6 +7,8 @@ from typing import Any
 
 
 def _write(root: Path, filename: str, payload: bytes, manifest: dict[str, Any]) -> dict[str, Any]:
+    from .protected_roots import check_writable
+    check_writable(root)
     root = root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     path = root / filename

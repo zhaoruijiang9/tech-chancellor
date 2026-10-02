@@ -276,6 +276,12 @@ class DockerWSL2Backend:
         # Reject arbitrary host/project paths before resolving or reading them.
         if Path(snapshot).absolute() != expected.absolute():
             raise SandboxRejected('ONLY_QUARANTINED_JOB_SNAPSHOT_ALLOWED')
+        from .protected_roots import check_target
+        try:
+            check_target(self.root, expected)
+            check_target(self.root, self.root / 'state/secure_execution/runs')
+        except ValueError as exc:
+            raise SandboxRejected('PROTECTED_ROOT_OVERLAP') from exc
         if expected.resolve() != expected.absolute() or not expected.is_dir():
             raise SandboxRejected('SOURCE_SNAPSHOT_LINK_OR_MISSING')
         _tree_hashes(expected)

@@ -46,7 +46,7 @@ def scan_text(text):
 
 
 def config_leaks(path, text):
-    if not path.startswith("config/") or path.endswith(".example.json"):
+    if not path.startswith(("config/", "src/pti/data/defaults/")) or path.endswith(".example.json"):
         return []
     try:
         data = json.loads(text)

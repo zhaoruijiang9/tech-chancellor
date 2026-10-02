@@ -15,7 +15,13 @@ python run.py check-upstream
 python run.py dashboard --browser
 ```
 
-The first scan can use `python run.py scan --config config/discovery.quickstart.json --dry-run`. Public reads are request-bounded, subject to GitHub rate limits and recorded separately from final review. `--dry-run` does not mean no local writes: scan evidence and pending packets may be persisted. It does mean no third-party installation or execution.
+The first scan can use `python run.py scan --config config/discovery.quickstart.json`. Public reads are request-bounded, subject to GitHub rate limits and recorded separately from final review. Scan always performs discovery only: it may persist local evidence and pending packets but never installs or executes third-party projects. There is no live-execution scan option. The former always-true `--dry-run` option has been removed.
+
+An editable installation is supported with `python -m pip install -e .`. The public command is `techchancellor`; its runtime directory defaults to the current directory, or can be selected with `--root PATH`. Start with `techchancellor init`, then `techchancellor health` or `techchancellor dashboard`. The source-checkout `python run.py` and Windows launchers retain their existing project-root behavior.
+
+Machine-local protection is configured in ignored `state/protected_roots.local.json`: `{"version":1,"protected_roots":["C:/PrivateProject"]}`. Use absolute paths. Output and sandbox targets overlapping a protected root are rejected, including ancestor mounts. This configuration never authorizes access to protected data.
+
+Capability knowledge is in `src/pti/data/capability_registry.v1.json`. Definitions and references are strictly validated before migration; personal use, approval, receipts and machine paths remain in local state. Scoring output includes `score_provenance`: fixed maintenance/integration defaults are heuristics, and star-derived maturity is only a proxy, not a measured quality claim.
 
 For a bounded task-directed scan, an ignored local discovery config may include
 `discovery_intent` with `target_capability`, `execution_constraints` (1-12 short

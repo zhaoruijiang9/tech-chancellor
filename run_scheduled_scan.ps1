@@ -22,7 +22,7 @@ function Invoke-PtiProcess([string]$file, [string[]]$arguments, [string]$stdout,
     return $process.ExitCode
 }
 
-$scanExit = Invoke-PtiProcess $python @('run.py', 'scan', '--dry-run') (Join-Path $state 'scheduled-scan.log') (Join-Path $state 'scheduled-scan.error.log')
+$scanExit = Invoke-PtiProcess $python @('run.py', 'scan') (Join-Path $state 'scheduled-scan.log') (Join-Path $state 'scheduled-scan.error.log')
 try {
     $upstreamScript = Join-Path $root 'run_scheduled_upstream.ps1'
     Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', $upstreamScript) -WindowStyle Hidden | Out-Null

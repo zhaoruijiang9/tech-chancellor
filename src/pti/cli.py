@@ -20,14 +20,14 @@ class OutputGuard:
     reason: str
 
 
-def validate_output_root(root: str | Path) -> OutputGuard:
-    candidate = Path(root).resolve()
-    forbidden = Path("D:/money").resolve()
+def validate_output_root(root: str | Path, policy_root: str | Path | None = None) -> OutputGuard:
+    from .protected_roots import check_target
     try:
-        candidate.relative_to(forbidden)
-    except ValueError:
-        return OutputGuard(True, "independent intelligence root")
-    return OutputGuard(False, "D:/money is a protected production root")
+        check_target(policy_root or Path(__file__).resolve().parents[2], root)
+        check_target(root, root)
+    except (ValueError, OSError) as exc:
+        return OutputGuard(False, str(exc))
+    return OutputGuard(True, "independent intelligence root")
 
 
 def run_once(root: str | Path, config_path: str | Path, profile_path: str | Path, dry_run: bool = True) -> dict:
@@ -81,9 +81,6 @@ def record_feedback(root: str | Path, repo: str, label: str, note: str = "") -> 
     record = next((item for item in db.list_repositories() if item.canonical_owner_repo.lower() == repo.lower()), None)
     if record is None:
         raise ValueError(f"repository not found in ledger: {repo}")
-        history = db.latest_chancellor_history(record.github_repository_id)
-        observation = db.latest_candidate_observation(record.github_repository_id)
-        route = record.previous_routes[0] if record.previous_routes else None
     history = db.latest_chancellor_history(record.github_repository_id)
     observation = db.latest_candidate_observation(record.github_repository_id)
     route = record.previous_routes[0] if record.previous_routes else None

@@ -48,12 +48,25 @@ def audit_library_risk(root: Path, db, reviews: dict | None = None) -> dict:
                             'host_access': 'NO_HOST_ACCESS', 'privilege': 'UNPRIVILEGED', 'data_sensitivity': 'PUBLIC'}
                 confidence = 'REGISTERED_NON_EXECUTABLE_FORM'
             # Existing high-sensitivity gates survive even a supplied low-risk proposal.
-            hazards = str(row['canonical_name'] or '').lower()
-            if any(marker in hazards for marker in ('tradingagents', 'backtesting-engine', 'minecontext')):
+            from .policy_facts import implementation_facts
+            facts = implementation_facts(connection, row['github_repository_id'])
+            if facts['sensitive']:
                 evidence['sensitive_behavior'] = True
                 contract = {**contract, 'data_sensitivity': 'SENSITIVE'}
                 confidence = 'EXISTING_PROTECTED_BOUNDARY'
+            if facts.get('credential_requirements'):
+                contract = {**contract, 'credential_requirements': facts['credential_requirements']}
+            if facts.get('service_persistence') == 'PERSISTENT':
+                contract = {**contract, 'execution_mode': 'SERVICE'}
+            if facts.get('host_access') == 'SENSITIVE':
+                contract = {**contract, 'host_access': 'SENSITIVE'}
+            if facts.get('execution_requirements'):
+                evidence['unknown_behaviors'] = facts['execution_requirements']
             result = evaluate_risk_policy(contract, evidence, controls)
+            if facts['human_gate']:
+                result['human_approval_required'] = True
+                result['auto_validation_eligible'] = result['auto_promotion_eligible'] = False
+                result['missing_controls'].append('IMPLEMENTATION_FACTS_HUMAN_GATE')
             if row['activation_state'] in {'BLOCKED_HUMAN', 'FAILED_WITH_EXPLAINED_REASON'}:
                 result['human_approval_required'] = True
                 result['auto_validation_eligible'] = result['auto_promotion_eligible'] = False

@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from dataclasses import replace
@@ -127,8 +128,13 @@ class Phase1Tests(unittest.TestCase):
 
     def test_money_path_is_never_an_output_target(self):
         from pti.cli import validate_output_root
-        self.assertTrue(validate_output_root(Path("D:/personal-tech-intelligence")).allowed)
-        self.assertFalse(validate_output_root(Path("D:/money")).allowed)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / 'product'
+            (root / 'state').mkdir(parents=True)
+            protected = Path(d) / 'protected-project'
+            (root / 'state/protected_roots.local.json').write_text(json.dumps({'version': 1, 'protected_roots': [str(protected)]}))
+            self.assertTrue(validate_output_root(root, root).allowed)
+            self.assertFalse(validate_output_root(protected, root).allowed)
 
     def test_discovery_writes_candidates_and_preserves_failure_state(self):
         with tempfile.TemporaryDirectory() as directory:

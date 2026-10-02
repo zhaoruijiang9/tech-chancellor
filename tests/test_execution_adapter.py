@@ -118,6 +118,9 @@ class ExecutionAdapterTests(unittest.TestCase):
                 db, _, _ = fixture_candidate(root)
                 with db._connect() as connection:
                     connection.execute(mutation)
+                if mutation.startswith('UPDATE'):
+                    from pti.policy_facts import set_policy_facts
+                    set_policy_facts(db, 7, {'domain_sensitivity': 'FINANCIAL'}, 'synthetic financial review')
                 result = run_activation_worker(root, db, provider=FakeProvider(fixture_archive()))
                 self.assertEqual(result[0]['status'], 'BLOCKED_HUMAN')
                 if mutation.startswith('INSERT'):
@@ -148,7 +151,7 @@ class ExecutionAdapterTests(unittest.TestCase):
             _, _, plan = fixture_candidate(backend.root)
             from pti.secure_execution import ExecutionContract
             with patch('pti.secure_execution._tree_hashes') as hashes, self.assertRaises(SandboxRejected):
-                backend.prepare(ExecutionContract.from_dict(plan['execution']), Path('D:/money'), 'synthetic', 7)
+                backend.prepare(ExecutionContract.from_dict(plan['execution']), Path(d) / 'protected-project', 'synthetic', 7)
             hashes.assert_not_called()
 
     def test_readiness_audit_does_not_recreate_verified_platform_gap(self):

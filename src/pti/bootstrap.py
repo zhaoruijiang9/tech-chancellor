@@ -1,4 +1,5 @@
 import json
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -20,8 +21,20 @@ RUNTIME_DIRECTORIES = (
 def initialize_project(root: str | Path, config_path: str | Path, profile_path: str | Path) -> dict[str, Any]:
     """Create the local runtime shape and verify the shipped JSON inputs."""
     root = Path(root).resolve()
+    from .protected_roots import check_writable
+    check_writable(root)
+    check_writable(root, root)
     config_path = Path(config_path).resolve()
     profile_path = Path(profile_path).resolve()
+    check_writable(profile_path, root)
+    # Shipped defaults contain knowledge/configuration only, never personal state.
+    defaults = files('pti').joinpath('data/defaults')
+    for item in defaults.iterdir():
+        target = root / 'config' / item.name
+        if not target.exists():
+            check_writable(target, root)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(item.read_text(encoding='utf-8'), encoding='utf-8')
     template = root / "config/local_capability_profile.example.json"
     if not profile_path.exists() and template.is_file():
         profile_path.parent.mkdir(parents=True, exist_ok=True)

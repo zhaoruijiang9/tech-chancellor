@@ -35,8 +35,11 @@ class Phase2Tests(unittest.TestCase):
     def test_static_analysis_flags_executable_credentials_and_protected_path(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "unsafe.py").write_text('import os\ntoken=os.getenv("API_KEY")\npath="D:\\protected-project"', encoding="utf-8")
-            report = analyze_tree(root)
+            (root / 'state').mkdir()
+            protected = root / 'protected-project'
+            (root / 'state/protected_roots.local.json').write_text(json.dumps({'version':1,'protected_roots':[str(protected)]}))
+            (root / "unsafe.py").write_text('import os\ntoken=os.getenv("API_KEY")\npath=' + repr(str(protected)), encoding="utf-8")
+            report = analyze_tree(root, policy_root=root)
             self.assertIn("credential_access", report["findings"])
             self.assertIn("protected_path", report["findings"])
 

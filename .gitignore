@@ -2,6 +2,9 @@
 **/__pycache__/
 *.py[cod]
 .pytest_cache/
+build/
+dist/
+*.egg-info/
 state/
 chancellor_pending/
 inbox/

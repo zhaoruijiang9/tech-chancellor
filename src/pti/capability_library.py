@@ -84,6 +84,10 @@ def _card(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def build_library(root: str | Path, db_path: str | Path | None = None) -> dict[str, Any]:
+    from .protected_roots import check_writable
+    check_writable(root)
+    check_writable(Path(root) / 'library/generated', root)
+    check_writable(Path(root) / 'reports', root)
     root = Path(root).resolve()
     db_path = db_path or root / "state" / "intelligence.db"
     output = root / "library" / "generated"

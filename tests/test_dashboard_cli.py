@@ -3,11 +3,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 import run
+from pti import entrypoint
 
 
 class DashboardCliTests(unittest.TestCase):
     def test_dashboard_defaults_to_loopback_and_no_browser_can_be_requested(self):
-        with patch.object(run, "serve_dashboard", return_value=0) as serve:
+        with patch.object(entrypoint, "serve_dashboard", return_value=0) as serve:
             with patch("sys.argv", ["run.py", "dashboard", "--no-browser"]):
                 self.assertEqual(run.main(), 0)
         serve.assert_called_once()
@@ -26,11 +27,11 @@ class DashboardCliTests(unittest.TestCase):
         self.assertIn("PYTHONUTF8=1", text)
         self.assertIn("pythonw.exe", text)
         self.assertIn("dashboard", text)
-        self.assertNotIn("D:\\personal-tech-intelligence", text)
+        self.assertNotIn(str(Path(__file__).parents[1].resolve()), text)
 
     def test_install_shortcut_is_an_explicit_action(self):
         result = {"status": "SHORTCUT_CREATED", "path": "C:/Desktop/技术丞相.lnk"}
-        with patch.object(run, "install_desktop_shortcut", return_value=result) as install:
+        with patch.object(entrypoint, "install_desktop_shortcut", return_value=result) as install:
             with patch("sys.argv", ["run.py", "install-shortcut"]):
                 self.assertEqual(run.main(), 0)
         install.assert_called_once_with(Path(run.__file__).parent)

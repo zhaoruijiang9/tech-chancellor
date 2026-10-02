@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from .registry import load_registry
 
 
 SCHEMA_VERSION = 1
@@ -22,85 +23,6 @@ RELATION_TYPES = {
     "COMPLEMENTS",
     "CONFLICTS_WITH",
 }
-
-
-CAPABILITY_DEFINITIONS = {
-    "PROJECT_ARCHITECTURE_VISUALIZATION": ("项目架构可视化", "生成可核验的架构、数据流、时序和前后对比视图"),
-    "SPECIFICATION_DRIVEN_DEVELOPMENT": ("规格驱动开发", "在实现前明确规格、边界与验收条件"),
-    "TRACEABLE_IMPLEMENTATION_GATES": ("可追踪实施门槛", "把计划、实现和验证连接为可审计交付链"),
-    "STRUCTURED_DEVELOPMENT_WORKFLOW": ("结构化开发工作流", "按澄清、规划、实现和验证阶段组织复杂开发"),
-    "REPOSITORY_CONTEXT_MAPPING": ("代码库上下文映射", "组织仓库结构、符号和调用关系"),
-    "CODEBASE_SEMANTIC_RETRIEVAL": ("代码库语义检索", "跨文件按概念检索相关代码与上下文"),
-    "AGENT_WORKFLOW_ORCHESTRATION": ("Agent 工作流编排", "组织多阶段或多角色 Agent 工作流"),
-    "CONTEXT_COMPRESSION": ("上下文压缩", "压缩工具输出并保留关键证据"),
-    "DESKTOP_CONTEXT_CAPTURE": ("桌面上下文采集", "采集和组织桌面活动上下文"),
-    "SKILL_ECOSYSTEM_DISCOVERY": ("Skill 生态发现", "从第三方索引发现候选能力方向"),
-    "MULTI_AGENT_FINANCIAL_RESEARCH": ("多 Agent 金融研究", "以多角色 Agent 组织金融研究流程"),
-    "QUANT_BACKTEST_EXPERIMENTATION": ("量化回测实验", "在隔离的公开或合成数据上设计回测实验"),
-}
-
-
-SOURCE_CAPABILITY_MAP = {
-    "composiohq/awesome-claude-skills": [("SKILL_ECOSYSTEM_DISCOVERY", "COMPLEMENT")],
-    "foundationagents/metagpt": [("AGENT_WORKFLOW_ORCHESTRATION", "OVERLAP")],
-    "tauricresearch/tradingagents": [
-        ("MULTI_AGENT_FINANCIAL_RESEARCH", "NEW_CAPABILITY"),
-        ("AGENT_WORKFLOW_ORCHESTRATION", "OVERLAP"),
-    ],
-    "bmad-code-org/bmad-method": [
-        ("STRUCTURED_DEVELOPMENT_WORKFLOW", "COMPLEMENT"),
-        ("TRACEABLE_IMPLEMENTATION_GATES", "COMPLEMENT"),
-    ],
-    "cased/kit": [("REPOSITORY_CONTEXT_MAPPING", "OVERLAP")],
-    "chunkhound/chunkhound": [("CODEBASE_SEMANTIC_RETRIEVAL", "COMPLEMENT")],
-    "coleam00/archon": [("AGENT_WORKFLOW_ORCHESTRATION", "OVERLAP")],
-    "github/spec-kit": [
-        ("SPECIFICATION_DRIVEN_DEVELOPMENT", "COMPLEMENT"),
-        ("TRACEABLE_IMPLEMENTATION_GATES", "COMPLEMENT"),
-    ],
-    "gmickel/flow-next": [("AGENT_WORKFLOW_ORCHESTRATION", "OVERLAP")],
-    "headroomlabs-ai/headroom": [("CONTEXT_COMPRESSION", "COMPLEMENT")],
-    "langchain-ai/langchain": [("AGENT_WORKFLOW_ORCHESTRATION", "OVERLAP")],
-    "nieledran/backtesting-engine": [("QUANT_BACKTEST_EXPERIMENTATION", "NEW_CAPABILITY")],
-    "tt-a1i/archify": [("PROJECT_ARCHITECTURE_VISUALIZATION", "NEW_CAPABILITY")],
-    "volcengine/minecontext": [("DESKTOP_CONTEXT_CAPTURE", "COMPLEMENT")],
-}
-
-
-METHOD_DEFINITIONS = {
-    "bmad-code-org/bmad-method": [
-        ("BMAD_REQUIREMENTS_CLARIFICATION", "需求澄清", "在规划前澄清目标、约束和未知项"),
-        ("BMAD_PHASED_DELIVERY", "阶段化交付", "按规划、实现和验证阶段推进复杂任务"),
-        ("BMAD_VERIFICATION_LOOP", "验证闭环", "在完成声明前保留可重复验证证据"),
-    ],
-    "github/spec-kit": [
-        ("SPEC_KIT_SPECIFICATION_FIRST", "规格先行", "实现前形成可验收规格"),
-        ("SPEC_KIT_ACCEPTANCE_GATES", "验收门槛", "用明确条件约束实现与完成声明"),
-        ("SPEC_KIT_TRACEABLE_PLANNING", "可追踪规划", "保持需求、计划、实现和验证之间的追踪关系"),
-    ],
-}
-
-
-CAPABILITY_RELATIONS = [
-    (
-        "SPECIFICATION_DRIVEN_DEVELOPMENT",
-        "COMPLEMENTS",
-        "TRACEABLE_IMPLEMENTATION_GATES",
-        "Spec Kit separates specification from implementation and verification gates.",
-    ),
-    (
-        "STRUCTURED_DEVELOPMENT_WORKFLOW",
-        "COMPLEMENTS",
-        "TRACEABLE_IMPLEMENTATION_GATES",
-        "BMAD combines phased workflow guidance with explicit completion checks.",
-    ),
-    (
-        "MULTI_AGENT_FINANCIAL_RESEARCH",
-        "DEPENDS_ON",
-        "AGENT_WORKFLOW_ORCHESTRATION",
-        "TradingAgents organizes financial research through multiple coordinated agent roles.",
-    ),
-]
 
 
 def project_activation_state(db_path: str | Path, repository_id: int, state: str, evidence_ref: str) -> None:
@@ -184,6 +106,11 @@ def initialize_capability_schema(connection: sqlite3.Connection) -> None:
         CREATE TABLE IF NOT EXISTS capability_schema_meta (
             schema_version INTEGER PRIMARY KEY,
             applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS implementation_policy_facts (
+            repository_id INTEGER PRIMARY KEY,
+            facts_json TEXT NOT NULL,
+            evidence_ref TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS capability_migrations (
             migration_name TEXT PRIMARY KEY,
@@ -804,17 +731,51 @@ class CapabilityStore:
                 record["request_count"], record.get("failure_class"),
             ))
 
+    def _sync_registry_knowledge(self, registry: dict) -> None:
+        """Add reviewed-source knowledge only; never overwrite local lifecycle facts."""
+        definitions = {c['id']: c for c in registry['capabilities']}
+        methods = {m['id']: m for m in registry['methods']}
+        with self._connect() as connection:
+            for source in registry['sources']:
+                rows = connection.execute('''SELECT i.implementation_id,s.source_id FROM capability_sources s
+                    JOIN capability_implementations i USING(source_id)
+                    JOIN chancellor_decisions d ON d.github_repository_id=s.github_repository_id
+                    WHERE lower(s.canonical_name)=?''', (source['repository'].lower(),)).fetchall()
+                for implementation in rows:
+                    for mapping in source['capabilities']:
+                        c = definitions[mapping['capability_id']]
+                        connection.execute('INSERT OR IGNORE INTO capabilities(capability_id,name,description) VALUES (?,?,?)',
+                                           (c['id'], c['name'], c['description']))
+                        connection.execute('''INSERT OR IGNORE INTO implementation_capabilities
+                            (implementation_id,capability_id,delta_kind,evidence_ref) VALUES (?,?,?,?)''',
+                            (implementation['implementation_id'], c['id'], mapping['delta'], 'registry:v1 source mapping hypothesis'))
+                    for method_id in source['methods']:
+                        m = methods[method_id]
+                        connection.execute('INSERT OR IGNORE INTO methods(method_id,source_id,name,description) VALUES (?,?,?,?)',
+                                           (m['id'], implementation['source_id'], m['name'], m['description']))
+            known = {r[0] for r in connection.execute('SELECT capability_id FROM capabilities')}
+            for relation in registry['relations']:
+                if relation['from'] in known and relation['to'] in known:
+                    connection.execute('''INSERT OR IGNORE INTO capability_relations
+                        (from_capability_id,relation_type,to_capability_id,evidence_ref) VALUES (?,?,?,?)''',
+                        (relation['from'], relation['relation'], relation['to'], relation['evidence']))
+
     def migrate_reviewed_sources(self) -> dict[str, int]:
+        registry = load_registry()
+        definitions = {c['id']: c for c in registry['capabilities']}
+        methods = {m['id']: m for m in registry['methods']}
+        sources = {s['repository'].lower(): s for s in registry['sources']}
         with self._connect() as connection:
             migrated = connection.execute(
                 "SELECT 1 FROM capability_migrations WHERE migration_name='reviewed_sources_v1'"
             ).fetchone()
-            rows = [] if migrated else connection.execute(
+            rows = connection.execute(
                 """SELECT r.github_repository_id,r.canonical_owner_repo,r.url,
                 COALESCE(a.activation_state,'') activation_state,
                 COALESCE(a.evidence_maturity,'') evidence_maturity,
                 COALESCE(a.isolated_test_status,'') isolated_test_status,
                 COALESCE(a.trial_status,'') trial_status,
+                COALESCE(a.rollback_status,'') rollback_status,
                 COALESCE(a.real_use_outcome,'') real_use_outcome,
                 (SELECT label FROM user_feedback f WHERE f.github_repository_id=r.github_repository_id
                  ORDER BY f.id DESC LIMIT 1) feedback_label,
@@ -823,9 +784,11 @@ class CapabilityStore:
                 FROM repositories r
                 JOIN chancellor_decisions d USING(github_repository_id)
                 LEFT JOIN activation_records a USING(github_repository_id)
+                WHERE NOT EXISTS (SELECT 1 FROM capability_sources s WHERE s.github_repository_id=r.github_repository_id)
                 ORDER BY r.github_repository_id"""
             ).fetchall()
-        if migrated:
+        if migrated and not rows:
+            self._sync_registry_knowledge(registry)
             snapshot = self.library_snapshot()
             return {
                 "reviewed_sources": len(snapshot["sources"]),
@@ -856,17 +819,20 @@ class CapabilityStore:
                 "TOOL_OR_WORKFLOW",
                 str(row["activation_state"] or "OBSERVED"),
             )
-            for capability_id, delta_kind in SOURCE_CAPABILITY_MAP.get(repository_key, []):
-                name, description = CAPABILITY_DEFINITIONS[capability_id]
-                self.upsert_capability(capability_id, name, description)
+            source = sources.get(repository_key, {'capabilities': [], 'methods': []})
+            for mapping in source['capabilities']:
+                capability_id, delta_kind = mapping['capability_id'], mapping['delta']
+                definition = definitions[capability_id]
+                self.upsert_capability(capability_id, definition['name'], definition['description'])
                 self.link_implementation_capability(
                     implementation_id,
                     capability_id,
                     delta_kind,
                     f"V0.9 decision and source review: {repository}",
                 )
-            for method_id, name, description in METHOD_DEFINITIONS.get(repository_key, []):
-                self.upsert_method(method_id, source_id, name, description)
+            for method_id in source['methods']:
+                method = methods[method_id]
+                self.upsert_method(method_id, source_id, method['name'], method['description'])
                 self.record_method_evidence(
                     method_id,
                     "DISTILLED_REFERENCE",
@@ -880,34 +846,38 @@ class CapabilityStore:
                     AND subject_id=? AND evidence_ref LIKE 'migration:%'""",
                     (implementation_id,),
                 )
-            if (repository_key == "tt-a1i/archify" and row["activation_state"] == "USED"
+            if (row["activation_state"] == "USED"
                     and row["evidence_maturity"] == "USED" and row["isolated_test_status"] == "PASS"
+                    and row['trial_status'] == 'ENABLED_CONTROLLED' and row['rollback_status'] == 'READY'
                     and row["real_use_outcome"] == "USED_SUCCESSFULLY"):
                 for state in ("VERIFIED", "USED", "AVAILABLE"):
                     self.set_personal_state(
                         "IMPLEMENTATION", implementation_id, state, "migration: activation and real-use evidence"
                     )
-                    self.set_personal_state(
-                        "CAPABILITY", "PROJECT_ARCHITECTURE_VISUALIZATION", state, "migration: Archify controlled real use"
-                    )
-            elif repository_key == "nieledran/backtesting-engine" and row["feedback_label"] == "APPROVE_FOR_REVIEW":
+                    # A multi-capability source does not prove every hypothesis was used.
+                    for mapping in source['capabilities'] if len(source['capabilities']) == 1 else []:
+                        self.set_personal_state("CAPABILITY", mapping['capability_id'], state,
+                                                "migration: controlled activation and real-use evidence")
+            elif row["feedback_label"] == "APPROVE_FOR_REVIEW":
                 state = "VALIDATING" if row["queue_status"] == "PROCESSING" else "APPROVED_WAITING_VALIDATION"
                 self.set_personal_state("IMPLEMENTATION", implementation_id, state, "migration: owner feedback APPROVE_FOR_REVIEW")
-            elif repository_key == "tauricresearch/tradingagents":
+            elif row["activation_state"] == "BLOCKED_HUMAN":
                 self.set_personal_state("IMPLEMENTATION", implementation_id, "HUMAN_DECISION", "migration: sensitive boundary unresolved")
-            elif repository_key == "coleam00/archon":
+            elif row["activation_state"] in {"FAILED_WITH_EXPLAINED_REASON", "ISOLATED_TEST_FAIL", "STATIC_ANALYSIS_FAIL"}:
                 self.set_personal_state("IMPLEMENTATION", implementation_id, "VALIDATION_FAILED", "migration: controlled activation stopped safely")
-            elif repository_key in {"foundationagents/metagpt", "langchain-ai/langchain"}:
-                self.set_personal_state("IMPLEMENTATION", implementation_id, "REJECTED", "migration: high overlap and no validated delta")
+            elif row["feedback_label"] in {"NOT_USEFUL", "TOO_RISKY"}:
+                self.set_personal_state("IMPLEMENTATION", implementation_id, "REJECTED", "migration: owner rejection evidence")
             else:
                 self.set_personal_state("IMPLEMENTATION", implementation_id, "WATCHLIST", "migration: reviewed reference only")
-        for from_id, relation, to_id, evidence in CAPABILITY_RELATIONS:
+        for item in registry['relations']:
+            from_id, relation, to_id, evidence = item['from'], item['relation'], item['to'], item['evidence']
             if self.get_capability(from_id) and self.get_capability(to_id):
                 self.upsert_capability_relation(from_id, relation, to_id, evidence)
         with self._connect() as connection:
             connection.execute(
                 "INSERT OR IGNORE INTO capability_migrations(migration_name) VALUES ('reviewed_sources_v1')"
             )
+        self._sync_registry_knowledge(registry)
         snapshot = self.library_snapshot()
         return {
             "reviewed_sources": len(snapshot["sources"]),

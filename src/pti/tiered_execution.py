@@ -76,7 +76,7 @@ def profile_code_digest() -> str:
     base = Path(__file__).parent
     return hashlib.sha256(b''.join((base / name).read_bytes() for name in (
         'secure_execution.py', 'tiered_execution.py', 'dependency_build.py',
-        'risk_policy.py', 'public_egress_proxy.js'))).hexdigest()
+        'risk_policy.py', 'public_egress_proxy.js', 'protected_roots.py'))).hexdigest()
 
 
 @contextmanager

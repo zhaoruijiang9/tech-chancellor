@@ -2,8 +2,10 @@ import json
 from pathlib import Path
 
 
-def analyze_tree(root: str | Path) -> dict[str, object]:
+def analyze_tree(root: str | Path, policy_root: str | Path | None = None) -> dict[str, object]:
     root = Path(root)
+    from .protected_roots import configured_roots
+    protected = [p.as_posix().lower() for p in configured_roots(policy_root or Path(__file__).resolve().parents[2])]
     findings: set[str] = set()
     files: list[str] = []
     for path in root.rglob("*"):
@@ -41,6 +43,7 @@ def analyze_tree(root: str | Path) -> dict[str, object]:
                 findings.add("service_install")
             if any(marker in lower for marker in ("start-process -verb runas", "sudo ", "runas.exe")):
                 findings.add("privilege_escalation")
-            if "d:\\money" in lower or "protected-project" in lower:
+            normalized = lower.replace('\\\\', '/').replace('\\', '/')
+            if any(target in normalized for target in protected):
                 findings.add("protected_path")
     return {"files": sorted(files), "findings": sorted(findings), "execution_performed": False}

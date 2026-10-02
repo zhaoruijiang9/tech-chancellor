@@ -17,7 +17,7 @@ class ActivationPolicyTests(unittest.TestCase):
         self.assertEqual(classify_activation_tier("TOOL", "TRADING", "TradingAgents"), TIER_4)
 
     def test_declarative_skill_can_be_classified_as_tier_one(self):
-        self.assertEqual(classify_activation_tier("TOOL", "AI_AGENT", "archify"), TIER_1)
+        self.assertEqual(classify_activation_tier("DECLARATIVE_SKILL", "AI_AGENT", "example/skill"), TIER_1)
 
     def test_activation_record_is_sqlite_authoritative_and_idempotent(self):
         with tempfile.TemporaryDirectory() as directory:

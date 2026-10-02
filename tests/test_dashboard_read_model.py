@@ -133,7 +133,7 @@ class DashboardReadModelTests(unittest.TestCase):
         db.record_real_use(1, "test-project", "architecture", "USED_SUCCESSFULLY", "test output", real_task_evidence=True)
         add(2, "github/spec-kit", "REFERENCE_ONLY", "ACTIVE_PATTERN")
         add(3, "bmad-code-org/BMAD-METHOD", "REFERENCE_ONLY", "ACTIVE_PATTERN")
-        add(4, "FoundationAgents/MetaGPT", "REFERENCE_ONLY", "ACTIVE_PATTERN")
+        add(4, "FoundationAgents/MetaGPT", "IGNORE", "ACTIVE_PATTERN")
         add(5, "TauricResearch/TradingAgents", "REFERENCE_ONLY", "BLOCKED_HUMAN")
         add(6, "nieledran/backtesting-engine", "CANDIDATE_FOR_QUARANTINE", "BLOCKED_HUMAN")
         db.record_feedback(6, "APPROVE_FOR_REVIEW", "Approved once.")

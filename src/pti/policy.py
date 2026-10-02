@@ -53,6 +53,7 @@ class Evaluation:
     repository_evidence: dict[str, Any] = field(default_factory=dict)
     intent_relevant: bool = True
     discovery_intent: dict[str, Any] = field(default_factory=dict)
+    score_provenance: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -67,6 +68,7 @@ class Evaluation:
             "secondary_routes": self.secondary_routes,
             "score_components": self.score_components,
             "score_total": self.total,
+            "score_provenance": self.score_provenance,
             "priority": self.priority,
             "capability_delta": self.capability_delta,
             "incremental_value": self.incremental_value,
@@ -114,10 +116,22 @@ def score_candidate(candidate: Candidate, capability_profile: dict[str, Any]) ->
     )
     existing = capability_profile.get(candidate.domains[0], "UNKNOWN") if candidate.domains else "UNKNOWN"
     addition = candidate.description[:240] or "UNKNOWN"
+    provenance = {key: {"kind": "HEURISTIC_DEFAULT", "basis": "ranking heuristic; not verified project quality"}
+                  for key in components}
+    for key in ("MATURITY", "NOVELTY"):
+        provenance[key] = {"kind": "DERIVED_SIGNAL", "observed_input": {"stars": candidate.stars},
+                           "input_kind": "OBSERVED_SIGNAL",
+                           "basis": "star-count proxy only; not evidence of maturity or novelty"}
+    for key in ("RELEVANCE", "USER_INTEREST"):
+        provenance[key] = {"kind": "DERIVED_SIGNAL", "input": candidate.domains,
+                           "basis": "domain classification and configured interest heuristic"}
+    for key in ('MAINTENANCE', 'INTEGRATION_COST'):
+        provenance[key]['evidence_status'] = 'UNKNOWN'
     return Evaluation(
         candidate=candidate,
         score_components=components,
         total=total,
+        score_provenance=provenance,
         primary_route=next((domain for domain in candidate.domains if domain in DOMAINS), "GENERAL"),
         capability_delta={"existing_capability": str(existing), "candidate_addition": addition,
                           "replacement_potential": "UNKNOWN", "incremental_value": "PENDING_REVIEW"},

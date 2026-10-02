@@ -50,7 +50,7 @@ class PacketLifecycleTests(unittest.TestCase):
         source = self.pending / "active.json"
         packet(source)
         claimed = claim_packet(source)
-        claimed.with_name("active.processed.json").write_text("{}", encoding="utf-8")
+        claimed.with_name("active.processed.json").write_bytes(claimed.read_bytes())
         completed = complete_packet(claimed)
         self.assertEqual(completed.name, "active.processed.json")
         self.assertFalse(claimed.exists())

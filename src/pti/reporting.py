@@ -44,6 +44,9 @@ def _markdown(decision: Evaluation) -> str:
              "## Risk", "- " + "\n- ".join(decision.risk_flags), "",
              "## Next Action", decision.recommended_next_action, "", "## Evidence",
              "- " + "\n- ".join(decision.evidence)]
+    lines.extend(['', '## Score Provenance',
+                  'Ranking includes heuristics; star-count proxies are not measured project maturity.',
+                  *[f"- {key}: {value['kind']}" for key, value in decision.score_provenance.items()]])
     if decision.semantic_review:
         lines.extend(["", "## Chancellor Review", "- What is it: " + decision.semantic_review.get("WHAT_IS_IT", "UNKNOWN"),
                       "- Capability delta: " + decision.semantic_review.get("CAPABILITY_DELTA", "UNKNOWN"),
@@ -52,12 +55,16 @@ def _markdown(decision: Evaluation) -> str:
 
 
 def write_inbox_artifacts(root: str | Path, decisions: list[Evaluation], run_id: str | None = None) -> list[Path]:
+    from .protected_roots import check_writable
+    check_writable(root)
     root = Path(root).resolve()
+    check_writable(root / 'inbox', root)
     run_id = run_id or uuid.uuid4().hex[:10]
     paths: list[Path] = []
     for index, decision in enumerate(decisions, start=1):
         route = decision.primary_route if decision.primary_route.replace("_", "").isalnum() else "GENERAL"
         directory = root / "inbox" / route
+        check_writable(directory, root)
         directory.mkdir(parents=True, exist_ok=True)
         stem = f"candidate-{run_id}-{index:03d}"
         json_path = directory / f"{stem}.json"
@@ -70,6 +77,9 @@ def write_inbox_artifacts(root: str | Path, decisions: list[Evaluation], run_id:
 
 def write_chancellor_pending(root: str | Path, decisions: list[Evaluation], run_id: str | None = None,
                              *, limit: int = 3, include_backlog: bool = True) -> list[Path]:
+    from .protected_roots import check_writable
+    check_writable(root)
+    check_writable(Path(root) / 'chancellor_pending', root)
     from .candidate_pipeline import (build_stage_b_packet, candidate_admission, find_existing_packet,
                                     persist_candidate, record_handoff, restore_evaluation, review_backlog)
     from .storage import Database
@@ -126,6 +136,9 @@ def write_chancellor_pending(root: str | Path, decisions: list[Evaluation], run_
 
 
 def write_run_report(root: str | Path, report: Report) -> Path:
+    from .protected_roots import check_writable
+    check_writable(root)
+    check_writable(Path(root) / 'reports', root)
     root = Path(root).resolve()
     root.joinpath("reports").mkdir(parents=True, exist_ok=True)
     payload = {

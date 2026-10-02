@@ -35,7 +35,7 @@ The default launcher is `打开技术丞相.cmd`; it opens a desktop-style local
 For the first bounded, public-read-only discovery, in a second terminal:
 
 ```powershell
-.venv\Scripts\python.exe run.py scan --config config/discovery.quickstart.json --dry-run
+.venv\Scripts\python.exe run.py scan --config config/discovery.quickstart.json
 .venv\Scripts\python.exe run.py build-library
 .venv\Scripts\python.exe run.py my-capabilities
 ```

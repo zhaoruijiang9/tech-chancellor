@@ -39,10 +39,11 @@ STATE_TRANSITIONS = {
 
 
 def classify_activation_tier(consumption_form: str, route: str, repository: str = "") -> str:
-    text = f"{consumption_form} {route} {repository}".upper()
+    # Repository identity is retained for API compatibility, not risk inference.
+    text = f"{consumption_form} {route}".upper()
     if any(marker in text for marker in ("TRADING", "BROKER", "POSITION", "MONEY")):
         return TIER_4
-    if "ARCHIFY" in text or consumption_form.upper() == "DECLARATIVE_SKILL":
+    if consumption_form.upper() == "DECLARATIVE_SKILL":
         return TIER_1
     if consumption_form.upper() in {"KNOWLEDGE", "PATTERN"}:
         return TIER_0
@@ -102,7 +103,11 @@ class ActivationPolicyDecision:
 
 
 def _default_policy_path() -> Path:
-    return Path(__file__).resolve().parents[2] / "config" / "capability_activation_policy.json"
+    from importlib.resources import files
+    checkout_policy = Path(__file__).resolve().parents[2] / 'config/capability_activation_policy.json'
+    if checkout_policy.is_file():
+        return checkout_policy
+    return files('pti').joinpath('data/defaults/capability_activation_policy.json')
 
 
 def _policy(path: str | Path | None = None) -> dict:

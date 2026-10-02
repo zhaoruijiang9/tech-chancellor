@@ -55,7 +55,7 @@ class HumanLibraryProjectionTests(unittest.TestCase):
     def test_high_duplication_projects_are_not_adopted(self):
         for repository in ("FoundationAgents/MetaGPT", "langchain-ai/langchain"):
             with self.subTest(repository=repository):
-                result = project_human_library_item(card(repository, "ACTIVE_PATTERN"))
+                result = project_human_library_item(card(repository, "ACTIVE_PATTERN", action="IGNORE"))
                 self.assertEqual(result["human_category"], "NOT_ADOPTED")
                 self.assertEqual(result["item_kind"], "PROJECT")
 

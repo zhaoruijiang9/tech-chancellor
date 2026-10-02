@@ -1,0 +1,291 @@
+{
+  "version": 1,
+  "capabilities": [
+    {
+      "id": "PROJECT_ARCHITECTURE_VISUALIZATION",
+      "name": "项目架构可视化",
+      "description": "生成可核验的架构、数据流、时序和前后对比视图",
+      "sensitivity": "PUBLIC"
+    },
+    {
+      "id": "SPECIFICATION_DRIVEN_DEVELOPMENT",
+      "name": "规格驱动开发",
+      "description": "在实现前明确规格、边界与验收条件",
+      "sensitivity": "PUBLIC"
+    },
+    {
+      "id": "TRACEABLE_IMPLEMENTATION_GATES",
+      "name": "可追踪实施门槛",
+      "description": "把计划、实现和验证连接为可审计交付链",
+      "sensitivity": "PUBLIC"
+    },
+    {
+      "id": "STRUCTURED_DEVELOPMENT_WORKFLOW",
+      "name": "结构化开发工作流",
+      "description": "按澄清、规划、实现和验证阶段组织复杂开发",
+      "sensitivity": "PUBLIC"
+    },
+    {
+      "id": "REPOSITORY_CONTEXT_MAPPING",
+      "name": "代码库上下文映射",
+      "description": "组织仓库结构、符号和调用关系",
+      "sensitivity": "PUBLIC"
+    },
+    {
+      "id": "CODEBASE_SEMANTIC_RETRIEVAL",
+      "name": "代码库语义检索",
+      "description": "跨文件按概念检索相关代码与上下文",
+      "sensitivity": "PUBLIC"
+    },
+    {
+      "id": "AGENT_WORKFLOW_ORCHESTRATION",
+      "name": "Agent 工作流编排",
+      "description": "组织多阶段或多角色 Agent 工作流",
+      "sensitivity": "PUBLIC"
+    },
+    {
+      "id": "CONTEXT_COMPRESSION",
+      "name": "上下文压缩",
+      "description": "压缩工具输出并保留关键证据",
+      "sensitivity": "PUBLIC"
+    },
+    {
+      "id": "DESKTOP_CONTEXT_CAPTURE",
+      "name": "桌面上下文采集",
+      "description": "采集和组织桌面活动上下文",
+      "sensitivity": "PRIVATE_CONTEXT"
+    },
+    {
+      "id": "SKILL_ECOSYSTEM_DISCOVERY",
+      "name": "Skill 生态发现",
+      "description": "从第三方索引发现候选能力方向",
+      "sensitivity": "PUBLIC"
+    },
+    {
+      "id": "MULTI_AGENT_FINANCIAL_RESEARCH",
+      "name": "多 Agent 金融研究",
+      "description": "以多角色 Agent 组织金融研究流程",
+      "sensitivity": "FINANCIAL"
+    },
+    {
+      "id": "QUANT_BACKTEST_EXPERIMENTATION",
+      "name": "量化回测实验",
+      "description": "在隔离的公开或合成数据上设计回测实验",
+      "sensitivity": "FINANCIAL"
+    }
+  ],
+  "methods": [
+    {
+      "id": "BMAD_REQUIREMENTS_CLARIFICATION",
+      "name": "需求澄清",
+      "description": "在规划前澄清目标、约束和未知项"
+    },
+    {
+      "id": "BMAD_PHASED_DELIVERY",
+      "name": "阶段化交付",
+      "description": "按规划、实现和验证阶段推进复杂任务"
+    },
+    {
+      "id": "BMAD_VERIFICATION_LOOP",
+      "name": "验证闭环",
+      "description": "在完成声明前保留可重复验证证据"
+    },
+    {
+      "id": "SPEC_KIT_SPECIFICATION_FIRST",
+      "name": "规格先行",
+      "description": "实现前形成可验收规格"
+    },
+    {
+      "id": "SPEC_KIT_ACCEPTANCE_GATES",
+      "name": "验收门槛",
+      "description": "用明确条件约束实现与完成声明"
+    },
+    {
+      "id": "SPEC_KIT_TRACEABLE_PLANNING",
+      "name": "可追踪规划",
+      "description": "保持需求、计划、实现和验证之间的追踪关系"
+    }
+  ],
+  "sources": [
+    {
+      "repository": "composiohq/awesome-claude-skills",
+      "capabilities": [
+        {
+          "capability_id": "SKILL_ECOSYSTEM_DISCOVERY",
+          "delta": "COMPLEMENT"
+        }
+      ],
+      "methods": []
+    },
+    {
+      "repository": "foundationagents/metagpt",
+      "capabilities": [
+        {
+          "capability_id": "AGENT_WORKFLOW_ORCHESTRATION",
+          "delta": "OVERLAP"
+        }
+      ],
+      "methods": []
+    },
+    {
+      "repository": "tauricresearch/tradingagents",
+      "capabilities": [
+        {
+          "capability_id": "MULTI_AGENT_FINANCIAL_RESEARCH",
+          "delta": "NEW_CAPABILITY"
+        },
+        {
+          "capability_id": "AGENT_WORKFLOW_ORCHESTRATION",
+          "delta": "OVERLAP"
+        }
+      ],
+      "methods": []
+    },
+    {
+      "repository": "bmad-code-org/bmad-method",
+      "capabilities": [
+        {
+          "capability_id": "STRUCTURED_DEVELOPMENT_WORKFLOW",
+          "delta": "COMPLEMENT"
+        },
+        {
+          "capability_id": "TRACEABLE_IMPLEMENTATION_GATES",
+          "delta": "COMPLEMENT"
+        }
+      ],
+      "methods": [
+        "BMAD_REQUIREMENTS_CLARIFICATION",
+        "BMAD_PHASED_DELIVERY",
+        "BMAD_VERIFICATION_LOOP"
+      ]
+    },
+    {
+      "repository": "cased/kit",
+      "capabilities": [
+        {
+          "capability_id": "REPOSITORY_CONTEXT_MAPPING",
+          "delta": "OVERLAP"
+        }
+      ],
+      "methods": []
+    },
+    {
+      "repository": "chunkhound/chunkhound",
+      "capabilities": [
+        {
+          "capability_id": "CODEBASE_SEMANTIC_RETRIEVAL",
+          "delta": "COMPLEMENT"
+        }
+      ],
+      "methods": []
+    },
+    {
+      "repository": "coleam00/archon",
+      "capabilities": [
+        {
+          "capability_id": "AGENT_WORKFLOW_ORCHESTRATION",
+          "delta": "OVERLAP"
+        }
+      ],
+      "methods": []
+    },
+    {
+      "repository": "github/spec-kit",
+      "capabilities": [
+        {
+          "capability_id": "SPECIFICATION_DRIVEN_DEVELOPMENT",
+          "delta": "COMPLEMENT"
+        },
+        {
+          "capability_id": "TRACEABLE_IMPLEMENTATION_GATES",
+          "delta": "COMPLEMENT"
+        }
+      ],
+      "methods": [
+        "SPEC_KIT_SPECIFICATION_FIRST",
+        "SPEC_KIT_ACCEPTANCE_GATES",
+        "SPEC_KIT_TRACEABLE_PLANNING"
+      ]
+    },
+    {
+      "repository": "gmickel/flow-next",
+      "capabilities": [
+        {
+          "capability_id": "AGENT_WORKFLOW_ORCHESTRATION",
+          "delta": "OVERLAP"
+        }
+      ],
+      "methods": []
+    },
+    {
+      "repository": "headroomlabs-ai/headroom",
+      "capabilities": [
+        {
+          "capability_id": "CONTEXT_COMPRESSION",
+          "delta": "COMPLEMENT"
+        }
+      ],
+      "methods": []
+    },
+    {
+      "repository": "langchain-ai/langchain",
+      "capabilities": [
+        {
+          "capability_id": "AGENT_WORKFLOW_ORCHESTRATION",
+          "delta": "OVERLAP"
+        }
+      ],
+      "methods": []
+    },
+    {
+      "repository": "nieledran/backtesting-engine",
+      "capabilities": [
+        {
+          "capability_id": "QUANT_BACKTEST_EXPERIMENTATION",
+          "delta": "NEW_CAPABILITY"
+        }
+      ],
+      "methods": []
+    },
+    {
+      "repository": "tt-a1i/archify",
+      "capabilities": [
+        {
+          "capability_id": "PROJECT_ARCHITECTURE_VISUALIZATION",
+          "delta": "NEW_CAPABILITY"
+        }
+      ],
+      "methods": []
+    },
+    {
+      "repository": "volcengine/minecontext",
+      "capabilities": [
+        {
+          "capability_id": "DESKTOP_CONTEXT_CAPTURE",
+          "delta": "COMPLEMENT"
+        }
+      ],
+      "methods": []
+    }
+  ],
+  "relations": [
+    {
+      "from": "SPECIFICATION_DRIVEN_DEVELOPMENT",
+      "relation": "COMPLEMENTS",
+      "to": "TRACEABLE_IMPLEMENTATION_GATES",
+      "evidence": "Spec Kit separates specification from implementation and verification gates."
+    },
+    {
+      "from": "STRUCTURED_DEVELOPMENT_WORKFLOW",
+      "relation": "COMPLEMENTS",
+      "to": "TRACEABLE_IMPLEMENTATION_GATES",
+      "evidence": "BMAD combines phased workflow guidance with explicit completion checks."
+    },
+    {
+      "from": "MULTI_AGENT_FINANCIAL_RESEARCH",
+      "relation": "DEPENDS_ON",
+      "to": "AGENT_WORKFLOW_ORCHESTRATION",
+      "evidence": "TradingAgents organizes financial research through multiple coordinated agent roles."
+    }
+  ]
+}

@@ -16,6 +16,8 @@ class RiskLibraryTests(unittest.TestCase):
         db = Database(root / 'state/intelligence.db')
         db.initialize()
         store = CapabilityStore(db.path)
+        from pti.models import RepositoryRecord
+        db.upsert_repository(RepositoryRecord(7, 'example/tool', 'https://github.com/example/tool'))
         store.upsert_source('s', 'GITHUB_REPOSITORY', 'example/tool', 'https://github.com/example/tool', 7)
         store.upsert_implementation('i', 's', 'Tool', 'TOOL_OR_WORKFLOW')
         return db, store
@@ -58,6 +60,8 @@ class RiskLibraryTests(unittest.TestCase):
             root = Path(d)
             db, store = self.fixture(root)
             store.upsert_source('s', 'GITHUB_REPOSITORY', 'example/TradingAgents', 'https://github.com/example/TradingAgents', 7)
+            from pti.policy_facts import set_policy_facts
+            set_policy_facts(db, 7, {'domain_sensitivity': 'FINANCIAL'}, 'synthetic review')
             result = audit_library_risk(root, db, {'i': {'contract': {'runtime_type': 'REFERENCE',
                 'host_access': 'NO_HOST_ACCESS', 'privilege': 'UNPRIVILEGED', 'data_sensitivity': 'PUBLIC'}}})
             self.assertEqual(result['assessments'][0]['risk_tier'], 4)

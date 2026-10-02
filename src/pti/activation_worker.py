@@ -161,8 +161,10 @@ def _contract(db, repository_id: int, job_id: int, root: Path) -> dict:
     plan = load_execution_plan(root, repository_id)
     if plan is not None:
         existing = db.get_activation(repository_id) or {}
-        if (any(marker in repository.canonical_owner_repo.lower() for marker in
-                ('trading', 'backtesting-engine', 'minecontext'))
+        from .policy_facts import implementation_facts
+        with db._connect() as connection:
+            facts = implementation_facts(connection, repository_id)
+        if (facts['human_gate']
                 or repository.previous_decision not in {'REFERENCE_ONLY', 'WATCH', 'CANDIDATE_FOR_QUARANTINE'}
                 or existing.get('activation_state') in {'BLOCKED_HUMAN', 'FAILED_WITH_EXPLAINED_REASON'}
                 or existing.get('activation_tier') not in {None, TIER_1, TIER_2, 'TIER_0_KNOWLEDGE_PATTERN'}):
@@ -388,7 +390,8 @@ def _advance(root: Path, db, job: dict, provider) -> dict:
         scope = root / "state" / "activation_work" / str(job_id)
         scope.mkdir(parents=True, exist_ok=True)
         (scope / "README.md").write_text(text, encoding="utf-8")
-        analysis = extract_reviewed_source(payload, scope / 'source', contract['execution_plan']['execution']) if executable else analyze_tree(scope)
+        analysis = (extract_reviewed_source(payload, scope / 'source', contract['execution_plan']['execution'], policy_root=root)
+                    if executable else analyze_tree(scope, policy_root=root))
         if set(analysis["findings"]) & {"symlink", "oversized_file", "credential_access", "service_install",
                                          "privilege_escalation", "protected_path"}:
             raise HumanGate("STATIC_REVIEW_REQUIRES_HUMAN")
@@ -529,6 +532,10 @@ def enqueue_selected_pilots(db, *, limit: int = 1) -> list[dict]:
 
 
 def run_activation_worker(root: str | Path, db, *, provider=None, limit: int = 3) -> list[dict]:
+    from .protected_roots import check_writable
+    check_writable(root)
+    for directory in ('state/activation_work', 'managed_capabilities', 'quarantine', 'state/activation_receipts'):
+        check_writable(Path(root) / directory, root)
     root = Path(root).resolve()
     provider = provider or GitHubSourceProvider()
     lock = CrashSafeLock(root / "state" / "activation-worker.lock", "pti-activation-worker")
