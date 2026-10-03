@@ -11,20 +11,23 @@ This is post-v0.2.0 local development, not a new published release.
 | T0 | Reference/data, no third-party execution | Existing declarative/index adapters |
 | T1 | Bounded executable | Locked npm dependency build and offline one-shot runtime |
 | T2 | Networked executable | Same bounds plus public IPv4 CONNECT egress on port 443 |
-| T3 | Credentials, services, or unknown execution behavior | Model/interface only; human approval |
+| T3 | Actual credentials or services | Model/interface only; human approval |
 | T4 | Sensitive host/data/financial/admin access | Strong human gate; never auto-promoted |
 
 EXECUTION, DEPENDENCIES, NETWORK, CREDENTIALS, PERSISTENCE, HOST_ACCESS,
 PRIVILEGE and DATA_SENSITIVITY are independent dimensions. Dependencies alone
 do not turn a T1 tool into T3/T4. Unknown facts require review, not permanent
-rejection. Existing financial/privacy gates and failed activation states remain.
+rejection. Unknown facts are not automatically T3. Existing financial/privacy
+gates and failed activation states remain. A separately admitted one-shot trial
+can precede activation qualification; see
+[Value-first acquisition](VALUE_FIRST_ACQUISITION.md).
 
 The numeric `risk_tier` is separate from historical `activation_tier` lifecycle
 enums. Persisted legacy tiers are not renamed or reinterpreted.
 
 ## Existing Contract, Extended
 
-`ExecutionContract` V2 adds `runtime_ecosystem`, `dependency_mode`,
+`ExecutionContract` V2 adds `runtime_ecosystem`, `dependency_mode`, `dependency_scope`,
 `build_command`, `build_network_policy`, `lifecycle_policy`,
 `credential_requirements`, `execution_mode`, `host_access`, `privilege`,
 `data_sensitivity`, `environment_policy`, `cleanup`, `rollback` and

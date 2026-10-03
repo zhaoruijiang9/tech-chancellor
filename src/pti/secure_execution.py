@@ -51,6 +51,7 @@ class ExecutionContract:
     contract_version: int = 1
     runtime_ecosystem: str = 'NONE'
     dependency_mode: str = 'NONE'
+    dependency_scope: str = 'ALL'
     build_command: tuple[str, ...] = ()
     build_network_policy: str = 'NONE'
     lifecycle_policy: str = 'DISABLED'
@@ -94,6 +95,7 @@ class ExecutionContract:
         if spec.working_directory != '/candidate' or (spec.contract_version == 1 and spec.network_policy != 'NONE'):
             raise SandboxRejected('OFFLINE_FIXED_WORKDIR_REQUIRED')
         choices = {'runtime_ecosystem': {'NONE', 'NPM'}, 'dependency_mode': {'NONE', 'LOCKED', 'UNLOCKED'},
+                   'dependency_scope': {'ALL', 'PRODUCTION', 'PRODUCTION_NO_OPTIONAL'},
                    'build_network_policy': {'NONE', 'BUILD_ONLY'}, 'network_policy': {'NONE', 'PUBLIC_EGRESS'},
                    'lifecycle_policy': {'DISABLED', 'REVIEWED_BUILD_ONLY', 'HUMAN_REVIEW', 'UNKNOWN'},
                    'execution_mode': {'ONE_SHOT', 'EPHEMERAL_SERVICE', 'PERSISTENT_SERVICE', 'UNKNOWN'},
@@ -108,7 +110,8 @@ class ExecutionContract:
                for key, options in choices.items()):
             raise SandboxRejected('UNSUPPORTED_RISK_POLICY_FIELD')
         if spec.contract_version == 1 and (spec.dependency_mode != 'NONE' or spec.build_command
-                or spec.build_network_policy != 'NONE' or spec.runtime_ecosystem != 'NONE'):
+                or spec.build_network_policy != 'NONE' or spec.runtime_ecosystem != 'NONE'
+                or spec.dependency_scope != 'ALL'):
             raise SandboxRejected('V2_REQUIRED_FOR_DEPENDENCY_BUILD')
         if (len(spec.build_command) > 24 or any(not isinstance(x, str) or not x or len(x) > 1024
                 or '\x00' in x for x in spec.build_command)

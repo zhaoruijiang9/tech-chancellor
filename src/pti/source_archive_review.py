@@ -41,10 +41,12 @@ def _relationship(path, target):
     return '/'.join(stack), 'SYMLINK_TARGET_TRAVERSAL' if '..' in parts else None
 
 
-def inspect_source_archive(payload: bytes) -> dict:
+def inspect_source_archive(payload: bytes, *, allow_root_confined_parents: bool = False) -> dict:
     """Return provenance and a bounded manifest without reading any regular file.
 
     Link targets must identify an unambiguous archive entry or implied directory.
+    The opt-in policy permits lexical parent segments confined to that archive;
+    neither policy follows or materializes links.
     Target entries are checked by name/type only, including link ancestors. No
     host paths or target file contents are consulted. Malformed archives fail.
     """
@@ -94,6 +96,8 @@ def inspect_source_archive(payload: bytes) -> dict:
                 try:
                     target = raw.decode('utf-8', errors='strict')
                     relationship, reason = _relationship(name, target)
+                    if allow_root_confined_parents and reason == 'SYMLINK_TARGET_TRAVERSAL':
+                        reason = None  # Lexical relationship already stayed within the archive root.
                 except UnicodeError:
                     target, relationship, reason = None, None, 'SYMLINK_TARGET_ENCODING'
                 if not reason:
@@ -107,7 +111,8 @@ def inspect_source_archive(payload: bytes) -> dict:
                               'normalized_relationship': relationship, 'rejection_reason': reason})
     except (zipfile.BadZipFile, RuntimeError, OSError) as error:
         raise ValueError('SOURCE_ARCHIVE_METADATA_INVALID') from error
-    return {'policy': POLICY, 'archive_sha256': hashlib.sha256(payload).hexdigest(),
+    return {'policy': 'METADATA_ONLY_ROOT_CONFINED_V2' if allow_root_confined_parents else POLICY,
+            'archive_sha256': hashlib.sha256(payload).hexdigest(),
             'archive_bytes': len(payload), 'archive_root': next(iter(roots)), 'entry_count': len(members),
             'symlinks': links, 'metadata_policy_result': 'REJECTED' if any(x['rejection_reason'] for x in links) else 'PASS',
             'materialization_result': 'REJECT_SYMLINK' if links else 'REQUIRES_EXISTING_SOURCE_REVIEW',

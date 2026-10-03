@@ -7,6 +7,13 @@ reports `qualification_state=INCOMPLETE` and `risk_tier_is_lower_bound=true`; mi
 reviews still prevent automatic execution. Actual credentials/services remain T3,
 and sensitive host access/privilege/data remain T4.
 
+Activation qualification and contained trial admission are separate. A reviewed,
+explicitly requested low-permission candidate can be tried through `capability_trial`
+without declaring it QUALIFIED or changing its historical qualification. Only the
+actual narrow path needs trial review; whole-repository certification is unnecessary.
+See [Value-first acquisition](VALUE_FIRST_ACQUISITION.md) for control placement,
+append-only observations, maturity evidence and the unchanged human gates.
+
 `implementation_qualifications` is an additive, append-only evidence table. Each
 receipt binds a known, formally reviewed gap candidate to a source revision, scope,
 hashed local evidence, source archive identity and qualification outcome. Identical
@@ -16,8 +23,9 @@ Existing Chancellor history and risk assessment rows are preserved.
 `QUALIFIED` means that the scoped source/license/dependency review is complete. It
 does not install anything, create an invocation, set AVAILABLE/USED or close a gap.
 The existing execution plan, worker, value evaluator and human gates still apply.
-`REJECTED` and `LIMITED` block that reviewed implementation before postprocessing or
-worker execution. Reconciliation withdraws an unavailable rejected selection and
+`REJECTED` and `LIMITED` block activation of that reviewed implementation before
+postprocessing or worker execution. They do not ban a newly reviewed contained
+trial path. Reconciliation withdraws an unavailable rejected selection and
 keeps the gap open. Past selections remain as comparison evidence. A new formal
 review can reconsider the repository; this is not a search ban.
 
@@ -33,6 +41,12 @@ resolves host paths. Absolute targets, any parent (`..`) segment (even one that
 normalizes inside the archive), root escapes, ambiguous names, missing targets,
 indirect links and archive name collisions fail this policy. Relationships are
 lexical diagnostic data, not permission to follow a link.
+
+The strict policy remains the historical/default policy. Explicit
+`allow_root_confined_parents=True` uses METADATA_ONLY_ROOT_CONFINED_V2: parent
+segments that normalize inside the archive can pass metadata review; root escapes,
+absolute, ambiguous, missing or indirect targets remain rejected. Neither policy
+materializes or follows links.
 
 Metadata PASS does not authorize executable materialization: all archive links
 still cause `ARCHIVE_SYMLINK` in the existing source reader before any write.

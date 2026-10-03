@@ -95,12 +95,27 @@ def project_human_library_item(
             next_step = '先确认实际执行需求和风险，再判断是否需要授权。'
         else:
             reason = '仅完成缺口候选评审，尚未选中或进入受控验证。'
+        trial = context.get('trial_observation') or {}
+        if trial.get('status') == 'SANDBOX_EVALUATED':
+            if trial.get('outcome') in {'MARGINAL', 'NO_DELTA', 'NEGATIVE'}:
+                category = 'NOT_ADOPTED'
+                reason = '已完成隔离试跑；当前任务的能力增量不足以支持正式接入。'
+                next_step = '保留比较证据；优先评估现有清单中更匹配当前缺口的方案。'
+            else:
+                category = 'WATCHLIST'
+                reason = '已完成隔离试跑；试跑证据尚不代表长期可调用或实际使用。'
+                next_step = '结合实际价值与可复现接入方案判断是否继续激活。'
+        elif trial.get('status') == 'TRIAL_FAILED':
+            category = 'WATCHLIST'
+            reason = '隔离试跑已尝试并停止；失败证据已保留，尚未形成能力价值结论。'
+            next_step = '先处理已观察到的具体失败，再判断重试是否值得。'
         return {**card, 'historical_activation_state': state, 'activation_state': 'REVIEW_ONLY',
                 'human_category': category, 'human_category_label': HUMAN_CATEGORY_LABELS[category],
                 'item_kind': 'CANDIDATE', 'classification_reason': reason, 'next_step': next_step,
                 'human_action_required': human_action_required, 'processing_state': 'NONE',
                 'installed': False, 'runnable': False, 'safe_invocation_available': False,
-                'qualification': qualification or None}
+                'qualification': qualification or None,
+                'trial_observation': context.get('trial_observation')}
 
     if state == "USED" or card.get("real_use_outcome") == "USED_SUCCESSFULLY":
         category = "USED"

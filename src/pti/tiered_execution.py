@@ -21,6 +21,8 @@ REQUIRED = {'locked_build', 'offline_runtime', 'public_network', 'private_destin
             'direct_egress_denied', 'credentials_absent', 'host_secret_denied', 'lifecycle_disabled',
             'timeout_cleanup', 'network_cleanup', 'artifact_provenance'}
 
+ARTIFACT_LIMIT = 128 * 1024 * 1024
+
 
 def profile_status(root: Path) -> dict:
     try:
@@ -135,7 +137,7 @@ def public_network(backend, image: str):
 
 def artifact_context(raw: bytes, base_image: str) -> bytes:
     """Validate a container-created archive; never extract it onto host paths."""
-    if len(raw) > 64 * 1024 * 1024 or not IMAGE.fullmatch(base_image):
+    if len(raw) > ARTIFACT_LIMIT or not IMAGE.fullmatch(base_image):
         raise SandboxRejected('ARTIFACT_BOUND_EXCEEDED')
     output = io.BytesIO()
     total, count, seen = 0, 0, set()
@@ -149,7 +151,7 @@ def artifact_context(raw: bytes, base_image: str) -> bytes:
             count += 1
             if (name.startswith('/') or posixpath.normpath(name) != name
                     or '..' in parts or '\\' in name or name in seen
-                    or len(name) > 500 or count > 12000 or total > 64 * 1024 * 1024
+                    or len(name) > 500 or count > 12000 or total > ARTIFACT_LIMIT
                     or member.size > 8 * 1024 * 1024
                     or not (member.isfile() or member.isdir() or member.issym())):
                 raise SandboxRejected('UNSAFE_BUILD_ARTIFACT')
@@ -183,8 +185,20 @@ def container_args(spec, name, image, source, inputs, network='none', build=Fals
             '--mount', f'type=bind,source={source},target=/candidate,readonly',
             '--mount', f'type=bind,source={inputs},target=/input,readonly', '--workdir', '/candidate']
     if build:
-        args += ['--tmpfs', '/home/node:rw,nosuid,nodev,size=128m,mode=1777']
+        args += ['--tmpfs', f'/home/node:rw,nosuid,nodev,size={max(32, spec.memory_mb // 2)}m,mode=1777']
     return args + ['--entrypoint', '/bin/sh', image, '-c', 'exec sleep 240']
+
+
+def dependency_command(spec):
+    # The relay admits eight concurrent tunnels. npm defaults to more sockets;
+    # bound acquisition concurrency instead of weakening the relay admission.
+    command = ['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund', '--maxsockets=4',
+               '--prefix', '/home/node/build']
+    if spec.dependency_scope in {'PRODUCTION', 'PRODUCTION_NO_OPTIONAL'}:
+        command.append('--omit=dev')
+    if spec.dependency_scope == 'PRODUCTION_NO_OPTIONAL':
+        command.append('--omit=optional')
+    return command
 
 
 def inspect_container(backend, name, spec, source, inputs, network):
@@ -215,13 +229,14 @@ def execute(backend, spec, workspace, image, *, network='none', proxy='', build=
         backend._call('start', name)
         env = ['/usr/bin/env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'HOME=/tmp',
                'LANG=C.UTF-8', 'NPM_CONFIG_USERCONFIG=/tmp/pti-user.npmrc', 'NPM_CONFIG_GLOBALCONFIG=/tmp/pti-global.npmrc',
-               'NPM_CONFIG_IGNORE_SCRIPTS=true', 'NPM_CONFIG_CACHE=/tmp/npm-cache', 'NO_PROXY=']
+               'NPM_CONFIG_IGNORE_SCRIPTS=true',
+               'NPM_CONFIG_CACHE=' + ('/home/node/npm-cache' if build else '/tmp/npm-cache'), 'NO_PROXY=']
         if proxy:
             env += ['HTTPS_PROXY=' + proxy, 'HTTP_PROXY=' + proxy, 'https_proxy=' + proxy,
                     'http_proxy=' + proxy, 'NPM_CONFIG_PROXY=' + proxy, 'NPM_CONFIG_HTTPS_PROXY=' + proxy]
         if build:
             backend._call('exec', name, '/bin/sh', '-c', 'mkdir /home/node/build && cp -R /candidate/. /home/node/build/')
-            command = ['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', '/home/node/build']
+            command = dependency_command(spec)
         else:
             command = list(spec.command)
         start = time.monotonic()
@@ -235,7 +250,7 @@ def execute(backend, spec, workspace, image, *, network='none', proxy='', build=
                     backend._call('exec', '--workdir', '/home/node/build', name, *env, *spec.build_command,
                                   timeout=spec.timeout_seconds)
                 _, raw, _ = backend._call('exec', name, '/bin/tar', '-C', '/home/node/build', '-cf', '-', '.',
-                                         binary=True, output_limit=64 * 1024 * 1024)
+                                         binary=True, output_limit=ARTIFACT_LIMIT)
                 result['artifact_tar'] = raw
             else:
                 result['outputs'] = backend.collect_output(name, spec.expected_outputs)
@@ -299,6 +314,7 @@ def _run_tiered(backend, spec, workspace: Path, *, qualification=False) -> dict:
                               artifact_tar_sha256=hashlib.sha256(raw).hexdigest(),
                               runtime_image_id=artifact_id, base_image=spec.sandbox_image,
                               build_network='PUBLIC_EGRESS_PROXY', lifecycle_scripts='DISABLED',
+                              dependency_scope=spec.dependency_scope,
                               builder='BOUNDED_TMPFS_PLUS_TRUSTED_COPY_ONLY_IMAGE_ASSEMBLY')
             result['build'] = build
         if spec.network_policy == 'PUBLIC_EGRESS':

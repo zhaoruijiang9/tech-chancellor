@@ -1,0 +1,69 @@
+# Value-first capability acquisition
+
+TechChancellor acquires useful capabilities with proportionate assurance and
+contained execution. Review cost is a product cost. A candidate should reach a
+small, informative experiment when its actual permission surface can be contained.
+
+## Trial and activation
+
+Discovery and formal review identify a candidate. `assess_trial` checks a fixed
+source/package identity, the actual entrypoint and a supported execution contract.
+Maturity evidence (official distribution, transparent maintained code and real
+community use) supports focused review; an unfamiliar source needs expanded
+entrypoint review. Popularity never grants privileges or proves safety.
+
+`run_trial` reuses the qualified Docker/WSL backend for an explicitly requested,
+formally reviewed candidate of an open confirmed gap. A current activation
+qualification of INCOMPLETE, LIMITED or REJECTED does not itself prohibit this
+different, narrower execution path. Independent high-risk reviews still gate it.
+The caller supplies reviewed public inputs and a bounded source package; this is
+an internal one-shot API, not an unrestricted launcher or background service.
+
+`implementation_trials` stores append-only observations bound to the formal review,
+fixed revision and hashed receipt. An identical receipt replays to the same row.
+Trial rows do not install, select, enqueue, promote, record use or close a gap.
+Library projections show the observation without advertising a runnable capability.
+
+Only a useful real paired evaluation justifies further integration. Activation
+still needs a fixed reproducible implementation, acceptable provenance, a bounded
+runtime, successful evaluator, clear scope and documented limitations. The existing
+worker/promotion path remains authoritative. AVAILABLE requires a callable
+integration. USED requires real material downstream effect. A benchmark provides
+neither usage nor gap closure.
+
+## Control placement
+
+| Control or source fact | Concrete risk and containment | Placement |
+| --- | --- | --- |
+| Credentials, private/financial data, protected projects | Consequences include disclosure and unauthorized external actions; a container does not authorize these | Block automatic trial; retain T3/T4 human gate |
+| Admin, privilege, Docker socket, unrestricted host mounts | Can defeat containment or modify the host | Block automatic trial; never supplied by this API |
+| Persistent services | Lifetime and external effects outlive the experiment | Block one-shot trial path pending separate review |
+| Entire source/transitive graph not exhaustively reviewed | Residual supply-chain risk remains; non-root, no credentials, read-only public inputs, resource bounds and teardown limit consequences | Review the actual capability path before trial; deeper assurance for activation |
+| Archive symlink | Extraction/following can escape a destination; a lexical metadata relationship cannot access a host target | Permit root-confined parent segments in explicit metadata review; reject escapes/absolute/ambiguous/indirect links; retain host materialization prohibition |
+| JS/TS config and shell file processors | Project files can execute code rather than supply data | Restrict entrypoint; a direct library adapter supplies explicit configuration and no processors |
+| Missing lock or native/build/install scripts | Unfixed acquisition or execution needs another supported profile, rather than a permanent repository ban | Discovery/source understanding allowed; unsupported execution path deferred; current npm path still requires lock/SRI and disables lifecycle scripts |
+| Optional dependencies/features | Unnecessary compiler, remote, watch, MCP or clipboard increases cost and execution surface | Explicitly omit or disable for a reviewed narrow trial; do not infer other features work |
+| Artifact size limit | Bounds memory and packaging resources; tiny generic limits can reject ordinary tokenizer/WASM assets | 128 MiB total, 8 MiB per file, 12,000 entries; no blanket exception for a candidate |
+| Acquisition networking | Downloads can reach external services | Existing bounded public build relay; max four npm sockets; offline runtime, no host credentials |
+| Value gate | A technically functional tool can add cost without improving work | Equal inputs/budgets, representative cross-file code and document tasks, repeat outputs; reject marginal value without further certification |
+
+The old strict ZIP policy remains the default for historical replay. Opting into
+root-confined metadata inspection does not permit link extraction. The separate
+official compiled release path avoids treating unrelated repository links as a
+trial ban while keeping source and package identities distinct.
+
+## Narrow Repomix path
+
+The owned `repomix_trial.mjs` imports pack/config-merge/token-counter modules from a
+fixed official compiled npm package. It never calls the CLI, file-config loader,
+remote loader or MCP/watch entrypoints. Files are explicitly selected public text
+snapshots. Processors, git integration, clipboard and ambient config are disabled.
+Container-local Node workers and packaged WASM are allowed within resource bounds.
+
+`dependency_scope=PRODUCTION_NO_OPTIONAL` is explicit and opt-in: npm omits dev and
+optional packages while keeping locked resolutions/SRI checks and ignore-scripts.
+This does not establish that arbitrary packages work without optional dependencies.
+The build cache and artifact live in bounded container resources; there is no
+candidate-write host mount. A failed acquisition or budget result is evidence,
+not an activation. Human effort or downstream correctness remain UNKNOWN unless
+measured; literal retention and deterministic output are narrower observations.

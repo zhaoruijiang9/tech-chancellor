@@ -155,7 +155,16 @@ def gap_review_context(connection, repository_id):
     qualification = latest_qualification(connection, repository_id, row[0])
     if qualification and qualification['review_history_id'] != latest:
         qualification = None  # A new formal review requires requalification, never a stale override.
+    from .capability_trial import latest_trial
+    trial = latest_trial(connection, repository_id, row[0])
+    if trial and trial['review_history_id'] != latest:
+        trial = None
+    if trial:
+        # Public card observations need identity/outcome, not the full experiment payload.
+        trial = {key: trial[key] for key in ('record_id', 'status', 'outcome', 'source_pin',
+            'review_history_id', 'receipt_path', 'receipt_sha256', 'adoption_effect', 'usage_effect',
+            'value_reason', 'paired_evaluation') if key in trial}
     return {'gap_id': row[0], 'selected': row[2] == repository_id, 'gap_state': row[3],
             'review_only': not independent,
             'model_review_risk': json.loads(row[1]).get('risk_tier'),
-            'qualification': qualification}
+            'qualification': qualification, 'trial_observation': trial}

@@ -33,6 +33,8 @@ class Database:
             initialize_gap_schema(connection)
             from .solution_qualification import initialize_qualification_schema
             initialize_qualification_schema(connection)
+            from .capability_trial import initialize_trial_schema
+            initialize_trial_schema(connection)
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS repositories (

@@ -1,6 +1,8 @@
 # Documentation
 
 - [User Guide](USAGE.md): installation, local configuration, optional scheduling, upgrades and maintenance.
+- [Value-first Acquisition](VALUE_FIRST_ACQUISITION.md): proportionate assurance, one-shot trials and activation boundaries.
+- [Repomix Value Trial](REPOMIX_VALUE_TRIAL.md): real paired context results and the current value decision.
 - [v0.2.0 Release Notes](releases/v0.2.0.md)
 - [Git Policy](PERSONAL_CODEX_GIT_POLICY_OVERRIDE.md)
 - [Future Usage Evidence Design](design/CAPABILITY_USAGE_EVENT_FUTURE.md)
