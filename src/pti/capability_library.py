@@ -50,6 +50,7 @@ def _card(row: dict[str, Any]) -> dict[str, Any]:
     availability = "GLOBAL_CODEX_CONTROLLED" if state in {"TRIAL_ENABLED", "USED"} else "REFERENCE_ONLY" if tier == "TIER_0_KNOWLEDGE_PATTERN" else "NOT_AVAILABLE"
     safe_invocation = state in {"TRIAL_ENABLED", "USED"} and tier in {"TIER_1_DECLARATIVE_SKILL", "TIER_2_LOW_PRIVILEGE_LOCAL_TOOL"}
     return {'gap_review_context': row.get('gap_review_context', {}),
+            "repository_id": int(row["github_repository_id"]),
             "repository": row["canonical_owner_repo"], "url": row["url"], "review_reason": reason,
             "capability_name": decision.get("WHAT_IS_IT", row["description"] or row["canonical_owner_repo"]),
             "problem_solved": decision.get("WHAT_PROBLEM_DOES_IT_SOLVE", "UNKNOWN"),

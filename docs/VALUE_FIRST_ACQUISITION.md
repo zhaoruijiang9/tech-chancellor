@@ -67,3 +67,7 @@ The build cache and artifact live in bounded container resources; there is no
 candidate-write host mount. A failed acquisition or budget result is evidence,
 not an activation. Human effort or downstream correctness remain UNKNOWN unless
 measured; literal retention and deterministic output are narrower observations.
+
+The [bounded interactive follow-up](BOUNDED_INTERACTIVE_FACT_CHAIN.md) evaluates
+task completion through finite adaptive retrieval, records the Kit build failure
+and prototype protocol limits, and preserves the existing non-adoption decisions.

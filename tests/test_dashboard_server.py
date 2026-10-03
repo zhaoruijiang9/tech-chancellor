@@ -13,6 +13,40 @@ from pti.storage import Database
 
 
 class DashboardServerTests(unittest.TestCase):
+    def test_listed_capabilities_have_numeric_detail_identity_without_activation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "config").mkdir()
+            (root / "config/discovery.json").write_text("{}", encoding="utf-8")
+            (root / "config/local_capability_profile.json").write_text("{}", encoding="utf-8")
+            initialize_project(root, root / "config/discovery.json", root / "config/local_capability_profile.json")
+            db = Database(root / "state/intelligence.db")
+            repositories = {7: "owner/first", 943383028: "owner/second"}
+            for repository_id, name in repositories.items():
+                db.upsert_repository(RepositoryRecord(repository_id, name, "https://github.com/" + name))
+                db.record_chancellor_decision(repository_id, {"ACTION": "WATCH", "BEST_ROUTE": "AI_AGENT"}, name + ".json")
+            server = DashboardServer(root, port=0)
+            _, url = server.start()
+            try:
+                cards = json.load(urlopen(url + "/api/capabilities"))["items"]
+                for repository_id, name in repositories.items():
+                    with self.subTest(repository=name):
+                        card = next(item for item in cards if item["repository"] == name)
+                        self.assertIn("repository_id", card)
+                        self.assertIsInstance(card["repository_id"], int)
+                        self.assertEqual(card["repository_id"], repository_id)
+                        with urlopen(url + "/api/capabilities/" + str(repository_id)) as response:
+                            self.assertEqual(response.status, 200)
+                            self.assertEqual(json.load(response), card)
+                with self.assertRaises(HTTPError) as unknown:
+                    urlopen(url + "/api/capabilities/999999999999999")
+                self.assertEqual(unknown.exception.code, 404)
+                with db._connect() as connection:
+                    self.assertEqual(connection.execute("SELECT count(*) FROM activation_records").fetchone()[0], 0)
+                    self.assertEqual(connection.execute("SELECT count(*) FROM chancellor_decision_history").fetchone()[0], 2)
+            finally:
+                server.stop()
+
     def test_desktop_window_uses_dedicated_app_profile(self):
         process = object()
         with tempfile.TemporaryDirectory() as directory:
