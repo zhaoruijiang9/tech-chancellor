@@ -187,6 +187,24 @@ class SolutionQualificationTests(unittest.TestCase):
         self.assertIsNone(self.store.get(gap['gap_id'])['selected_repository_id'])
         self.assertEqual(self.store.get(gap['gap_id'])['status'], 'CANDIDATES_FOUND')
 
+    def test_metadata_review_cannot_qualify_symlink_archive_for_existing_executor(self):
+        from test_source_archive_review import archive
+        for target in ('docs/base.md', '../outside'):
+            with self.subTest(target=target):
+                _, review = self.fixture('QUALIFIED')
+                payload = archive([('AGENTS.md', target)], root='tool7-' + 'b' * 40)
+                file = self.root / 'source.zip'
+                file.write_bytes(payload)
+                digest = hashlib.sha256(file.read_bytes()).hexdigest()
+                review['source_provenance']['archive_sha256'] = digest
+                review['evidence_files'][0]['sha256'] = digest
+                with self.assertRaisesRegex(ValueError, 'EXECUTABLE_SOURCE_SYMLINK_REJECTED'):
+                    record_qualification(self.root, self.db, 7, review)
+                rejected = record_qualification(self.root, self.db, 7, review | {'qualification_state': 'REJECTED'})
+                self.assertEqual(rejected['source_archive_inspection']['materialization_result'], 'REJECT_SYMLINK')
+                self.assertFalse(rejected['auto_validation_eligible'])
+                self.assertEqual(self.store.profile()['available'], 0)
+
 
 if __name__ == '__main__':
     unittest.main()

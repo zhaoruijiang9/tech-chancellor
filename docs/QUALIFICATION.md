@@ -26,6 +26,21 @@ must satisfy the existing size, symlink, opaque-file and static-analysis rules. 
 qualification receipt does not add Rust/native build support, enable installation
 scripts, permit arbitrary archive rewriting or expand execution mounts.
 
+`source_archive_review.inspect_source_archive` is a separate metadata-only ZIP
+inspection. It reads only symlink payload bytes, preserves their hashes and
+archive-name relationships, and never extracts links, reads target contents or
+resolves host paths. Absolute targets, any parent (`..`) segment (even one that
+normalizes inside the archive), root escapes, ambiguous names, missing targets,
+indirect links and archive name collisions fail this policy. Relationships are
+lexical diagnostic data, not permission to follow a link.
+
+Metadata PASS does not authorize executable materialization: all archive links
+still cause `ARCHIVE_SYMLINK` in the existing source reader before any write.
+Qualification receipts now carry the archive inspection, and cannot declare a
+symlink archive `QUALIFIED` through that executor. Rejected inspections remain
+append-only evidence. No risk tier, execution control or activation state machine
+is changed by metadata representation.
+
 Human-facing library/API projections distinguish review-only gap candidates from
 active activation requests. Legacy boundary rows are exposed as historical state,
 without being deleted or overwritten. Independent policy facts, explicit risk

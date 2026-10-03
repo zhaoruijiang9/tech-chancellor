@@ -70,6 +70,12 @@ def record_qualification(root, db, repository_id, review):
                 raise ValueError('SOURCE_REVISION_ARCHIVE_IDENTITY_MISMATCH')
     except zipfile.BadZipFile as error:
         raise ValueError('SOURCE_ARCHIVE_PROVENANCE_INVALID') from error
+    from .source_archive_review import inspect_source_archive
+    archive_inspection = inspect_source_archive(archive_path.read_bytes())
+    # Metadata representation is not an exemption from the existing executable
+    # source materializer, which rejects all archive symlinks before any write.
+    if review['qualification_state'] == 'QUALIFIED' and archive_inspection['symlinks']:
+        raise ValueError('EXECUTABLE_SOURCE_SYMLINK_REJECTED')
     with db._connect() as connection:
         gap = connection.execute('SELECT gap_id FROM capability_gaps WHERE gap_id=?', (review.get('gap_id'),)).fetchone()
         reviewed = connection.execute('SELECT 1 FROM gap_candidate_assessments WHERE gap_id=? AND repository_id=?',
@@ -95,7 +101,8 @@ def record_qualification(root, db, repository_id, review):
             or evidence.get('source_reviewed') is not True
             or (contract.get('dependency_mode') != 'NONE' and evidence.get('lock_verified') is not True)):
         raise ValueError('COMPLETE_SOURCE_LICENSE_DEPENDENCY_REVIEW_REQUIRED')
-    result = {**review, 'repository_id': repository_id, 'review_history_id': history_id, 'risk_policy': risk,
+    result = {**review, 'source_archive_inspection': archive_inspection,
+              'repository_id': repository_id, 'review_history_id': history_id, 'risk_policy': risk,
               'human_gate': risk['risk_tier'] >= 3 or facts['human_gate'],
               'auto_validation_eligible': review['qualification_state'] == 'QUALIFIED'
                   and risk['auto_validation_eligible'] and not facts['human_gate'],
