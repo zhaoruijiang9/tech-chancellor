@@ -161,6 +161,12 @@ class DashboardReadModel:
                          "health": {"last_successful_invocation": next((row["invoked_at"] for row in rows if row["success"]), None),
                                     "last_failed_invocation": next((row["invoked_at"] for row in rows if not row["success"]), None),
                                     "consecutive_failures": failures}}
+        from .solution_qualification import gap_review_context
+        context = gap_review_context(connection, repository_id)
+        scoped = context.get('qualification')
+        historical_risk = risk
+        if scoped and context.get('review_only'):
+            risk = scoped['risk_policy']
         return {
             "source_id": source_id,
             "implementation_states": [row[0] for row in connection.execute('''SELECT p.state
@@ -172,6 +178,8 @@ class DashboardReadModel:
             "latest_delta_review": dict(review) if review else None,
             "activation_readiness": dict(readiness) if readiness else None,
             "risk_policy": risk,
+            'historical_risk_policy': historical_risk if scoped else None,
+            'source_qualification': scoped,
             "capability_usage": usage,
         }
 

@@ -27,8 +27,8 @@ class RiskLibraryTests(unittest.TestCase):
             root = Path(d)
             db, _ = self.fixture(root)
             assessment = audit_library_risk(root, db)['assessments'][0]
-            self.assertEqual(assessment['risk_tier'], 3)
-            self.assertTrue(assessment['human_approval_required'])
+            self.assertEqual(assessment['risk_tier'], 1)
+            self.assertEqual(assessment['qualification_state'], 'INCOMPLETE')
             self.assertFalse(assessment['auto_validation_eligible'])
             self.assertEqual(db.list_activation_queue(), [])
 
@@ -78,7 +78,7 @@ class RiskLibraryTests(unittest.TestCase):
                     patch('pti.dashboard_read_model.health_report', return_value={'status': 'SUCCESS', 'issues': []}):
                 connection = model._connection()
                 try:
-                    self.assertEqual(model._source_intelligence(connection, 7)['risk_policy']['risk_tier'], 3)
+                    self.assertEqual(model._source_intelligence(connection, 7)['risk_policy']['risk_tier'], 1)
                 finally:
                     connection.close()
                 self.assertEqual(model.snapshot()['execution_profiles']['dependency_build'], 'NOT_CONFIGURED')

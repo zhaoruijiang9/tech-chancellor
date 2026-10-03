@@ -15,8 +15,13 @@ def contract(**changes):
 class RiskPolicyTests(unittest.TestCase):
     def test_unknown_execution_and_sensitive_reference_fail_closed(self):
         from pti.risk_policy import evaluate_risk_policy
-        self.assertEqual(evaluate_risk_policy({})['risk_tier'], 3)
-        self.assertTrue(evaluate_risk_policy({})['human_approval_required'])
+        unknown = evaluate_risk_policy({})
+        self.assertEqual(unknown['risk_tier'], 1)
+        self.assertEqual(unknown['qualification_state'], 'INCOMPLETE')
+        self.assertTrue(unknown['risk_tier_is_lower_bound'])
+        self.assertFalse(unknown['auto_validation_eligible'])
+        self.assertNotIn('CREDENTIAL_CHANNEL', unknown['required_controls'])
+        self.assertNotIn('SERVICE_LIFECYCLE', unknown['required_controls'])
         safe = {'runtime_type': 'REFERENCE', 'host_access': 'NO_HOST_ACCESS',
                 'privilege': 'UNPRIVILEGED', 'data_sensitivity': 'PUBLIC',
                 'credential_requirements': [], 'execution_mode': 'ONE_SHOT'}
@@ -59,10 +64,21 @@ class RiskPolicyTests(unittest.TestCase):
         from pti.risk_policy import evaluate_risk_policy
         for change, code in (({'dependency_mode': 'UNLOCKED'}, 'DEPENDENCY_RESOLUTION_REVIEW'),
                              ({'lifecycle_policy': 'UNKNOWN'}, 'LIFECYCLE_REVIEW'),
-                             ({'credential_requirements': ['UNKNOWN']}, 'CREDENTIAL_CHANNEL')):
+                             ({'credential_requirements': ['UNKNOWN']}, 'REVIEW_UNKNOWN_CREDENTIALS')):
             result = evaluate_risk_policy(contract(**change).to_dict())
-            self.assertTrue(result['human_approval_required'])
+            self.assertFalse(result['auto_validation_eligible'])
             self.assertIn(code, result['required_controls'])
+
+    def test_unknown_dimensions_and_behaviors_do_not_invent_high_risk(self):
+        from pti.risk_policy import evaluate_risk_policy
+        for field in ('runtime_type', 'network_policy', 'execution_mode', 'host_access', 'privilege', 'data_sensitivity'):
+            result = evaluate_risk_policy(contract().to_dict() | {field: 'UNKNOWN'})
+            self.assertEqual(result['risk_tier'], 1, field)
+            self.assertEqual(result['qualification_state'], 'INCOMPLETE')
+            self.assertFalse(result['auto_validation_eligible'])
+        result = evaluate_risk_policy(contract().to_dict(), {'unknown_behaviors': ['network_or_agent']})
+        self.assertEqual(result['risk_tier'], 1)
+        self.assertTrue(result['risk_tier_is_lower_bound'])
 
     def test_invalid_v2_fields_and_legacy_network_rejected(self):
         for changes in ({'build_network_policy': 'HOST'}, {'dependency_mode': 'ARBITRARY'},

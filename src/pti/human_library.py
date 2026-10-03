@@ -81,6 +81,26 @@ def project_human_library_item(
     next_step = "继续观察；出现明确需求和新增证据后再评审。"
     processing_state = "NONE"
     human_action_required = False
+    context = card.get('gap_review_context', {})
+    if context.get('review_only') and not feedback and state not in {'TRIAL_ENABLED', 'USED'}:
+        # A formal review (and its legacy boundary row) is not an activation request.
+        qualification = context.get('qualification') or {}
+        if qualification.get('qualification_state') in {'REJECTED', 'LIMITED'}:
+            category = 'NOT_ADOPTED' if qualification['qualification_state'] == 'REJECTED' else 'WATCHLIST'
+            reason = '固定版本的资格审查尚未形成可执行方案；原始评审与阻断记录保留。'
+            next_step = '只有源码、依赖或受控执行路径出现新证据后再评估。'
+        elif context.get('selected') and context.get('gap_state') == 'SOLUTION_REQUIRES_APPROVAL':
+            category, human_action_required = 'HUMAN_DECISION', True
+            reason = '当前选中方案仍有评审层面的授权边界，需要先完成实现资格审查。'
+            next_step = '先确认实际执行需求和风险，再判断是否需要授权。'
+        else:
+            reason = '仅完成缺口候选评审，尚未选中或进入受控验证。'
+        return {**card, 'historical_activation_state': state, 'activation_state': 'REVIEW_ONLY',
+                'human_category': category, 'human_category_label': HUMAN_CATEGORY_LABELS[category],
+                'item_kind': 'CANDIDATE', 'classification_reason': reason, 'next_step': next_step,
+                'human_action_required': human_action_required, 'processing_state': 'NONE',
+                'installed': False, 'runnable': False, 'safe_invocation_available': False,
+                'qualification': qualification or None}
 
     if state == "USED" or card.get("real_use_outcome") == "USED_SUCCESSFULLY":
         category = "USED"

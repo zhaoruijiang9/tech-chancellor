@@ -32,7 +32,9 @@ def _read_rows(db_path: str | Path) -> list[dict[str, Any]]:
         rows = connection.execute(f"""select r.github_repository_id,r.canonical_owner_repo,r.url,r.description,r.stars,r.topics,
             d.decision_json,d.packet_name,d.imported_at{activation_columns} from repositories r join chancellor_decisions d
             on d.github_repository_id=r.github_repository_id {activation_join} order by r.canonical_owner_repo""").fetchall()
-        return [{**dict(row), "human_usage": usage.get(dict(row)["canonical_owner_repo"], {})} for row in rows]
+        from .solution_qualification import gap_review_context
+        return [{**dict(row), 'gap_review_context': gap_review_context(connection, row['github_repository_id']),
+                 "human_usage": usage.get(dict(row)["canonical_owner_repo"], {})} for row in rows]
     finally:
         connection.close()
 
@@ -47,7 +49,8 @@ def _card(row: dict[str, Any]) -> dict[str, Any]:
     state = row.get("activation_state") or ("NOT_ELIGIBLE" if form in {"KNOWLEDGE", "PATTERN"} else "QUARANTINE_READY")
     availability = "GLOBAL_CODEX_CONTROLLED" if state in {"TRIAL_ENABLED", "USED"} else "REFERENCE_ONLY" if tier == "TIER_0_KNOWLEDGE_PATTERN" else "NOT_AVAILABLE"
     safe_invocation = state in {"TRIAL_ENABLED", "USED"} and tier in {"TIER_1_DECLARATIVE_SKILL", "TIER_2_LOW_PRIVILEGE_LOCAL_TOOL"}
-    return {"repository": row["canonical_owner_repo"], "url": row["url"], "review_reason": reason,
+    return {'gap_review_context': row.get('gap_review_context', {}),
+            "repository": row["canonical_owner_repo"], "url": row["url"], "review_reason": reason,
             "capability_name": decision.get("WHAT_IS_IT", row["description"] or row["canonical_owner_repo"]),
             "problem_solved": decision.get("WHAT_PROBLEM_DOES_IT_SOLVE", "UNKNOWN"),
             "why_user_might_care": decision.get("WHY_USER_MIGHT_CARE", "UNKNOWN"),

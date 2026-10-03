@@ -31,6 +31,8 @@ class Database:
             initialize_capability_schema(connection)
             from .gap_engine import initialize_gap_schema
             initialize_gap_schema(connection)
+            from .solution_qualification import initialize_qualification_schema
+            initialize_qualification_schema(connection)
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS repositories (

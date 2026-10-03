@@ -388,13 +388,19 @@ class GapStore:
         for row in gap['candidates']:
             if row['repository_id'] not in latest or row['chancellor_history_id'] > latest[row['repository_id']]['chancellor_history_id']:
                 latest[row['repository_id']] = row
+        from .solution_qualification import latest_qualification
+        with self.db._connect() as connection:
+            qualifications = {key: latest_qualification(connection, key, gap_id) for key in latest}
+        rejected = {key for key, q in qualifications.items() if q and q['qualification_state'] in {'REJECTED', 'LIMITED'}
+                    and q['review_history_id'] == latest[key]['chancellor_history_id']}
         candidates = [r for r in latest.values() if r['assessment']['fit'] in {'DIRECT', 'PARTIAL'}
                       and r['assessment']['value'] == 'SIGNIFICANT'
+                      and r['repository_id'] not in rejected
                       and r['assessment']['formal_action'] not in {'IGNORE', 'ARCHIVE', 'REFERENCE_ONLY'}]
         # Lexicographic evidence categories, not a pseudo-precise weighted score; risk is not a value penalty.
         candidates.sort(key=lambda r: (r['assessment']['fit'] != 'DIRECT',
                         -len(r['assessment']['must_have_coverage']), r['repository_id']))
-        review_set_hash = _hash(list(latest.values()))
+        review_set_hash = _hash(list(latest.values()) + ([qualifications] if any(qualifications.values()) else []))
         if repository_id is None:
             with self.db._connect() as connection:
                 previous = connection.execute('SELECT repository_id,rationale FROM gap_selections WHERE gap_id=? AND review_set_hash=? ORDER BY id DESC LIMIT 1',
@@ -419,7 +425,7 @@ class GapStore:
                                        (best['repository_id'], state, utc_now(), gap_id))
                 connection.execute('INSERT OR IGNORE INTO gap_selections(gap_id,repository_id,rationale,review_set_hash,selected_at) VALUES (?,?,?,?,?)',
                     (gap_id, best['repository_id'], rationale or 'Unique strongest fit and supported must-have coverage among significant candidates; risk is separate', review_set_hash, utc_now()))
-            self.reconcile_solution(gap_id)
+        self.reconcile_solution(gap_id)
         return best
 
     def reconcile_solution(self, gap_id):
@@ -430,7 +436,15 @@ class GapStore:
         available = any(t['implementation_id'] == 'impl:' + name for c in self.profile()['capabilities']
                         if c['capability_id'] == gap['desired_capability'] for t in c['implementations'])
         with self.db._connect() as connection:
-            if available and gap['status'] != 'SOLUTION_AVAILABLE':
+            from .solution_qualification import latest_qualification
+            qualification = latest_qualification(connection, gap['selected_repository_id'], gap_id)
+            history = max((r['chancellor_history_id'] for r in gap['candidates']
+                           if r['repository_id'] == gap['selected_repository_id']), default=None)
+            if (not available and qualification and qualification['qualification_state'] in {'REJECTED', 'LIMITED'}
+                    and qualification['review_history_id'] == history):
+                connection.execute("UPDATE capability_gaps SET selected_repository_id=NULL,status='CANDIDATES_FOUND',updated_at=? WHERE gap_id=?",
+                                   (utc_now(), gap_id))
+            elif available and gap['status'] != 'SOLUTION_AVAILABLE':
                 connection.execute("UPDATE capability_gaps SET status='SOLUTION_AVAILABLE',updated_at=? WHERE gap_id=?", (utc_now(), gap_id))
             elif not available and gap['status'] == 'SOLUTION_AVAILABLE':
                 connection.execute("UPDATE capability_gaps SET status='CANDIDATES_FOUND',updated_at=? WHERE gap_id=?", (utc_now(), gap_id))

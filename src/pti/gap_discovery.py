@@ -101,6 +101,15 @@ def activate_selected_for_gap(root, gap_id):
         raise ValueError('SELECTED_OPEN_GAP_SOLUTION_REQUIRED')
     repository_id = gap['selected_repository_id']
     review = max((r for r in gap['candidates'] if r['repository_id'] == repository_id), key=lambda r: r['chancellor_history_id'])
+    from .solution_qualification import latest_qualification
+    with db._connect() as connection:
+        qualification = latest_qualification(connection, repository_id, gap_id)
+    if qualification and qualification['review_history_id'] == review['chancellor_history_id']:
+        if qualification['qualification_state'] != 'QUALIFIED':
+            gap = store.reconcile_solution(gap_id)
+            return {'status': 'SOLUTION_QUALIFICATION_BLOCKED', 'repository_id': repository_id,
+                    'qualification_state': qualification['qualification_state'], 'activation_attempted': False,
+                    'gap_state': gap['status']}
     assessment = review['assessment']
     with db._connect() as connection:
         current_risk = connection.execute('SELECT assessment_json FROM risk_assessments WHERE implementation_id=?',
