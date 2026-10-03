@@ -43,7 +43,7 @@ neither usage nor gap closure.
 | JS/TS config and shell file processors | Project files can execute code rather than supply data | Restrict entrypoint; a direct library adapter supplies explicit configuration and no processors |
 | Missing lock or native/build/install scripts | Unfixed acquisition or execution needs another supported profile, rather than a permanent repository ban | Discovery/source understanding allowed; unsupported execution path deferred; current npm path still requires lock/SRI and disables lifecycle scripts |
 | Optional dependencies/features | Unnecessary compiler, remote, watch, MCP or clipboard increases cost and execution surface | Explicitly omit or disable for a reviewed narrow trial; do not infer other features work |
-| Artifact size limit | Bounds memory and packaging resources; tiny generic limits can reject ordinary tokenizer/WASM assets | 128 MiB total, 8 MiB per file, 12,000 entries; no blanket exception for a candidate |
+| Artifact size limit | Bounds memory and packaging resources; ordinary monolithic native releases can exceed small generic file limits | 128 MiB total, 64 MiB per file, 12,000 entries; path/type/link checks remain enforced; no unbounded candidate exception |
 | Acquisition networking | Downloads can reach external services | Existing bounded public build relay; max four npm sockets; offline runtime, no host credentials |
 | Value gate | A technically functional tool can add cost without improving work | Equal inputs/budgets, representative cross-file code and document tasks, repeat outputs; reject marginal value without further certification |
 

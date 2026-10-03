@@ -22,6 +22,7 @@ REQUIRED = {'locked_build', 'offline_runtime', 'public_network', 'private_destin
             'timeout_cleanup', 'network_cleanup', 'artifact_provenance'}
 
 ARTIFACT_LIMIT = 128 * 1024 * 1024
+ARTIFACT_FILE_LIMIT = 64 * 1024 * 1024  # Bounded monolithic native releases.
 
 
 def profile_status(root: Path) -> dict:
@@ -152,7 +153,7 @@ def artifact_context(raw: bytes, base_image: str) -> bytes:
             if (name.startswith('/') or posixpath.normpath(name) != name
                     or '..' in parts or '\\' in name or name in seen
                     or len(name) > 500 or count > 12000 or total > ARTIFACT_LIMIT
-                    or member.size > 8 * 1024 * 1024
+                    or member.size > ARTIFACT_FILE_LIMIT
                     or not (member.isfile() or member.isdir() or member.issym())):
                 raise SandboxRejected('UNSAFE_BUILD_ARTIFACT')
             seen.add(name)

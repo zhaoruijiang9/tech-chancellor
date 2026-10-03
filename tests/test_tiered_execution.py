@@ -94,6 +94,14 @@ class TieredExecutionTests(unittest.TestCase):
             self.assertIn('COPY --chown', text)
             self.assertEqual(archive.extractfile('artifact/Dockerfile').read(), b'RUN dangerous')
 
+    def test_native_release_size_still_has_a_single_file_bound(self):
+        from pti.tiered_execution import ARTIFACT_FILE_LIMIT
+        member = tarfile.TarInfo('native')
+        member.size = ARTIFACT_FILE_LIMIT + 1
+        raw = member.tobuf() + b'\0' * 1024
+        with self.assertRaises(SandboxRejected):
+            artifact_context(raw, 'node@sha256:' + 'a'*64)
+
     def test_pax_headers_cannot_override_validated_artifact_prefix(self):
         raw = io.BytesIO()
         with tarfile.open(fileobj=raw, mode='w', format=tarfile.PAX_FORMAT) as archive:
