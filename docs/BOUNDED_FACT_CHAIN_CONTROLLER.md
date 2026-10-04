@@ -113,3 +113,9 @@ projection were unchanged: five AVAILABLE, two USED; parent and confirmed child
 remain open and unselected. NEW_AVAILABLE and NEW_USED are zero. D1, historical
 trials, UNKNOWN evidence and independent human gates are preserved. Protected
 trading paths were not accessed, scanned or mounted. No push, release or tag move.
+
+The [evidence-directed method follow-up](EVIDENCE_DIRECTED_RETRIEVAL_METHOD.md)
+tests next-action selection without another ledger or stop guard. Three new
+holdouts still yield 0/3 completion in both arms. The method stays experimental,
+is not adopted, and receives no further engineering; these accessible omissions
+do not establish a new tool capability requirement.

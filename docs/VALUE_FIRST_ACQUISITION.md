@@ -76,3 +76,9 @@ The [minimal controller study](BOUNDED_FACT_CHAIN_CONTROLLER.md) then corrects
 complete-response accounting and tests three new holdouts. Task completion
 remains 0/3 for both arms; acquisition stays paused pending a specific demonstrated
 tool requirement or a method that improves the actual maintenance workflow.
+
+The [evidence-directed method study](EVIDENCE_DIRECTED_RETRIEVAL_METHOD.md) next
+tests a small generic source-action policy on new holdouts. Both arms remain
+0/3 complete; no adoption, registry or runtime integration follows. Further
+engineering of that method stops, while targeted tool acquisition remains paused
+because the missed source relationships are accessible through existing tools.
