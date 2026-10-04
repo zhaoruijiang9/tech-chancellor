@@ -1,4 +1,11 @@
-# Evidence-backed capability acquisition
+# Reactive, evidence-backed gap acquisition
+
+This is one acquisition channel. [Proactive opportunity intelligence](PROACTIVE_INTELLIGENCE.md)
+starts from external developments and does not require a failed task, workaround,
+explicit request or confirmed Gap. Both channels compare personal value, cost
+and actual risk before trial/adoption. A Gap closure is an optional outcome, not
+an activation requirement. Existing gaps remain reactive backlog and retain their
+original history.
 
 The gap engine is a small need model over the current SQLite capability and
 task evidence. A reviewed repository is not an owned capability. Sources,

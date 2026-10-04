@@ -26,7 +26,7 @@ from pti import __version__
 def main(project_root: Path | None = None) -> int:
     parser = argparse.ArgumentParser(description="TechChancellor local technical intelligence")
     parser.add_argument("--version", action="version", version=__version__)
-    parser.add_argument("action", nargs="?", choices=["personal-profile", "gap-detect", "gap-list", "gap-observe", "gap-confirm", "gap-intent", "gap-discover", "gap-select", "gap-activate", "init", "scan", "stage-b", "repair-stranded-candidates", "activation-run", "activation-status", "activation-search", "activation-readiness", "risk-readiness", "feedback", "pending-count", "health", "build-library", "my-capabilities", "search-capabilities", "dashboard", "install-shortcut", "migrate-capabilities", "check-upstream", "review-upstream", "review-delta"], default="scan")
+    parser.add_argument("action", nargs="?", choices=["opportunities", "opportunity-record", "personal-profile", "gap-detect", "gap-list", "gap-observe", "gap-confirm", "gap-intent", "gap-discover", "gap-select", "gap-activate", "init", "scan", "stage-b", "repair-stranded-candidates", "activation-run", "activation-status", "activation-search", "activation-readiness", "risk-readiness", "feedback", "pending-count", "health", "build-library", "my-capabilities", "search-capabilities", "dashboard", "install-shortcut", "migrate-capabilities", "check-upstream", "review-upstream", "review-delta"], default="scan")
     parser.add_argument("repo", nargs="?")
     parser.add_argument("label", nargs="?")
     parser.add_argument("note", nargs="?", default="")
@@ -60,6 +60,16 @@ def main(project_root: Path | None = None) -> int:
     guard = validate_output_root(root)
     if not guard.allowed:
         parser.error(guard.reason)
+    if args.action in {'opportunities', 'opportunity-record'}:
+        from pti.opportunity_intelligence import list_opportunities, read_intake, record_opportunity
+        if args.action == 'opportunity-record':
+            if not args.evidence_file:
+                parser.error('opportunity-record requires --evidence-file')
+            result = record_opportunity(root, read_intake(root, args.evidence_file))
+        else:
+            result = list_opportunities(root, args.limit)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result.get('status', 'OK') == 'OK' else 1
     if args.action.startswith('gap-') or args.action == 'personal-profile':
         from pti.gap_engine import GapStore, gap_projection
         if args.action in {'gap-list', 'personal-profile'}:

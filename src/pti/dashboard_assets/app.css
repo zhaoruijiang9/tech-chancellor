@@ -271,6 +271,10 @@ html[data-theme=dark] .surface, html[data-theme=dark] .detail-hero, html[data-th
 .history-row strong { font-size: 12px; }
 .history-row p { margin: 4px 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .history-row time { color: var(--muted); font-size: 9px; }
+.opportunity-row { grid-template-columns: minmax(0, 1fr); }
+.opportunity-row summary { margin-top: 10px; cursor: pointer; color: var(--ink-2); }
+.opportunity-row dt { font-weight: 600; font-size: 12px; }
+.opportunity-row dd { margin: 4px 0 0; color: var(--ink-2); line-height: 1.6; font-size: 12px; overflow-wrap: anywhere; }
 .timeline-dot { display: block; width: 8px; height: 8px; margin-top: 4px; border-radius: 50%; background: var(--muted); }
 .timeline-dot.ok { background: var(--sage); }
 .timeline-dot.warn { background: var(--warning); }

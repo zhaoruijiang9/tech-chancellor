@@ -1,0 +1,126 @@
+# Proactive personal technology intelligence
+
+TechChancellor is a local-first technology intelligence and capability activation
+system. Its main question is what external development could materially improve
+this user's AI, quality, efficiency or experience, including opportunities the
+user did not know to request. Evidence-backed gaps are a reactive channel.
+
+```mermaid
+flowchart LR
+    Signal[External technology signals] --> Opportunity[Proactive opportunity]
+    Need[Failure / request / workaround] --> Gap[Reactive evidenced need]
+    Opportunity --> Compare[Personal capability and method delta]
+    Gap --> Compare
+    Compare --> Value[Value / effort / actual risk]
+    Value --> Trial[Bounded informative trial]
+    Trial --> Adopt[Supported activation or method adoption]
+    Adopt --> Fresh[Observe change / delta review / canary]
+    Fresh --> Compare
+```
+
+This is the product loop. Automated canary/update and a generic proactive trial
+handoff are next increments, not implemented behavior implied by the diagram.
+
+## Opportunity, without a fake gap
+
+An opportunity observation is a source-cited, personalized hypothesis. It answers
+what is new, why people care, what it enables, how it differs from existing
+capabilities/methods, how it may improve a concrete workflow, trial/adoption cost
+and actual permission risk. Novelty can mean new to the user's capability stack;
+release evidence must distinguish a new patch from older features in current docs.
+
+Sources can be repositories, research, models, tools, methods or releases.
+`source.type` describes provenance, not an implementation or ownership state.
+Output can be IMPLEMENTATION, METHOD, CAPABILITY, WORKFLOW_IMPROVEMENT or NO_ACTION.
+A source or opportunity is not an adopted method, available capability or real use.
+
+The small journal in local `state/opportunities/` stores immutable observations
+by content digest. Source URL plus workflow identifies an opportunity across
+revisions; repeated observations replay, old observations remain, and the latest
+is projected once. It adds no table, graph, service or new source crawler.
+Malformed records are reported separately instead of manufacturing success.
+
+Each record snapshots the current qualified Personal Capability Profile and
+reference/adopted methods using read-only queries. Implementations, consumer
+contracts, scope and usage remain those in the current profile. Unknown or
+unrecorded tools are not presumed absent. A changed profile marks the comparison
+stale and asks for reassessment; it does not rewrite the original observation.
+
+## Existing entrypoints
+
+Radar and formal Chancellor already support non-Gap discovery. Formal review now
+also receives current capabilities and methods, alongside its original evidence.
+`CURRENT_NEED_MATCH=UNKNOWN` is not itself a reason to reject a proactive opportunity.
+Existing deterministic scores are prefilters, not proof of personalized benefit.
+
+For a source-backed observation, put a JSON intake in `state/opportunity-intake/`:
+
+```powershell
+python run.py opportunity-record --evidence-file state/opportunity-intake/review.json
+python run.py opportunities --limit 3
+```
+
+The intake needs `source` (type/name/url/revision), timezone-qualified
+`observed_at`, `workflow`, `what_is_new`, `why_people_care`, `what_it_enables`,
+`personal_delta` (baseline/expected_improvement/overlap/uncertainties), `try_cost`,
+`risk` (tier/permissions/containment), `recommendation`, `output_kind`, `trial_plan`,
+and cited `evidence` (url/kind/claim). Revision may remain UNKNOWN during discovery;
+fixed reproducible identity is required separately before execution.
+
+Recommendations are TRIAL_RECOMMENDED, WATCH, REFERENCE_ONLY or NO_ACTION.
+High-risk trial suggestions route to HUMAN_REVIEW; nothing is made runnable.
+The home page shows at most three curated opportunities; NO_ACTION remains in
+history but is hidden from this attention surface. No new notification is sent.
+The current journal intake is reviewed, not an autonomous opportunity reviewer.
+
+## Value, trial and adoption
+
+Community adoption, maintenance, releases, vendor use, citations and benchmarks
+are useful trust/maturity/value evidence. They are not absolute safety proof or
+measured local benefit. Separate published claims, independent observations and
+local trial results; do not transfer managed-service results to an OSS SDK.
+
+Mature public low-permission paths deserve focused entrypoint/provenance review
+and a cheap experiment. Review depth and trial cost should scale with real
+permissions, data and reversibility. Do not attempt to prove all mature software
+perfectly safe. Low incremental value, duplication or high adoption effort can
+justify NO_ACTION regardless of stars. A meaningful trial measures actual
+quality, time, steps, reliability or experience, not qualification counts.
+
+Credentials, private/sensitive data, financial systems, admin/host control,
+unrestricted mounts and unreviewed persistent privileged services retain hard
+boundaries. Popularity cannot grant those permissions. Reuse the existing
+risk-tiered policy and contained execution substrate, not a new certification
+platform. Benchmark/trial success does not produce USED.
+
+Gap closure is not an adoption prerequisite. Existing non-Gap activation already
+supports reviewed fixed implementations with an explicit adapter and evaluator.
+Methods need actual workflow mechanism and verified use; do not register every
+prompt as AVAILABLE. The current one-shot `capability_trial.run_trial` remains a
+Gap-specific adapter: it requires an open reviewed gap candidate. This limits
+that adapter, not the product's acquisition model. A shared proactive handoff,
+without synthetic gaps or weakened permissions, is the next implementation step.
+
+## Keep fresh and current limits
+
+Reuse source freshness fingerprints, state-sensitive cadence, delta review
+queue, pinned versions, evaluation and atomic promotion/rollback. Today the
+GitHub monitor detects known-source changes and queues review; AUTO_UPGRADE is
+still NO. General research/model monitoring and automatic regression/canary are
+not implemented. The desired low-risk update path is new fixed release ->
+capability/risk delta -> bounded regression/canary -> promote or retain old pin.
+New permissions or high-risk changes require human review. Minor low-risk updates
+should not be permanently frozen merely because they are updates.
+
+The 2026-10-04 live proactive pass used existing GitHub reads, not Gap queries:
+15 source-query records, 3 focused source/release reads, and 3 personalized
+observations. One document-processing opportunity merits a narrow trial; an
+agent-harness bundle has insufficient incremental value and a memory system is
+watch-only given overlap/cost. No installation, trial, adoption or use is claimed.
+Personal details and raw observations remain local; clean installs are empty.
+
+The existing two code/document gaps, failed trials and retrieval studies remain
+reactive history. Their candidate-specific acquisition pauses do not freeze
+unrelated proactive technology discovery. The next bottleneck is a reliable
+opportunity review -> contained trial handoff and real workflow gain; more source
+connectors are justified only when observed source coverage misses matter.

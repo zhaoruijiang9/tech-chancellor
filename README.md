@@ -1,6 +1,6 @@
 # TechChancellor
 
-**Know what your AI can already do, what it is missing, and safely discover, verify, activate and reuse new capabilities.**
+**Discover what could make your AI and workflows better, compare it with what you already have, and try, adopt and maintain useful capabilities.**
 
 TechChancellor is a local capability control center, not another GitHub bookmark list or an automatic installer. It keeps evidence for what was reviewed, what is usable, and what has actually been used.
 
@@ -12,7 +12,20 @@ TechChancellor is a local capability control center, not another GitHub bookmark
 
 **Discover → Understand → Verify → Activate → Reuse → Keep Fresh**
 
-Radar finds public projects. Chancellor judges incremental value against your existing capabilities. Supported low-risk paths can be validated and made available; production consumers record real use. Newly discovered candidates return to the same final-review pipeline.
+Radar proactively finds external technology opportunities. Gap-directed discovery
+also responds to evidenced needs; a confirmed Gap is not the prerequisite for
+finding or adopting a useful capability. Chancellor compares potential value,
+cost and actual permission risk against your current capabilities, implementations
+and methods. Supported low-risk paths can be tried and made available; production
+consumers record real use. Both acquisition channels reuse the same value, review
+and activation boundaries.
+
+The [opportunity workflow](docs/PROACTIVE_INTELLIGENCE.md) records what is new,
+what it enables, personal delta, community evidence and a bounded trial proposal.
+The home page shows at most three curated opportunities, separate from owned
+capabilities. The existing Radar supplies repository signals; cited research,
+model and method observations can also enter this workflow without fake repos or
+gaps. New source crawlers and automatic promotion are not implied.
 
 A **source** is where evidence comes from; an **implementation** is one way to deliver it; a **capability** is what you can do. One repository may provide several capabilities, and several repositories may implement the same capability. A bookmark is not proof of ownership or usefulness.
 

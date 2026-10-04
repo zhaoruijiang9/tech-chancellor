@@ -4,6 +4,12 @@ TechChancellor acquires useful capabilities with proportionate assurance and
 contained execution. Review cost is a product cost. A candidate should reach a
 small, informative experiment when its actual permission surface can be contained.
 
+Acquisition includes [proactive opportunities](PROACTIVE_INTELLIGENCE.md) as well
+as reactive needs. A confirmed Gap is not a product-wide entry or adoption gate.
+Community use, releases and research evidence inform value and review depth;
+they are neither zero information nor execution permission. The trial API below
+is the existing reactive adapter, not a restriction on opportunity discovery.
+
 ## Trial and activation
 
 Discovery and formal review identify a candidate. `assess_trial` checks a fixed
@@ -77,8 +83,16 @@ complete-response accounting and tests three new holdouts. Task completion
 remains 0/3 for both arms; acquisition stays paused pending a specific demonstrated
 tool requirement or a method that improves the actual maintenance workflow.
 
+That pause applies to this retrieval backlog and its named tool candidates.
+Independent proactive opportunity discovery continues; old benchmark outcomes
+cannot freeze the entire product's acquisition channel.
+
 The [evidence-directed method study](EVIDENCE_DIRECTED_RETRIEVAL_METHOD.md) next
 tests a small generic source-action policy on new holdouts. Both arms remain
 0/3 complete; no adoption, registry or runtime integration follows. Further
 engineering of that method stops, while targeted tool acquisition remains paused
 because the missed source relationships are accessible through existing tools.
+
+The current mainline is proactive technology intelligence. The two code/document
+gaps and these failed retrieval studies remain preserved reactive evidence;
+they do not determine every future technology opportunity.
