@@ -71,3 +71,8 @@ measured; literal retention and deterministic output are narrower observations.
 The [bounded interactive follow-up](BOUNDED_INTERACTIVE_FACT_CHAIN.md) evaluates
 task completion through finite adaptive retrieval, records the Kit build failure
 and prototype protocol limits, and preserves the existing non-adoption decisions.
+
+The [minimal controller study](BOUNDED_FACT_CHAIN_CONTROLLER.md) then corrects
+complete-response accounting and tests three new holdouts. Task completion
+remains 0/3 for both arms; acquisition stays paused pending a specific demonstrated
+tool requirement or a method that improves the actual maintenance workflow.

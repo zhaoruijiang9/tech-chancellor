@@ -1,5 +1,9 @@
 # Bounded interactive fact-chain acquisition
 
+The later [bounded controller study](BOUNDED_FACT_CHAIN_CONTROLLER.md) measures
+new holdouts with corrected complete-response accounting. The original pilot
+and its limitations below are retained as historical evidence.
+
 The capability-card identity defect is fixed: every projected repository card
 includes its numeric `repository_id`. Listed IDs can use the existing detail
 route; unknown IDs remain 404. This does not activate or mark a capability used.
