@@ -376,6 +376,42 @@ class CapabilityStore:
                 (method_id, evidence_type, evidence_ref, mechanism, int(qualifies)),
             )
 
+    def record_method_use(self, root, evidence_file):
+        """One reversible workflow use is enough; no executable qualification."""
+        import hashlib
+        import json
+        from .protected_roots import check_target
+        root = Path(root).absolute()
+        if (check_target(root, self.path) != Path(self.path).absolute()
+                or not Path(self.path).absolute().is_relative_to(root)):
+            raise ValueError('METHOD_DATABASE_OUTSIDE_PROJECT')
+        original = Path(evidence_file)
+        original = original if original.is_absolute() else root / original
+        path = check_target(root, original)
+        if (path != original.absolute() or not path.is_relative_to(root / 'state/method-use')
+                or not path.is_file() or path.stat().st_size > 50000):
+            raise ValueError('BOUNDED_METHOD_USE_EVIDENCE_REQUIRED')
+        value = json.loads(path.read_text(encoding='utf-8'))
+        if (not isinstance(value, dict) or not all(isinstance(value.get(k), str) and value[k].strip()
+                for k in ('method_id', 'workflow', 'mechanism', 'result', 'benefit', 'rollback'))
+                or value.get('outcome') != 'SUCCESS' or self.get_method(value['method_id']) is None):
+            raise ValueError('KNOWN_METHOD_AND_SUCCESSFUL_WORKFLOW_USE_REQUIRED')
+        artifacts = {}
+        for key in ('mechanism', 'result'):
+            original = root / value[key]
+            target = check_target(root, original)
+            if (target != original.absolute() or not target.is_relative_to(root)
+                    or not target.is_file() or not 0 < target.stat().st_size <= 200000):
+                raise ValueError('METHOD_WORKFLOW_ARTIFACT_REQUIRED')
+            artifacts[key] = hashlib.sha256(target.read_bytes()).hexdigest()
+        # Replaying the same use keeps the existing unique evidence rows.
+        use_digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        for key, kind in [('mechanism', 'WORKFLOW_MECHANISM'), ('result', 'VERIFIED_USE')]:
+            self.record_method_evidence(value['method_id'], kind,
+                value[key] + '#sha256=' + artifacts[key] + ';use=' + use_digest,
+                value['workflow'] + '；' + value['benefit'] + '；回滚：' + value['rollback'], True)
+        return self.get_method(value['method_id'])
+
     def set_personal_state(
         self, subject_type: str, subject_id: str, state: str, evidence_ref: str
     ) -> None:

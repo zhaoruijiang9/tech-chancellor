@@ -61,7 +61,7 @@ class RiskLibraryTests(unittest.TestCase):
             db, store = self.fixture(root)
             store.upsert_source('s', 'GITHUB_REPOSITORY', 'example/TradingAgents', 'https://github.com/example/TradingAgents', 7)
             from pti.policy_facts import set_policy_facts
-            set_policy_facts(db, 7, {'domain_sensitivity': 'FINANCIAL'}, 'synthetic review')
+            set_policy_facts(db, 7, {'domain_sensitivity': 'FINANCIAL', 'protected_data': 'SENSITIVE'}, 'synthetic protected-data review')
             result = audit_library_risk(root, db, {'i': {'contract': {'runtime_type': 'REFERENCE',
                 'host_access': 'NO_HOST_ACCESS', 'privilege': 'UNPRIVILEGED', 'data_sensitivity': 'PUBLIC'}}})
             self.assertEqual(result['assessments'][0]['risk_tier'], 4)

@@ -424,3 +424,5 @@ body[data-current-view="home"] .capability-gallery { animation: stage-intro .32s
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+.collection-divider { grid-column: 1 / -1; margin: 16px 0 0; font-size: 18px; }

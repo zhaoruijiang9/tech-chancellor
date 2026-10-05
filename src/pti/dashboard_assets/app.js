@@ -3,8 +3,8 @@ var app = document.querySelector('#app');
 var VIEW_LABELS = {home:'总览',capabilities:'能力库',activity:'最近动态',system:'系统状态',documents:'文档'};
 var NAME_MAP = {'tt-a1i/archify':'Archify','github/spec-kit':'Spec Kit','bmad-code-org/BMAD-METHOD':'BMAD Method','langchain-ai/langchain':'LangChain','coleam00/archon':'Archon','TauricResearch/TradingAgents':'TradingAgents','nieledran/backtesting-engine':'backtesting-engine','sentrux/sentrux':'Sentrux'};
 var CATEGORY_MAP = {'AI_AGENT':'AI / 智能体','AI_EXPERIENCE':'AI / 体验','QUANT_DATA':'量化 / 数据','WATCHLIST':'观察清单','DEVELOPER_TOOL':'开发工具','KNOWLEDGE':'知识与方法','GENERAL':'其他'};
-var STATUS_MAP = {'USED':'已经实际使用','USABLE':'现在可以使用','ADOPTED_METHOD':'已采用的方法','WAITING_VALIDATION':'已批准，等待验证','VALIDATING':'正在验证','HUMAN_DECISION':'需要你决定','WATCHLIST':'继续观察','NOT_ADOPTED':'暂不采用','VALIDATION_FAILED':'验证未通过','ARCHIVED':'已归档','TRIAL_ENABLED':'可直接使用','ACTIVE_PATTERN':'知识参考','REFERENCE_ONLY':'知识参考','QUARANTINE_READY':'等待验证','CANDIDATE_FOR_QUARANTINE':'进入验证','BLOCKED_HUMAN':'需要你决定','FAILED_VALIDATION':'验证未通过','REVIEWED':'已完成判断','SCAN_SUCCESS':'扫描完成','SCAN_NOT_EVALUATED':'扫描需要注意','CHANCELLOR_SUCCESS':'处理完成','CHANCELLOR_SUCCESS_NO_PENDING':'处理完成，无待办','RUNNING':'运行中','COMPLETED':'已完成','SUCCESS':'正常','DEGRADED':'有运行提醒','DEGRADED_HISTORY_ONLY':'有历史提醒','NOT_EVALUATED':'需要注意'};
-var FEEDBACK_LABELS = {'APPROVE_FOR_REVIEW':'可继续隔离评估','WATCH':'继续观察','NOT_USEFUL':'暂不采用','TOO_RISKY':'风险过高，暂不采用'};
+var STATUS_MAP = {'USED':'已经实际使用','USABLE':'现在可以使用','ADOPTED_METHOD':'已采用的方法','WAITING_VALIDATION':'已排队，待验证','VALIDATING':'正在验证','HUMAN_DECISION':'需要你决定','WATCHLIST':'继续观察','NOT_ADOPTED':'暂不采用','VALIDATION_FAILED':'验证未通过','ARCHIVED':'已归档','TRIAL_ENABLED':'可直接使用','ACTIVE_PATTERN':'知识参考','REFERENCE_ONLY':'知识参考','QUARANTINE_READY':'等待验证','CANDIDATE_FOR_QUARANTINE':'进入验证','BLOCKED_HUMAN':'需要你决定','FAILED_VALIDATION':'验证未通过','REVIEWED':'已完成判断','SCAN_SUCCESS':'扫描完成','SCAN_NOT_EVALUATED':'扫描需要注意','CHANCELLOR_SUCCESS':'处理完成','CHANCELLOR_SUCCESS_NO_PENDING':'处理完成，无待办','RUNNING':'运行中','COMPLETED':'已完成','SUCCESS':'正常','DEGRADED':'有运行提醒','DEGRADED_HISTORY_ONLY':'有历史提醒','NOT_EVALUATED':'需要注意'};
+var FEEDBACK_LABELS = {'APPROVE_FOR_REVIEW':'可继续隔离评估','WATCH':'保留参考','NOT_USEFUL':'暂不采用','TOO_RISKY':'风险过高，暂不采用'};
 var DELTA_LABELS = {'NO_RELEVANT_CHANGE':'变化不影响原判断','REVIEW_STILL_VALID':'原判断仍适用','REVIEW_UPDATED':'判断已更新','REVALIDATION_REQUIRED':'需要重新验证','OWNER_DECISION_MAY_CHANGE':'可能需要重新决定'};
 
 function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -30,10 +30,11 @@ function viewHeader(kicker, title, subtitle, extra) { return '<div class="page-h
 function bulletList(items, emptyText) { var values = (items || []).filter(Boolean); return values.length ? '<ul class="clean-list">' + values.map(function (item) { return '<li>' + esc(item) + '</li>'; }).join('') + '</ul>' : '<p class="muted">' + esc(emptyText) + '</p>'; }
 function decisionPanel(item) {
   if (!item.human_action_required) return '';
+  if (item.validation_plan && item.validation_plan.status === 'HUMAN_GATE') return '<section class="detail-section decision-panel"><h2>需要你做什么</h2><p>' + esc(item.validation_plan.user_action) + '</p><p>已有评审批准保留；重复点击批准不会解决此执行条件。</p></section>';
   var selected = item.human_decision && item.human_decision.label || '';
   var intro = selected ? '当前已记录“' + (FEEDBACK_LABELS[selected] || humanStatus(selected)) + '”。你可以重新选择，最后一次记录为准。' : '这项能力触及较高风险或较重集成边界，需要你明确选择后续方向。';
   function option(label, copy, primary) { return '<button class="decision-button' + (primary ? ' primary' : '') + '" data-feedback-label="' + label + '" data-feedback-repository="' + esc(item.repository) + '" aria-pressed="' + (selected === label ? 'true' : 'false') + '">' + copy + '</button>'; }
-  return '<section class="detail-section decision-panel"><span class="section-label">需要你的决定</span><h2>下一步怎么处理</h2><p>' + esc(intro) + '</p><div class="decision-actions">' + option('APPROVE_FOR_REVIEW','可继续隔离评估',true) + option('WATCH','继续观察',false) + option('NOT_USEFUL','暂不采用',false) + '</div><small class="decision-safety">这里只记录你的处理意见，不会自动安装、运行，也不会接入 受保护项目。</small><p class="decision-message" aria-live="polite"></p></section>';
+  return '<section class="detail-section decision-panel"><span class="section-label">需要你的决定</span><h2>下一步怎么处理</h2><p>' + esc(intro) + '</p><div class="decision-actions">' + option('APPROVE_FOR_REVIEW','可继续隔离评估',true) + option('WATCH','保留参考',false) + option('NOT_USEFUL','暂不采用',false) + '</div><small class="decision-safety">这里只记录你的处理意见，不会自动安装、运行，也不会接入 受保护项目。</small><p class="decision-message" aria-live="polite"></p></section>';
 }
 
 function capabilityCard(item, index) {
@@ -60,7 +61,7 @@ function opportunityPanel(result) {
     var renewalCopy = renewal.incumbent ? '<p><strong>与当前方案比较：</strong>' + esc(renewal.incumbent.name) + '；' + esc(renewal.change) + '</p>' : '';
     var decisions = {KEEP_CURRENT:'保留当前方案', COEXIST:'建议并存', REPLACE:'建议替换', UPGRADE:'建议升级', RETIRE_RECOMMENDED:'建议停用并保留回滚', WATCH:'继续观察', NO_ACTION:'无需行动', TRIAL_CHALLENGER:'建议比较试用'};
     var trialCopy = trial.comparison ? '<p><strong>试用判断：</strong>' + esc(decisions[trial.comparison.decision] || '待判断') + '。' + (trial.status === 'TRIAL_FAILED' ? '试用未完成，收益仍待验证。' : esc(trial.comparison.net_value)) + '</p>' : '';
-    return '<article class="history-row opportunity-row"><div><a href="' + esc(source.url) + '" target="_blank" rel="noreferrer"><strong>' + esc(source.name) + '</strong></a><p>' + esc(item.what_is_new) + '</p><p><strong>对我的增量：</strong>' + esc(delta.expected_improvement) + '</p>' + renewalCopy + trialCopy + '<details><summary>' + esc(actions[item.next_action] || '待判断') + ' · 尚未采用</summary><dl class="clean-list"><div><dt>已有能力与重叠</dt><dd>' + esc(delta.baseline) + '；' + esc(delta.overlap) + '</dd></div><div><dt>为什么值得关注</dt><dd>' + esc(item.why_people_care) + '</dd></div><div><dt>能改善什么</dt><dd>' + esc(item.what_it_enables) + '</dd></div><div><dt>试用成本</dt><dd>' + esc(item.try_cost) + '</dd></div><div><dt>风险与范围</dt><dd>' + esc(item.risk.permissions) + '；' + esc(item.risk.containment) + '</dd></div><div><dt>试用建议</dt><dd>' + esc(item.trial_plan) + '</dd></div><div><dt>仍待验证</dt><dd>' + esc(delta.uncertainties) + '</dd></div></dl></details></div></article>';
+    return '<article class="history-row opportunity-row"><div><a href="' + esc(source.url) + '" target="_blank" rel="noreferrer"><strong>' + esc(source.name) + '</strong></a><p>' + esc(item.what_is_new) + '</p><p><strong>对我的增量：</strong>' + esc(delta.expected_improvement) + '</p>' + renewalCopy + trialCopy + flowInsight(item) + '<details><summary>' + esc(actions[item.next_action] || '待判断') + ' · 尚未采用</summary><dl class="clean-list"><div><dt>已有能力与重叠</dt><dd>' + esc(delta.baseline) + '；' + esc(delta.overlap) + '</dd></div><div><dt>为什么值得关注</dt><dd>' + esc(item.why_people_care) + '</dd></div><div><dt>能改善什么</dt><dd>' + esc(item.what_it_enables) + '</dd></div><div><dt>试用成本</dt><dd>' + esc(item.try_cost) + '</dd></div><div><dt>风险与范围</dt><dd>' + esc(item.risk.permissions) + '；' + esc(item.risk.containment) + '</dd></div><div><dt>试用建议</dt><dd>' + esc(item.trial_plan) + '</dd></div><div><dt>仍待验证</dt><dd>' + esc(delta.uncertainties) + '</dd></div></dl></details></div></article>';
   }).join('');
   return rows ? '<section class="surface history-panel"><div class="section-head"><div><h2>值得尝试的新机会</h2><p>与当前能力比较后的最多三项机会，不要求先有缺口；潜在收益仍需真实试用验证。</p></div></div><div class="history-list">' + rows + '</div></section>' : '';
 }
@@ -82,8 +83,8 @@ function renderHome() {
 var LIBRARY_SECTIONS = {
   mine: {label:'我的能力', categories:['USED','USABLE'], empty:'还没有可直接使用的能力', detail:'只有通过验证并可调用或已经真实使用的能力会出现在这里。'},
   methods: {label:'方法库', categories:['ADOPTED_METHOD'], empty:'还没有已采用的方法', detail:'只有已经提炼并进入当前工作方式的方法会出现在这里。'},
-  pending: {label:'待处理', categories:['WAITING_VALIDATION','VALIDATING','HUMAN_DECISION'], empty:'当前没有待处理项目', detail:'区分已批准等待验证、正在验证和确实需要你决定的项目。'},
-  archive: {label:'观察与归档', categories:['WATCHLIST','NOT_ADOPTED','VALIDATION_FAILED','ARCHIVED'], empty:'当前没有观察或归档记录', detail:'参考过但未采用、继续观察或验证未通过的项目会保留在这里。'}
+  pending: {label:'待处理', categories:['WAITING_VALIDATION','VALIDATING','HUMAN_DECISION'], empty:'当前没有待处理项目', detail:'只显示已有执行条件的队列、正在验证和具体待授权事项。'},
+  archive: {label:'观察与归档', categories:['WATCHLIST','NOT_ADOPTED','VALIDATION_FAILED','ARCHIVED'], empty:'当前没有观察或归档记录', detail:'有明确条件的观察与历史记录分开展示；没有后续计划的参考不占用观察清单。'}
 };
 
 function renderCapabilities() {
@@ -97,7 +98,11 @@ function renderCapabilities() {
 }
 
 function libraryItems(key) { if (key === 'mine') return state.summary && state.summary.capability_entities || []; if (key === 'methods') return state.summary && state.summary.method_entities || []; var section = LIBRARY_SECTIONS[key] || LIBRARY_SECTIONS.mine; return state.capabilities.filter(function (item) { return section.categories.indexOf(item.human_category) >= 0; }); }
-function filterCapabilities() { var q = document.querySelector('#cap-search').value.toLowerCase(); var route = document.querySelector('#cap-route').value; var section = LIBRARY_SECTIONS[state.librarySection] || LIBRARY_SECTIONS.mine; var list = libraryItems(state.librarySection).filter(function (item) { return (!q || (entityName(item) + ' ' + JSON.stringify(item)).toLowerCase().indexOf(q) >= 0) && (!route || item.best_route === route || item.domain === route); }); document.querySelector('#filter-count').textContent = list.length + ' 项'; document.querySelector('#library-section-copy').innerHTML = '<strong>' + esc(section.label) + '</strong><span>' + esc(section.detail) + '</span>'; document.querySelector('#cap-list').innerHTML = list.length ? list.map(entityCard).join('') : quietState(section.empty,section.detail); }
+function filterCapabilities() { var q = document.querySelector('#cap-search').value.toLowerCase(); var route = document.querySelector('#cap-route').value; var section = LIBRARY_SECTIONS[state.librarySection] || LIBRARY_SECTIONS.mine; var list = libraryItems(state.librarySection).filter(function (item) { return (!q || (entityName(item) + ' ' + JSON.stringify(item)).toLowerCase().indexOf(q) >= 0) && (!route || item.best_route === route || item.domain === route); }); document.querySelector('#filter-count').textContent = list.length + ' 项'; document.querySelector('#library-section-copy').innerHTML = '<strong>' + esc(section.label) + '</strong><span>' + esc(section.detail) + '</span>'; if (state.librarySection === 'archive' && list.length) {
+    var watched = list.filter(function (item) { return item.human_category === 'WATCHLIST'; });
+    var history = list.filter(function (item) { return item.human_category !== 'WATCHLIST'; });
+    document.querySelector('#cap-list').innerHTML = '<h2 class="collection-divider">有条件观察 · ' + watched.length + '</h2>' + watched.map(entityCard).join('') + '<h2 class="collection-divider">历史归档 · ' + history.length + '</h2>' + history.map(entityCard).join('');
+  } else { document.querySelector('#cap-list').innerHTML = list.length ? list.map(entityCard).join('') : quietState(section.empty,section.detail); } }
 
 function sourceInsight(item) {
   var mappings = item.capability_mappings || []; var freshness = item.source_freshness || {};
@@ -108,20 +113,27 @@ function sourceInsight(item) {
 }
 
 var READINESS_LABELS = {READY_WITH_EXISTING_ADAPTER:'现有适配器可继续',NEEDS_SAFE_ADAPTER:'需要安全适配器',REQUIRES_OS_SANDBOX:'需要系统级隔离',HUMAN_GATE:'需要人工决定',NO_MEANINGFUL_DELTA:'暂无明确增益',WAITING_UPSTREAM_CHANGE:'等待上游变化',NOT_WORTH_ACTIVATING:'当前不值得激活',NEEDS_DEPENDENCY_BUILD:'需要依赖构建与来源审查',NEEDS_RUNTIME_NETWORK:'需要受控运行时联网',NEEDS_CREDENTIAL_CHANNEL:'需要凭据通道审查',NEEDS_SERVICE_LIFECYCLE:'需要服务生命周期控制',NEEDS_SENSITIVE_HOST_ACCESS:'需要敏感主机访问授权',NEEDS_TASK_ADAPTER_AND_EVALUATION:'需要任务适配与价值评估'};
+function flowInsight(item) {
+  var watch = item.watch_condition; var plan = item.validation_plan;
+  if (!watch && !plan) return '';
+  return '<section class="detail-section"><h2>下一步与条件</h2>' +
+    (plan ? '<p>' + esc(plan.scope || '') + '</p><p>' + esc(plan.result || plan.execution_condition || '') + '</p><p>' + esc(plan.user_action || plan.next_step || item.next_step || '') + '</p>' : '') +
+    (watch ? '<p><strong>正在等：</strong>' + esc(watch.missing_evidence) + '</p><p><strong>重新处理条件：</strong>' + esc(watch.reassessment_trigger) + '</p><p><strong>复查期限：</strong>' + esc(date(watch.review_after)) + '；期限内没有新证据则归档。</p>' : '') + '</section>';
+}
 function operationInsight(item) {
   var readiness = item.activation_readiness || {}; var usage = item.capability_usage || {};
   var risk = item.risk_policy || {};
   if (!readiness.category && !usage.consumer && risk.risk_tier == null) return '';
   var health = usage.health || {}; var result = usage.last_material_summary || {};
-  var useText = usage.last_material_use_at ? '新增 ' + (result.new_count || 0) + ' 个候选，初步语义筛选 ' + (result.semantic_reviewed_count || 0) + ' 个；不代表最终采用' : '尚无有效生产使用';
+  var useText = item.real_use_at && !usage.consumer ? (item.real_use_outcome === 'USED_SUCCESSFULLY' ? '已成功完成真实任务；结果与回执已记录' : item.real_use_outcome) : usage.last_material_use_at ? '新增 ' + (result.new_count || 0) + ' 个候选，初步语义筛选 ' + (result.semantic_reviewed_count || 0) + ' 个；不代表最终采用' : '尚无有效生产使用';
   return '<section class="surface history-panel"><div class="section-head"><div><h2>调用与阻断</h2></div></div><dl class="clean-list">' +
     '<div><dt>激活准备度</dt><dd>' + esc(READINESS_LABELS[readiness.category] || readiness.category || (item.activation_state === 'USED' ? '已实际使用' : '尚未审计')) + '</dd></div>' +
     (readiness.blocker ? '<div><dt>当前阻断</dt><dd>' + esc(readiness.blocker) + '</dd></div>' : '') +
-    (risk.risk_tier == null ? '' : '<div><dt>风险分层</dt><dd>T' + esc(risk.risk_tier) + '</dd></div><div><dt>执行配置</dt><dd>' + esc(risk.execution_profile) + '</dd></div><div><dt>评估依据</dt><dd>' + esc(risk.assessment_basis) + '</dd></div><div><dt>需要的控制</dt><dd>' + esc((risk.required_controls || []).join(' · ')) + '</dd></div><div><dt>还缺什么</dt><dd>' + esc((risk.missing_controls || []).join(' · ') || '无') + '</dd></div><div><dt>人工批准</dt><dd>' + (risk.human_approval_required ? '需要' : '不需要额外授权') + '</dd></div>') +
-    '<div><dt>生产使用方</dt><dd>' + esc(usage.consumer === 'RADAR_DISCOVERY' ? 'Radar 发现流程' : usage.consumer || '尚无') + '</dd></div>' +
-    '<div><dt>最近真实使用</dt><dd>' + esc(usage.last_material_use_at ? date(usage.last_material_use_at) : '尚无') + '</dd></div>' +
+    (risk.risk_tier == null ? '' : '<div><dt>风险分层</dt><dd>T' + esc(risk.risk_tier) + '</dd></div><div><dt>执行配置</dt><dd>' + esc(risk.execution_profile) + '</dd></div><div><dt>评估依据</dt><dd>' + esc(risk.assessment_basis) + '</dd></div><div><dt>需要的控制</dt><dd>' + esc((risk.required_controls || []).join(' · ')) + '</dd></div><div><dt>缺少的风险控制</dt><dd>' + esc((risk.missing_controls || []).join(' · ') || '无') + '</dd></div><div><dt>人工批准</dt><dd>' + (risk.human_approval_required ? '需要' : '不需要额外授权') + '</dd></div>') +
+    '<div><dt>使用方</dt><dd>' + esc(usage.consumer === 'RADAR_DISCOVERY' ? 'Radar 发现流程' : usage.consumer || item.real_use_project || '尚无') + '</dd></div>' +
+    '<div><dt>最近真实使用</dt><dd>' + esc(usage.last_material_use_at ? date(usage.last_material_use_at) : item.real_use_at ? date(item.real_use_at) : '尚无') + '</dd></div>' +
     '<div><dt>使用结果</dt><dd>' + esc(useText) + '</dd></div>' +
-    '<div><dt>调用健康</dt><dd>' + esc(health.consecutive_failures ? '连续失败 ' + health.consecutive_failures + ' 次' : usage.consumer ? '正常' : '尚无调用') + '</dd></div></dl></section>';
+    '<div><dt>调用健康</dt><dd>' + esc(health.consecutive_failures ? '连续失败 ' + health.consecutive_failures + ' 次' : usage.consumer ? '正常' : item.real_use_at ? '已记录单次使用，尚无持续监测' : '尚无调用') + '</dd></div></dl></section>';
 }
 
 function candidatePipelineInsight(item) {
@@ -143,6 +155,7 @@ function renderEntityDetail(item) {
   state.detailId = item.capability_id || item.method_id;
   document.querySelector('#current-view-label').textContent = isMethod ? '方法详情' : '能力详情';
   app.innerHTML = '<div class="breadcrumb"><a href="#capabilities">能力库</a><span>›</span><strong>' + esc(title) + '</strong></div><section class="detail-hero"><div class="detail-identity"><span class="detail-monogram">' + esc(title.charAt(0)) + '</span><div><span class="kicker">' + esc(isMethod ? '已采用方法' : '我的能力') + '</span><h1>' + esc(title) + '</h1><p>' + esc(item.domain || item.source_name || '') + '</p></div></div><div class="detail-status">' + chip(entityStatus(item)) + '</div></section><div class="detail-layout"><div class="detail-main"><section class="detail-section"><span class="section-label">这是什么</span><h2>' + esc(title) + '</h2><p class="detail-copy">' + esc(item.description || '') + '</p></section><section class="detail-section"><span class="section-label">' + esc(isMethod ? '来源项目' : '可用实现与来源') + '</span><ul class="clean-list">' + (sourceLinks || '<li>暂无来源记录</li>') + '</ul></section></div><aside class="detail-aside"><section class="aside-card"><span class="section-label">当前状态</span><h3>' + esc(humanStatus(entityStatus(item))) + '</h3><dl><div><dt>条目类型</dt><dd>' + esc(formLabel(item)) + '</dd></div>' + (isMethod ? '<div><dt>采用依据</dt><dd>已记录方法机制和实际使用证据</dd></div>' : '<div><dt>个人状态</dt><dd>' + esc((item.personal_states || []).map(humanStatus).join('、')) + '</dd></div>') + '</dl></section></aside></div>';
+  if (isMethod) app.insertAdjacentHTML('beforeend', '<section class="detail-section"><h2>怎么使用</h2><p>' + esc(item.how_to_use || '') + '</p><p>一次已记录的真实工作流使用；不安装整个来源框架，不适用时停止复用。</p></section>');
   if (!isMethod && entries.length) {
     var source = state.capabilities.find(function (card) { return card.repository === entries[0].source_name; });
     if (source) app.insertAdjacentHTML('beforeend', operationInsight(source));
@@ -157,7 +170,7 @@ function renderCapabilityDetail(item) {
   state.detailId = item.repository;
   document.querySelector('#current-view-label').textContent = '能力详情';
   app.innerHTML = '<div class="breadcrumb"><a href="#capabilities">能力库</a><span>›</span><strong>' + esc(displayName(item.repository)) + '</strong></div><section class="detail-hero"><div class="detail-identity"><span class="detail-monogram">' + esc(displayName(item.repository).charAt(0).toUpperCase()) + '</span><div><span class="kicker">' + esc(category(item.best_route)) + '</span><h1>' + esc(displayName(item.repository)) + '</h1><p>' + esc(item.repository) + '</p></div></div><div class="detail-status">' + chip(item.human_category || item.activation_state, primaryStatusLabel(item)) + '<span>更新于 ' + esc(date(item.updated_at)) + '</span></div></section><div class="detail-layout"><div class="detail-main"><section class="detail-section"><span class="section-label">这是什么</span><h2>' + esc(item.human_summary || item.capability_name) + '</h2><p class="detail-copy">' + esc(item.problem_solved || '') + '</p></section><section class="detail-section"><span class="section-label">为什么在这里</span><p class="detail-copy">' + esc(collectionReason(item)) + '</p><div class="next-step"><strong>下一步</strong><span>' + esc(item.next_step || '等待新的证据。') + '</span></div></section>' + decisionPanel(item) + '<section class="detail-section"><span class="section-label">什么时候该用</span>' + bulletList(item.when_to_use, '当前没有额外的适用场景说明。') + '</section><section class="codex-callout"><div><span class="section-label">' + (item.human_category === 'USED' || item.human_category === 'USABLE' || item.human_category === 'ADOPTED_METHOD' ? '让 Codex 使用' : '与 Codex 讨论') + '</span><p>' + esc(ask) + '</p></div><button class="copy-button" data-copy="' + esc(ask) + '">复制调用语句</button></section><section class="detail-section"><span class="section-label">限制与边界</span>' + bulletList(item.main_limitations, '当前没有额外限制说明。') + '</section></div><aside class="detail-aside"><section class="aside-card"><span class="section-label">当前状态</span><h3>' + esc(primaryStatusLabel(item)) + '</h3><dl><div><dt>条目类型</dt><dd>' + esc(formLabel(item)) + '</dd></div><div><dt>已经安装</dt><dd>' + (item.installed ? '是' : '否') + '</dd></div><div><dt>当前可运行</dt><dd>' + (item.runnable ? '是' : '否') + '</dd></div><div><dt>证据成熟度</dt><dd>' + esc(humanStatus(item.evidence_maturity)) + '</dd></div></dl></section><section class="aside-card"><span class="section-label">来源</span><a class="source-link" href="' + esc(item.url || '#') + '" target="_blank" rel="noreferrer"><strong>GitHub 仓库</strong><span>' + esc(item.repository) + '</span><b>↗</b></a></section></aside></div><section class="surface history-panel"><div class="section-head"><div><h2>过去发生了什么</h2><p>与这项能力相关的本地判断记录</p></div></div><div class="history-list">' + (eventHtml || quietState('暂无单独动态','当前状态来自能力库记录；后续判断会按时间排列在这里。')) + '</div></section><details class="technical-details"><summary>查看技术字段</summary><dl><div><dt>human_category</dt><dd>' + esc(item.human_category) + '</dd></div><div><dt>activation_state</dt><dd>' + esc(item.activation_state) + '</dd></div><div><dt>activation_tier</dt><dd>' + esc(item.activation_tier) + '</dd></div><div><dt>semantic_action</dt><dd>' + esc(item.semantic_action) + '</dd></div></dl></details>';
-  app.insertAdjacentHTML('beforeend', sourceInsight(item));
+  app.insertAdjacentHTML('beforeend', flowInsight(item) + sourceInsight(item));
   app.insertAdjacentHTML('beforeend', candidatePipelineInsight(item) + operationInsight(item));
   restartViewEntrance();
 }

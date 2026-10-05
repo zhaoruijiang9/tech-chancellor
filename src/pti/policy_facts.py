@@ -50,8 +50,9 @@ def implementation_facts(connection, repository_id: int):
             sensitivity = definitions.get(row[0], 'UNKNOWN')
             if sensitivity not in {'PUBLIC', 'UNKNOWN'}:
                 sensitivities.add(sensitivity)
-    # Linked sensitive capability knowledge cannot be downgraded by a proposal.
-    sensitive = bool(sensitivities or facts.get('domain_sensitivity') in {'FINANCIAL', 'PRIVATE_CONTEXT'}
+    # Topic/domain knowledge is not a permission or evidence of private data access.
+    # Explicit execution requirements, credentials and protected access still veto.
+    sensitive = bool(facts.get('domain_sensitivity') == 'PRIVATE_CONTEXT'
                      or facts.get('host_access') == 'SENSITIVE' or facts.get('protected_data') == 'SENSITIVE')
     gate = (sensitive or facts.get('human_authorization') == 'REQUIRED'
             or facts.get('activation_restriction') == 'HUMAN_GATE'

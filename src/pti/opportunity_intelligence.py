@@ -187,14 +187,22 @@ def list_opportunities(root, limit=3, include_no_action=False):
         except (ValueError, KeyError, OSError) as error:
             errors.append({'file': file.name, 'reason': str(error)})
     rows = []
+    from .capability_flow import load_flow, watch_view
+    flow_notes = load_flow(root)
     from .capability_trial import opportunity_trial_history
     trials = opportunity_trial_history(root)
     errors.extend(trials['errors'])
     for item in latest.values():
+        watch = watch_view((flow_notes.get(item['opportunity_id']) or {}).get('watch'))
+        archived = item['recommendation'] in {'WATCH', 'REFERENCE_ONLY'} and not (watch and watch['active'])
         if (item['recommendation'] == 'NO_ACTION' or item.get('attention') is False) and not include_no_action:
             continue
+        if archived and not include_no_action:
+            continue
         stale = item['profile_digest'] != current
-        action = ('RECOMPARE' if stale else 'HUMAN_REVIEW' if item['risk']['tier'] >= 3
+        action = ('NO_ACTION' if archived or item['recommendation'] == 'NO_ACTION' else
+                  'WATCH' if item['recommendation'] == 'WATCH' and watch and watch['active'] else
+                  'RECOMPARE' if stale else 'HUMAN_REVIEW' if item['risk']['tier'] >= 3
                   and item['recommendation'] == 'TRIAL_RECOMMENDED' else item['recommendation'])
         observation = next((t for t in trials['items'] if t.get('opportunity_id') == item['opportunity_id']
                             and t.get('source_pin') == item['source']['revision']), None)
@@ -205,6 +213,7 @@ def list_opportunities(root, limit=3, include_no_action=False):
             renewal_review = reassessment(renewal.get('pace'), item['observed_at'],
                                           renewal['signals'], datetime.now(timezone.utc).isoformat())
         rows.append({**item, 'comparison_stale': stale, 'next_action': action,
+                     'watch_condition': watch, 'history_only': archived or item['recommendation'] == 'NO_ACTION',
                      'trial_observation':observation, 'renewal_reassessment':renewal_review})
     rows.sort(key=lambda item: (item['next_action'] != 'TRIAL_RECOMMENDED',
                                item['recommendation'] == 'NO_ACTION', item['opportunity_id']))

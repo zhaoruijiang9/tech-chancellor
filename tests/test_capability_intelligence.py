@@ -112,6 +112,22 @@ class CapabilitySchemaTests(unittest.TestCase):
             "SPEC_FIRST", "VERIFIED_USE", "reports/task-1.md", "Observed use through that skill", qualifies=True
         )
         self.assertEqual(self.store.get_method("SPEC_FIRST")["adoption_state"], "ADOPTED")
+        import json
+        root=Path(self.temp.name)
+        (root/'state/method-use').mkdir(parents=True)
+        (root/'mechanism.md').write_text('Write acceptance criteria, then verify actual outputs.')
+        (root/'result.json').write_text('{"accepted":true}')
+        intake=root/'state/method-use/task.json'
+        intake.write_text(json.dumps({'method_id':'SPEC_FIRST','workflow':'Current task',
+            'mechanism':'mechanism.md','result':'result.json','benefit':'Concrete acceptance criteria checked',
+            'rollback':'Stop using this procedure','outcome':'SUCCESS'}))
+        first=self.store.record_method_use(root,intake)
+        second=self.store.record_method_use(root,intake)
+        self.assertEqual(first,second)
+        self.assertEqual(first['adoption_state'],'ADOPTED')
+        intake.write_text(json.dumps({'method_id':'SPEC_FIRST','workflow':'task',
+            'mechanism':'missing.md','result':'result.json','benefit':'unknown','rollback':'stop','outcome':'SUCCESS'}))
+        with self.assertRaises(ValueError):self.store.record_method_use(root,intake)
 
     def test_capability_relations_require_evidence_and_are_idempotent(self):
         self.store.upsert_capability("SPEC", "规格先行", "")

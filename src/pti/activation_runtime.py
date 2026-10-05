@@ -29,7 +29,7 @@ def _capability(repository: dict, decision: dict) -> dict:
         "activation_tier": classify_activation_tier(form, route, repository.get("canonical_owner_repo", "")),
         "requires_credential": any(word in text for word in ("credential", "token", "password", "secret", "api key")),
         "requires_service": any(word in text for word in ("daemon", "persistent service", "mcp server")),
-        "trading_scope": route == "BUSINESS_MONEY" or any(word in text for word in ("broker", "order", "holding", "trading")),
+        "trading_scope": any(word in text for word in ("place orders", "execute trades", "live trading", "real funds", "broker account")),
         "rollback_available": False,
     }
 

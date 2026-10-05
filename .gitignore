@@ -11,6 +11,7 @@ inbox/
 reports/latest.*
 reports/prefilter_latest.*
 reports/current.*
+reports/code-blocks/
 work/
 user_artifacts/
 MY_CAPABILITIES.md

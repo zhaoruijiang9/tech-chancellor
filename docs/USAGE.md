@@ -109,6 +109,13 @@ examples. Availability alone cannot mark a gap FILLED.
 
 ## Development Checks
 
+During ordinary edits, run the focused modules for the affected user journey.
+For example, a library projection change can use
+`python -m unittest discover -s tests -p test_human_library.py`.
+Use the full checks below for important integration commits and pre-release,
+not after each small edit. See [Capability flow](CAPABILITY_FLOW.md) for the
+adoption paths and test diet.
+
 ```powershell
 $env:PYTHONPATH = "$PWD\src"
 python -m unittest discover -s tests

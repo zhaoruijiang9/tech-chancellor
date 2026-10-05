@@ -14,6 +14,72 @@ from .static_analysis import analyze_tree
 ADAPTER = 'DOCKER_BOUNDED_OFFLINE'
 
 
+def extract_code(root, language, input_path):
+    """Reuse a qualified Codedown installation on one explicitly selected file."""
+    import uuid
+    from .protected_roots import check_target
+    from .storage import Database
+    root = Path(root).absolute()
+    original = Path(input_path)
+    original = original if original.is_absolute() else root / original
+    path = check_target(root, original)
+    if (path != original.absolute() or not path.is_relative_to(root) or path.suffix.lower() != '.md'
+            or not path.is_file() or not 0 < path.stat().st_size <= 60000
+            or not re.fullmatch(r'[A-Za-z0-9_+-]{1,40}', language)):
+        raise SandboxRejected('ONE_EXPLICIT_BOUNDED_MARKDOWN_INPUT_REQUIRED')
+    database_path = root / 'state/intelligence.db'
+    if check_target(root, database_path) != database_path:
+        raise SandboxRejected('LOCAL_DATABASE_LINK_REJECTED')
+    db = Database(database_path)
+    repository_id = 49781196
+    activation = db.get_activation(repository_id) or {}
+    if activation.get('activation_state') not in {'TRIAL_ENABLED', 'USED'}:
+        raise SandboxRejected('CODEDOWN_NOT_AVAILABLE')
+    pointer_path = root / 'managed_capabilities' / f'repo-{repository_id}' / 'active.json'
+    if check_target(root, pointer_path) != pointer_path:
+        raise SandboxRejected('ACTIVE_POINTER_LINK_REJECTED')
+    pointer = json.loads(pointer_path.read_text(encoding='utf-8'))
+    job = next((j for j in db.list_activation_queue() if j['id'] == pointer['activation_job_id']
+                and j['repository_id'] == repository_id and j['status'] == 'SUCCEEDED'), None)
+    if job is None:
+        raise SandboxRejected('QUALIFIED_ACTIVATION_JOB_REQUIRED')
+    contract, evidence = json.loads(job['contract_json']), json.loads(job['evidence_json'])
+    plan = validate_plan(contract['execution_plan'])
+    if (plan['target_capability'] != 'CODE_BLOCK_EXTRACTION' or pointer['sha'] != activation['pinned_version']
+            or pointer['sha'] != plan['execution']['source_pin']):
+        raise SandboxRejected('ACTIVE_TEXT_ADAPTER_BINDING_REQUIRED')
+    source = pointer_path.parent / 'versions' / pointer['sha'] / 'source'
+    if (check_target(root, source) != source or not source.is_relative_to(root / 'managed_capabilities')
+            or _tree_hashes(source) != evidence['static_review']['source_hashes']):
+        raise SandboxRejected('MANAGED_SOURCE_CHANGED_AFTER_REVIEW')
+    spec = ExecutionContract.from_dict(plan['execution'])
+    text = path.read_text(encoding='utf-8')
+    run_id = uuid.uuid4().hex[:12]
+    snapshot = root / 'state/activation_work' / str(job['id']) / 'source'
+    if check_target(root, snapshot) != snapshot or _tree_hashes(snapshot) != evidence['static_review']['source_hashes']:
+        raise SandboxRejected('QUALIFIED_SNAPSHOT_CHANGED_AFTER_REVIEW')
+    backend = DockerWSL2Backend(root)
+    workspace = backend.prepare(spec, snapshot, json.dumps({'language': language, 'markdown': text}), job['id'])
+    result = backend.run(spec, workspace)
+    if (result.get('exit_code') != 0 or result.get('timed_out') or result.get('cleanup') != 'CONTAINER_DESTROYED'
+            or not result.get('filesystem_input_unchanged') or result.get('artifact_cleanup') != 'REMOVED'):
+        raise SandboxRejected('TEXT_EXTRACTION_EXECUTION_FAILED')
+    output = result.pop('outputs')['code.txt']
+    destination = check_target(root, root / 'reports/code-blocks' / (run_id + '.txt'))
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(output, encoding='utf-8')
+    receipt = {**result, 'input_path': str(path.relative_to(root)), 'input_sha256': hashlib.sha256(text.encode()).hexdigest(),
+               'source_pin': pointer['sha'], 'output_path': str(destination),
+               'output_sha256': hashlib.sha256(output.encode()).hexdigest(), 'extracted_code_executed': False}
+    receipt_path = destination.with_suffix('.json')
+    receipt_path.write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding='utf-8')
+    if output.strip():
+        db.record_real_use(repository_id, 'TechChancellor', 'documentation-code-extraction', 'USED_SUCCESSFULLY',
+                           str(receipt_path.relative_to(root)), real_task_evidence=True)
+    return {'status': 'CODE_EXTRACTED' if output.strip() else 'NO_CODE_BLOCKS', 'output_path': str(destination),
+            'receipt_path': str(receipt_path), 'extracted_code_executed': False}
+
+
 def load_execution_plan(root: Path, repository_id: int) -> dict | None:
     path = root / 'state/secure_execution/plans' / f'repo-{repository_id}.json'
     if not path.exists():

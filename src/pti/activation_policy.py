@@ -41,8 +41,6 @@ STATE_TRANSITIONS = {
 def classify_activation_tier(consumption_form: str, route: str, repository: str = "") -> str:
     # Repository identity is retained for API compatibility, not risk inference.
     text = f"{consumption_form} {route}".upper()
-    if any(marker in text for marker in ("TRADING", "BROKER", "POSITION", "MONEY")):
-        return TIER_4
     if consumption_form.upper() == "DECLARATIVE_SKILL":
         return TIER_1
     if consumption_form.upper() in {"KNOWLEDGE", "PATTERN"}:

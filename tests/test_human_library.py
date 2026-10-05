@@ -35,7 +35,7 @@ class HumanLibraryProjectionTests(unittest.TestCase):
         for repository in ("bmad-code-org/BMAD-METHOD", "github/spec-kit"):
             with self.subTest(repository=repository):
                 result = project_human_library_item(card(repository, "ACTIVE_PATTERN"))
-                self.assertEqual(result["human_category"], "WATCHLIST")
+                self.assertEqual(result["human_category"], "ARCHIVED")
                 self.assertEqual(result["item_kind"], "METHOD_SOURCE")
 
     def test_method_is_adopted_only_when_capability_model_proves_it(self):
@@ -49,7 +49,7 @@ class HumanLibraryProjectionTests(unittest.TestCase):
 
     def test_reference_only_item_is_not_mislabeled_as_adopted_method(self):
         result = project_human_library_item(card("cased/kit", "ACTIVE_PATTERN"))
-        self.assertEqual(result["human_category"], "WATCHLIST")
+        self.assertEqual(result["human_category"], "ARCHIVED")
         self.assertEqual(result["item_kind"], "KNOWLEDGE_REFERENCE")
 
     def test_high_duplication_projects_are_not_adopted(self):
@@ -59,15 +59,26 @@ class HumanLibraryProjectionTests(unittest.TestCase):
                 self.assertEqual(result["human_category"], "NOT_ADOPTED")
                 self.assertEqual(result["item_kind"], "PROJECT")
 
-    def test_prior_approval_moves_item_out_of_human_decision(self):
+    def test_prior_approval_cannot_hide_a_blocked_queue_or_invent_a_plan(self):
         result = project_human_library_item(
             card("nieledran/backtesting-engine", "BLOCKED_HUMAN", action="CANDIDATE_FOR_QUARANTINE"),
             latest_feedback={"label": "APPROVE_FOR_REVIEW", "created_at": "2026-09-28 14:11:56"},
             queue_records=[{"status": "BLOCKED_HUMAN", "attempt_count": 1}],
         )
-        self.assertEqual(result["human_category"], "WAITING_VALIDATION")
+        self.assertEqual(result["human_category"], "ARCHIVED")
         self.assertFalse(result["human_action_required"])
-        self.assertEqual(result["processing_state"], "APPROVED_WAITING_VALIDATION")
+        self.assertEqual(result["processing_state"], "NO_EXECUTABLE_PLAN")
+        for validation, expected in [
+            ({'status':'READY','execute_after':'2026-10-06T00:00:00Z','execution_condition':'Public synthetic input ready'}, 'WAITING_VALIDATION'),
+            ({'status':'HUMAN_GATE','user_action':'Choose a provider and explicit bounded API budget'}, 'HUMAN_DECISION'),
+            ({'status':'COMPLETED','result':'Offline component trial completed','next_step':'Full package not enabled'}, 'NOT_ADOPTED')]:
+            item=project_human_library_item(card('nieledran/backtesting-engine','BLOCKED_HUMAN'),
+                latest_feedback={'label':'APPROVE_FOR_REVIEW'},flow={'validation':validation})
+            self.assertEqual(item['human_category'],expected)
+        from pti.capability_flow import apply_watch
+        condition={'missing_evidence':'Compatible artifact','reassessment_trigger':'New pinned compatible artifact','review_after':'2099-01-01T00:00:00Z'}
+        self.assertEqual(apply_watch(result,condition)['human_category'],'WATCHLIST')
+        self.assertEqual(apply_watch(result,{**condition,'review_after':'2000-01-01T00:00:00Z'})['human_category'],'ARCHIVED')
 
     def test_processing_queue_is_the_only_active_validation_state(self):
         result = project_human_library_item(

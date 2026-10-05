@@ -72,6 +72,12 @@
       "name": "量化回测实验",
       "description": "在隔离的公开或合成数据上设计回测实验",
       "sensitivity": "FINANCIAL"
+    },
+    {
+      "id": "CODE_BLOCK_EXTRACTION",
+      "name": "文档代码块提取",
+      "description": "按语言从显式选定的 Markdown 提取代码文本；不执行代码",
+      "sensitivity": "PUBLIC"
     }
   ],
   "methods": [
@@ -263,6 +269,16 @@
         {
           "capability_id": "DESKTOP_CONTEXT_CAPTURE",
           "delta": "COMPLEMENT"
+        }
+      ],
+      "methods": []
+    },
+    {
+      "repository": "earldouglas/codedown",
+      "capabilities": [
+        {
+          "capability_id": "CODE_BLOCK_EXTRACTION",
+          "delta": "NEW_CAPABILITY"
         }
       ],
       "methods": []

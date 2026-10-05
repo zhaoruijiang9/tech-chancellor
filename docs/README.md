@@ -1,5 +1,8 @@
 # Documentation
 
+- [Capability flow and test diet](CAPABILITY_FLOW.md): concrete pending plans,
+  conditional watches, one-use method adoption and Markdown code extraction.
+
 - [User Guide](USAGE.md): installation, local configuration, optional scheduling, upgrades and maintenance.
 - [Proactive Intelligence](PROACTIVE_INTELLIGENCE.md): opportunity-driven and reactive acquisition, personal delta, trial cost and current operating limits.
 - [Value-first Acquisition](VALUE_FIRST_ACQUISITION.md): proportionate assurance, one-shot trials and activation boundaries.

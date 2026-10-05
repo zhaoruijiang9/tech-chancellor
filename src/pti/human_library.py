@@ -10,7 +10,7 @@ HUMAN_CATEGORY_LABELS = {
     "USED": "已经实际使用",
     "USABLE": "现在可以使用",
     "ADOPTED_METHOD": "已采用的方法",
-    "WAITING_VALIDATION": "已批准，等待验证",
+    "WAITING_VALIDATION": "已排队，待验证",
     "VALIDATING": "正在处理",
     "HUMAN_DECISION": "需要你决定",
     "WATCHLIST": "继续观察",
@@ -67,6 +67,7 @@ def project_human_library_item(
     card: dict[str, Any],
     latest_feedback: dict[str, Any] | None = None,
     queue_records: list[dict[str, Any]] | None = None,
+    flow: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Derive the human-facing library state without rewriting source history."""
     repository = str(card.get("repository") or "")
@@ -75,6 +76,8 @@ def project_human_library_item(
     state = str(card.get("activation_state") or "")
     feedback = latest_feedback or card.get("human_decision") or None
     queue = queue_records or []
+    flow = flow or {}
+    validation = flow.get('validation') or {}
     category = "WATCHLIST"
     item_kind = "KNOWLEDGE_REFERENCE"
     reason = "当前只有评审或参考证据，没有安装、可运行或实际采用证据。"
@@ -109,13 +112,17 @@ def project_human_library_item(
             category = 'WATCHLIST'
             reason = '隔离试跑已尝试并停止；失败证据已保留，尚未形成能力价值结论。'
             next_step = '先处理已观察到的具体失败，再判断重试是否值得。'
-        return {**card, 'historical_activation_state': state, 'activation_state': 'REVIEW_ONLY',
+        result = {**card, 'historical_activation_state': state, 'activation_state': 'REVIEW_ONLY',
                 'human_category': category, 'human_category_label': HUMAN_CATEGORY_LABELS[category],
                 'item_kind': 'CANDIDATE', 'classification_reason': reason, 'next_step': next_step,
                 'human_action_required': human_action_required, 'processing_state': 'NONE',
                 'installed': False, 'runnable': False, 'safe_invocation_available': False,
                 'qualification': qualification or None,
                 'trial_observation': context.get('trial_observation')}
+        if category == 'WATCHLIST':
+            from .capability_flow import apply_watch
+            result = apply_watch(result, flow.get('watch'))
+        return result
 
     if state == "USED" or card.get("real_use_outcome") == "USED_SUCCESSFULLY":
         category = "USED"
@@ -139,11 +146,29 @@ def project_human_library_item(
         next_step = "保留为知识参考；只有真实进入工作流后才能标记为已采用。"
     elif feedback and feedback.get("label") == "APPROVE_FOR_REVIEW":
         active = any(record.get("status") == "PROCESSING" for record in queue)
-        category = "VALIDATING" if active else "WAITING_VALIDATION"
         item_kind = "CANDIDATE"
-        processing_state = "IN_PROGRESS" if active else "APPROVED_WAITING_VALIDATION"
-        reason = "用户已允许后续隔离评估；这不是安装或采用证明。"
-        next_step = "等待系统按安全边界继续验证。"
+        reason = "用户已允许隔离评估；批准本身不会创建执行计划，也不会消除实际权限边界。"
+        if active:
+            category, processing_state = 'VALIDATING', 'IN_PROGRESS'
+            next_step = '正在执行队列中的验证；查看结果与阻断原因。'
+        elif validation.get('status') == 'COMPLETED':
+            category = 'VALIDATION_FAILED' if validation.get('outcome') == 'FAILED' else 'NOT_ADOPTED'
+            processing_state = 'VALIDATION_COMPLETE'
+            reason = validation['result']
+            next_step = validation['next_step']
+        elif validation.get('status') == 'READY' and validation.get('execute_after') and validation.get('execution_condition'):
+            category, processing_state = 'WAITING_VALIDATION', 'QUEUED_WITH_CONDITION'
+            next_step = validation['execution_condition'] + '；计划时间：' + validation['execute_after']
+        elif any(record.get('status') in {'PENDING', 'RETRYABLE'} for record in queue):
+            category, processing_state = 'WAITING_VALIDATION', 'QUEUED'
+            next_step = '已有验证任务；下一次 activation worker 处理满足条件的队列项。'
+        elif validation.get('status') == 'HUMAN_GATE':
+            category, processing_state, human_action_required = 'HUMAN_DECISION', 'SPECIFIC_HUMAN_GATE', True
+            next_step = validation['user_action']
+        else:
+            category, processing_state = 'ARCHIVED', 'NO_EXECUTABLE_PLAN'
+            reason += '当前没有可执行计划，旧队列已阻断或结束。'
+            next_step = '需先限定入口、公开或合成输入及执行条件；同一评审批准无需重复提交。'
     elif feedback and feedback.get("label") == "WATCH":
         category = "WATCHLIST"
         item_kind = "CANDIDATE"
@@ -201,7 +226,7 @@ def project_human_library_item(
 
     installed = state in {"TRIAL_ENABLED", "USED"}
     runnable = installed and card.get("trial_status") in {"ENABLED", "ENABLED_CONTROLLED"}
-    return {
+    result = {
         **card,
         "human_category": category,
         "human_category_label": HUMAN_CATEGORY_LABELS[category],
@@ -212,4 +237,9 @@ def project_human_library_item(
         "processing_state": processing_state,
         "installed": installed,
         "runnable": runnable,
+        'validation_plan': validation or None,
     }
+    if category == 'WATCHLIST':
+        from .capability_flow import apply_watch
+        result = apply_watch(result, flow.get('watch'))
+    return result

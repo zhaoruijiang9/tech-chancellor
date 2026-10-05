@@ -105,7 +105,7 @@ class SolutionQualificationTests(unittest.TestCase):
         card = {'repository': 'example/tool8', 'activation_state': 'BLOCKED_HUMAN', 'gap_review_context': context}
         before = self.db.get_activation(8)
         projected = project_human_library_item(card)
-        self.assertEqual(projected['human_category'], 'WATCHLIST')
+        self.assertEqual(projected['human_category'], 'ARCHIVED')
         self.assertFalse(projected['human_action_required'])
         self.assertEqual(before, self.db.get_activation(8))
         from pti.policy_facts import set_policy_facts

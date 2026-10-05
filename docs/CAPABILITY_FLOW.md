@@ -1,0 +1,78 @@
+# Capability flow and proportionate verification
+
+An approval permits the reviewed scope. It does not create an execution plan.
+The library now shows a waiting item only when a live activation job or a concrete
+plan exists. A stopped attempt shows its actual result. A human gate explains the
+specific provider, cost, data or permission choice, rather than asking for the
+same review approval again.
+
+Financial subject matter alone is not financial-account access. A public or
+synthetic offline computation can be low risk; credentials, protected data,
+broker actions, persistent services, admin and host access retain their gates.
+The actual entrypoint and execution contract decide the scope. A component trial
+does not qualify an entire trading framework.
+
+## Watches have an end
+
+The ignored `state/capability-flow.local.json` contains optional notes keyed by
+repository or opportunity ID. A `watch` needs `missing_evidence`, a concrete
+`reassessment_trigger`, and an ISO timestamp `review_after`. Before that deadline
+the UI explains what it is waiting for. After the deadline, or without a concrete
+condition, it projects searchable history. A date is a stop condition, not an
+automatic recurring review or a reason to call the evaluator again.
+
+An unrelated profile change does not turn a conditional WATCH into a demand for
+another review. Original observations, feedback, failures and decisions remain
+unchanged. Reference-only material is still available for task-directed lookup.
+The library separates conditional watches from history.
+
+## Use a method once, then keep or stop using it
+
+Methods already support `WORKFLOW_MECHANISM` plus `VERIFIED_USE` as ADOPTED.
+They do not need executable qualification or repeated benchmarks. The
+`method-use` command records one explicit successful workflow use, with existing
+mechanism and result files, benefit and rollback. The command binds the files by
+hash and replays idempotently. It records the caller's observed use, not an
+independent benchmark or evidence that an entire framework was installed.
+
+A bounded JSON file in `state/method-use/` provides `method_id`, `workflow`,
+`mechanism`, `result`, `benefit`, `rollback`, and `outcome=SUCCESS`.
+
+```powershell
+python run.py method-use --evidence-file state/method-use/current-task.json
+```
+
+The verification-loop procedure is lightweight: name the actual user outcomes,
+run focused checks while changing their behavior, inspect the resulting workflow,
+then use the full suite for an important integration commit. Keep the actual
+output as evidence. On the next task, reuse only the relevant checks. Stop using
+the procedure when its cost exceeds its benefit; it installs no services or hooks.
+
+## A small callable tool
+
+Codedown's mapped capability is Markdown code-block extraction. It is not agent
+orchestration. A qualified fixed source uses the existing one-shot Node profile,
+locked production dependencies, disabled lifecycle scripts and offline runtime.
+The existing exact-text evaluator is reused. No evaluator family was added.
+
+```powershell
+python run.py extract-code powershell --evidence-file docs/USAGE.md
+```
+
+The command requires an already qualified installation. It reads one explicit
+Markdown file inside the current project and returns a text artifact and receipt
+in `reports/code-blocks/`. It never executes extracted code. A nonempty successful
+task records actual use through the existing activation/usage projection.
+
+## Test diet
+
+During development, select modules protecting the changed journey. Keep tests
+for history integrity, observed regressions, public contracts, protected roots,
+credentials, destructive operations, background idempotency and high-impact
+transitions. The full suite belongs at integration, release, or an already
+configured nightly check; this guide does not create a scheduler.
+
+Static artwork, CSS-class, animation and copy assertions were removed. The
+previous hash-routing and body-dataset regressions remain. Read-model/server
+tests and rendered user journeys provide the behavioral evidence. Test count
+and branch coverage are not adoption goals.

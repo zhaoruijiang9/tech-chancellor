@@ -44,11 +44,14 @@ def build_human_toolbox(root: str | Path, db_path: str | Path | None = None) -> 
     db_path = Path(db_path or root / "state" / "intelligence.db")
     entities = DashboardReadModel(root, db_path=db_path)._entity_snapshot()
     feedback, queues = load_human_library_evidence(db_path)
+    from .capability_flow import load_flow
+    flow_notes = load_flow(root)
     cards = []
     for row in _read_rows(db_path):
         repository_id = int(row["github_repository_id"])
         cards.append(project_human_library_item(
-            _with_usage(root, _card(row)), feedback.get(repository_id), queues.get(repository_id, [])
+            _with_usage(root, _card(row)), feedback.get(repository_id), queues.get(repository_id, []),
+            flow_notes.get(row['canonical_owner_repo'], {})
         ))
     direct = entities["capability_entities"]
     patterns = entities["method_entities"]

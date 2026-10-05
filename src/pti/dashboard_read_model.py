@@ -15,7 +15,7 @@ from .tiered_execution import profile_status
 LIFECYCLE_LABELS = {
     "DISCOVERED": "最近发现",
     "REVIEW": "待判断",
-    "WAITING_VALIDATION": "已批准，等待验证",
+    "WAITING_VALIDATION": "已排队，待验证",
     "VALIDATING": "正在验证",
     "QUARANTINE_READY": "正在验证",
     "TRIAL_ENABLED": "已安装，可使用",
@@ -229,6 +229,10 @@ class DashboardReadModel:
                     WHERE method_id=? AND qualifies=1
                 """, (row["method_id"],))}
                 if {"WORKFLOW_MECHANISM", "VERIFIED_USE"}.issubset(evidence_types):
+                    item['use_evidence'] = [dict(record) for record in connection.execute(
+                        "SELECT evidence_type,evidence_ref,mechanism,observed_at FROM method_evidence "
+                        "WHERE method_id=? AND qualifies=1 ORDER BY id DESC", (row['method_id'],))]
+                    item['how_to_use'] = item['use_evidence'][0]['mechanism']
                     methods.append(item)
             stale = []
             if self._table_exists(connection, "delta_review_queue"):
@@ -258,6 +262,8 @@ class DashboardReadModel:
         except (OSError, sqlite3.Error, json.JSONDecodeError):
             return []
         latest_feedback, activation_queues = load_human_library_evidence(self.db_path)
+        from .capability_flow import load_flow
+        flow_notes = load_flow(self.root)
         method_adoption: dict[int, str] = {}
         source_intelligence: dict[int, dict[str, Any]] = {}
         pipeline = {}
@@ -328,6 +334,7 @@ class DashboardReadModel:
                 card,
                 latest_feedback=human_decision,
                 queue_records=activation_queues.get(int(row["github_repository_id"]), []),
+                flow=flow_notes.get(card['repository'], {}),
             )
             card["requires_human_decision"] = card["human_action_required"]
             card["lifecycle_status"] = card["human_category_label"]

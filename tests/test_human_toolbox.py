@@ -69,7 +69,7 @@ class HumanToolboxTests(unittest.TestCase):
             self.assertNotIn("## 已安装 / 可以直接用\n\n### owner/tool", text)
             payload = json.loads((root / "library" / "generated" / "human_toolbox.json").read_text(encoding="utf-8"))
             self.assertIn("human_summary", payload["cards"][0])
-            self.assertEqual(payload["cards"][0]["human_category"], "WATCHLIST")
+            self.assertEqual(payload["cards"][0]["human_category"], "ARCHIVED")
 
 
 if __name__ == "__main__":

@@ -6,15 +6,19 @@ from pti.activation_policy import (
     ACTIVATION_STATES,
     EVIDENCE_MATURITY,
     TIER_1,
-    TIER_4,
+    TIER_2,
+    evaluate_validation_eligibility,
     classify_activation_tier,
 )
 from pti.storage import Database
 
 
 class ActivationPolicyTests(unittest.TestCase):
-    def test_sensitive_trading_capability_is_always_tier_four(self):
-        self.assertEqual(classify_activation_tier("TOOL", "TRADING", "TradingAgents"), TIER_4)
+    def test_financial_topic_does_not_grant_or_block_actual_permissions(self):
+        self.assertEqual(classify_activation_tier("TOOL", "TRADING", "TradingAgents"), TIER_2)
+        self.assertTrue(evaluate_validation_eligibility({'activation_tier':TIER_2}).eligible)
+        for hazard in ['financial_account','requires_credential','protected_project','trading_scope']:
+            self.assertFalse(evaluate_validation_eligibility({'activation_tier':TIER_2,hazard:True}).eligible)
 
     def test_declarative_skill_can_be_classified_as_tier_one(self):
         self.assertEqual(classify_activation_tier("DECLARATIVE_SKILL", "AI_AGENT", "example/skill"), TIER_1)
