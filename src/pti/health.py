@@ -149,7 +149,34 @@ def health_report(root: str | Path) -> dict:
     codex_available = bool(codex and (Path(codex).is_file() or shutil.which(codex)))
     automatable_pending = sum(item['classification'] in {'VALID_WAITING', 'RETRYABLE_FAILURE'} for item in queue_inventory)
     background_issues = [issue for issue in issues if issue not in {'LEGACY_DUPLICATE_HISTORY_PRESERVED'} and not issue.startswith('UPSTREAM_')]
+    autonomous = {'status':'NOT_RUN','last_cycle':None}
+    loop_path = state/'autonomous-loop/latest.json'
+    if loop_path.exists():
+        try:
+            from .protected_roots import check_target
+            if check_target(root,loop_path) != loop_path or loop_path.stat().st_size > 200000:
+                raise ValueError('AUTONOMOUS_HEALTH_PATH_OR_SIZE')
+            loop = json.loads(loop_path.read_text(encoding='utf-8'))
+            from .opportunity_intelligence import _digest
+            if loop.get('evidence_digest') != _digest({k:v for k,v in loop.items() if k!='evidence_digest'}):
+                raise ValueError('AUTONOMOUS_HEALTH_DIGEST')
+            autonomous = {'status':loop['loop_status'],'last_cycle':loop['cycle_id'],
+                          'completed_at':loop['completed_at'],'signals_seen':loop['collection']['signals_seen'],
+                          'opportunities_created':loop['opportunities_created'],
+                          'renewals_created':loop['renewals_created'],'trials_run':loop['trials_run'],
+                          'attention_items':len(loop['attention_items'])}
+            if loop['loop_status']=='PARTIAL_FAILURE':
+                issues.append('AUTONOMOUS_LOOP_PARTIAL_FAILURE')
+                background_issues.append('AUTONOMOUS_LOOP_PARTIAL_FAILURE')
+                if status in {'HEALTHY','DEGRADED_HISTORY_ONLY'}:
+                    status='DEGRADED'
+        except (OSError,ValueError,KeyError,TypeError):
+            status = 'NOT_EVALUATED'
+            autonomous = {'status':'NOT_EVALUATED','last_cycle':None}
+            issues.append('AUTONOMOUS_LOOP_HEALTH_INVALID')
+            background_issues.append('AUTONOMOUS_LOOP_HEALTH_INVALID')
     return {"status": status, "active_pending": active, "pipeline_stalled": stalled, "locks": locks, "tasks": tasks,
+            'autonomous_intelligence':autonomous,
             'background_processing_health': 'DEGRADED' if background_issues else 'HEALTHY',
             'automatable_pending': automatable_pending, 'automatable_stalled': len(stalled) + len(stale_processing),
             'human_waiting': human_waiting, 'terminal_explained': terminal_explained,

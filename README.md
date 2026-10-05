@@ -32,6 +32,11 @@ Reviewed opportunities can share the contained trial backend without a fake Gap.
 current workflow, including overlapping tools and methods. Replacement remains
 evidence-backed advice; automatic upgrades and retirement are disabled.
 
+The [background intelligence loop](docs/AUTONOMOUS_INTELLIGENCE.md) now rotates
+bounded Radar queries, searches for due challengers, and writes formal reviewed
+opportunities automatically. Low-delta results stay quiet; trial execution still
+requires a reviewed fixed adapter and contract.
+
 A **source** is where evidence comes from; an **implementation** is one way to deliver it; a **capability** is what you can do. One repository may provide several capabilities, and several repositories may implement the same capability. A bookmark is not proof of ownership or usefulness.
 
 ## Quick Start (Windows)

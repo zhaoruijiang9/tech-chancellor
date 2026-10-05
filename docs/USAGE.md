@@ -76,6 +76,14 @@ Then run `python run.py init` and `python run.py migrate-capabilities`. Initiali
 
 ## Advanced and Maintenance
 
+`python run.py autonomous-cycle --limit 3` runs the bounded daily opportunity and
+renewal collection and processes eligible Stage-B work. Existing scheduled
+Chancellor runs use this entrypoint. Codex authentication and public GitHub access
+are needed for semantic review; failed calls retain their bounded retry state.
+See [Autonomous Intelligence](AUTONOMOUS_INTELLIGENCE.md) for budgets, cadence,
+quiet attention and coverage limits. `health` includes the last observed loop;
+no-work success does not prove new signals were reviewed.
+
 `python run.py stage-b OWNER/REPO --limit 1` reviews only an existing official packet; it needs Codex.
 
 For a known historical handoff problem, first run `python run.py repair-stranded-candidates OWNER/REPO`. Inspect the dry-run result; only then add `--apply` to resume that one identity. This is a maintenance tool, not a first-install step or a bulk rediscovery command.

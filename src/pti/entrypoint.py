@@ -26,7 +26,7 @@ from pti import __version__
 def main(project_root: Path | None = None) -> int:
     parser = argparse.ArgumentParser(description="TechChancellor local technical intelligence")
     parser.add_argument("--version", action="version", version=__version__)
-    parser.add_argument("action", nargs="?", choices=["opportunities", "opportunity-record", "personal-profile", "gap-detect", "gap-list", "gap-observe", "gap-confirm", "gap-intent", "gap-discover", "gap-select", "gap-activate", "init", "scan", "stage-b", "repair-stranded-candidates", "activation-run", "activation-status", "activation-search", "activation-readiness", "risk-readiness", "feedback", "pending-count", "health", "build-library", "my-capabilities", "search-capabilities", "dashboard", "install-shortcut", "migrate-capabilities", "check-upstream", "review-upstream", "review-delta"], default="scan")
+    parser.add_argument("action", nargs="?", choices=["autonomous-cycle", "opportunities", "opportunity-record", "personal-profile", "gap-detect", "gap-list", "gap-observe", "gap-confirm", "gap-intent", "gap-discover", "gap-select", "gap-activate", "init", "scan", "stage-b", "repair-stranded-candidates", "activation-run", "activation-status", "activation-search", "activation-readiness", "risk-readiness", "feedback", "pending-count", "health", "build-library", "my-capabilities", "search-capabilities", "dashboard", "install-shortcut", "migrate-capabilities", "check-upstream", "review-upstream", "review-delta"], default="scan")
     parser.add_argument("repo", nargs="?")
     parser.add_argument("label", nargs="?")
     parser.add_argument("note", nargs="?", default="")
@@ -60,6 +60,12 @@ def main(project_root: Path | None = None) -> int:
     guard = validate_output_root(root)
     if not guard.allowed:
         parser.error(guard.reason)
+    if args.action == 'autonomous-cycle':
+        from pti.autonomous_intelligence import run_cycle
+        from pti.stage_b import runner_exit_code
+        result = run_cycle(root,limit=args.limit)
+        print(json.dumps(result,ensure_ascii=False,indent=2))
+        return runner_exit_code(result)
     if args.action in {'opportunities', 'opportunity-record'}:
         from pti.opportunity_intelligence import list_opportunities, read_intake, record_opportunity
         if args.action == 'opportunity-record':

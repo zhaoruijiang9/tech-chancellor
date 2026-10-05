@@ -1,0 +1,92 @@
+# Autonomous opportunity and renewal loop
+
+`python run.py autonomous-cycle --limit 3` performs bounded incremental discovery,
+incumbent challenger search and formal opportunity review. The existing scheduled
+Chancellor wrapper calls it before the existing activation worker. Stage-B retains
+its original reactive and legacy packet contracts. No new service, scheduler,
+event bus, database table or trial engine is introduced.
+
+## Incremental work
+
+The cycle rotates one configured Radar query per day. A new query uses the
+configured lookback (bounded to 7–90 days); later runs use its successful watermark
+with one-day overlap. Each search reads at most three hits. Existing Radar scoring
+is a prefilter. The controller enriches at most one unseen/changed external
+candidate and queues a fixed-source review. Description, topics, pushed timestamp
+and personal profile digest suppress unchanged re-enrichment; stars alone do not
+change that fingerprint. Completed packet identity also suppresses replay.
+
+Each collection selects at most one due current capability or adopted method and
+searches for alternative delivery using small capability query hints. This
+challenges the workflow rather than only checking an installed package version.
+An empty search records no challenger evidence and retains the incumbent. The
+existing known-source monitor checks at most two due sources; one pending source
+delta can enter the same queue. Completed delta review updates review freshness,
+never implementation pins or ownership.
+
+Fast AI/agent/context/skill/architecture delivery gets a seven-day default
+comparison cadence; stable platform delivery gets thirty days. These are review
+budgets, not age-based obsolescence. Changed personal profiles or new cited
+model/platform/research/method signals can also request reassessment. The advisory
+freshness helper's ninety-day default is separate from worker cadence. No age
+rule replaces or retires anything.
+
+Collection permits twenty GitHub requests plus a ten-request known-source check,
+and at most three Stage-B reviews per invocation. Failed collection backs off
+four hours; ordinary collection waits a day. Packet failures reuse the existing
+three-attempt, 60/120-second retry ledger. Successful renewal dates are recorded
+once, so idle replay cannot postpone the next review forever.
+
+## Formal review and attention
+
+An opt-in opportunity packet binds repository identity, head pin, bounded source
+evidence, current profile, previous trial/cost evidence and an explicit incumbent
+when applicable. Stage-B claims, retries and completes it. The configured Codex
+reviewer uses an empty temporary directory and strict JSON schema. User config,
+shell, browser, apps, memory, hooks and execution tools are disabled. External
+text is evidence only; GitHub tokens are not passed to the reviewer. Detected
+tool use invalidates output. Code binds source/pin/profile/workflow/citations.
+
+Validated interpretations are cached by exact packet digest before projection.
+A projection retry reuses them; invalid output creates no opportunity.
+Independent policy facts can raise the human gate despite a low-tier proposal.
+The immutable Opportunity journal remains separate from AVAILABLE, adopted
+METHOD and USED.
+
+Only a strong, concrete potential workflow improvement with TRIAL_RECOMMENDED or
+WATCH enters the attention surface. POSSIBLE/LOW/UNKNOWN, reference and NO_ACTION
+results stay in history with `attention=false`. Existing reviewed records remain
+compatible. `opportunities` shows curated attention; internal
+`list_opportunities(..., include_no_action=True)` reads quiet history. The loop
+sends no external notifications and grants no installation or update permission.
+
+## Trial and source limits
+
+The loop automatically produces trial advice or a human gate. It does not execute
+arbitrary source-selected trial plans. Unattended execution still requires a
+fixed reviewed adapter, reproducible source snapshot, explicit public inputs,
+supported contract and meaningful evaluator through the existing contained path.
+No credential, private host data, financial project or privileged service access
+is granted. Automatic execution, upgrade and retirement remain disabled.
+
+Automatic coverage is GitHub discovery and known GitHub sources. Existing cited
+MODEL/PLATFORM/RESEARCH/PAPER/PRODUCT/METHOD journal signals can inform renewal
+without fake repositories. Their intake remains explicit, not an autonomous
+vendor/research monitor. Expand coverage from observed important omissions.
+
+## Runtime and observed case
+
+Atomic checkpoints live in `state/autonomous-intelligence.json`; validated packet
+interpretations and redacted CLI failures in `state/opportunity-reviews/`;
+immutable cycles and a latest pointer in `state/autonomous-loop/`.
+`health.autonomous_intelligence` reports the last observed cycle separately from
+scheduler, review failures and personal state. Old failures remain; an idle cycle
+is not fresh discovery evidence.
+
+The first real cycle retrieved six bounded hits and automatically evaluated Ruflo
+as a quiet WATCH. Architecture renewal compared current Archify with Diagrams;
+two CLI failures backed off, then the same packet completed with KEEP_CURRENT /
+NO_ACTION. Both were quiet, with no trial or adoption. An unchanged repeat through
+the existing Windows task used zero network requests and model invocations, and
+completed with exit zero. Its prior launch refusal's cause and future unattended
+launches remain unproven. Detailed personal receipts stay local.

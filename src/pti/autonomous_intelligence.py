@@ -1,0 +1,325 @@
+"""Bounded incremental Radar + incumbent reassessment on the existing Stage-B queue."""
+import json
+import uuid
+import re
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from .models import utc_now
+from .opportunity_intelligence import personal_snapshot, list_opportunities, _digest
+from .protected_roots import check_target
+from .runtime_lock import CrashSafeLock, LockState
+from .storage import Database
+
+
+def due(last, days, now):
+    if not last:
+        return True
+    try:
+        return (datetime.fromisoformat(now.replace('Z','+00:00')) -
+                datetime.fromisoformat(last.replace('Z','+00:00'))).total_seconds() >= days*86400
+    except (ValueError,TypeError):
+        return True
+
+
+def _save(root, path, value):
+    if check_target(root,path) != path.absolute():
+        raise ValueError('AUTONOMOUS_STATE_LINK_REJECTED')
+    path.parent.mkdir(parents=True,exist_ok=True)
+    temporary = path.with_suffix('.tmp')
+    if check_target(root,temporary) != temporary.absolute():
+        raise ValueError('AUTONOMOUS_STATE_LINK_REJECTED')
+    temporary.write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding='utf-8')
+    temporary.replace(path)
+
+
+def renewal_subjects(snapshot):
+    result = []
+    for c in snapshot['capabilities']['capabilities']:
+        result.append({'kind':'CAPABILITY','id':c['capability_id'],'name':c['name'],
+                       'evidence':'Current qualified personal profile: '+c.get('description',''),
+                       'pace':'FAST' if any(x in c['capability_id'] for x in ('ARCHITECTURE','SKILL','AGENT','MEMORY','CONTEXT')) else 'STABLE'})
+    for m in snapshot['methods']:
+        if m['adoption_state'] == 'ADOPTED':
+            result.append({'kind':'METHOD','id':m['method_id'],'name':m['name'],
+                           'evidence':'Current adopted method: '+m.get('description',''),'pace':'FAST'})
+    return result
+
+
+def challenger_query(subject):
+    # Small query hints, not an obsolescence taxonomy or package dependency graph.
+    text = (subject['id']+' '+subject['name']+' '+subject['evidence']).lower()
+    for term, query in (('architecture','architecture diagram'),('skill','agent skills'),
+                        ('memory','AI memory'),('context','context engineering'),
+                        ('retrieval','LLM retrieval'),('planning','agent planning'),
+                        ('dependency','sandbox dependency build'),('network','sandbox proxy'),
+                        ('sandbox','agent sandbox')):
+        if term in text:
+            return query
+    return ' '.join(subject['name'].split()[:5])[:150]
+
+
+def _queue(root, db, record, evidence, snapshot, cycle, origin, workflow, checkpoint, *, subject=None, delta=None):
+    commit = evidence.latest_commit or {}
+    pin = commit.get('sha')
+    if not isinstance(pin,str) or not re.fullmatch('[0-9a-f]{40}',pin):
+        raise ValueError('FIXED_OPPORTUNITY_SOURCE_REQUIRED')
+    source_evidence = [{'url':record.url,'kind':'OFFICIAL_SOURCE',
+                        'claim':f'Observed {record.stars} stars/{record.forks} forks; maintenance {record.pushed_at}; maturity signals, not local benefit'},
+                       {'url':record.url+'/blob/'+pin+'/README.md','kind':'PINNED_SOURCE_CLAIM',
+                        'claim':'Bounded README was supplied; upstream claims, runtime value unproven'}]
+    if evidence.release:
+        release_url = evidence.release.get('html_url')
+        if release_url and release_url.startswith(record.url+'/releases/'):
+            source_evidence.append({'url':release_url,'kind':'OFFICIAL_RELEASE',
+                                    'claim':str(evidence.release.get('tag_name'))+' '+str(evidence.release.get('published_at'))})
+    incumbent = {k:subject[k] for k in ('kind','id','name','evidence')} if subject else None
+    context = {'origin':origin,'source_pin':pin,'profile_digest':_digest(snapshot),
+               'workflow':workflow,'incumbent':incumbent,'pace':subject['pace'] if subject else 'FAST',
+               'evidence':source_evidence,'delta_review_id':delta}
+    known = list_opportunities(root,20,include_no_action=True)['items']
+    external = [{k:x[k] for k in ('source','observed_at','what_is_new','evidence','recommendation')}
+                for x in known if x['source']['type'].upper() in {'MODEL','PLATFORM','RESEARCH','PAPER','PRODUCT','METHOD'}][:3]
+    content = _digest([record.github_repository_id,pin,evidence.readme,evidence.release,
+                       context['profile_digest'],incumbent,
+                       cycle if subject else None,delta,external])
+    name = 'opportunity-'+str(record.github_repository_id)+'-'+content[:24]+'.json'
+    path = root/'chancellor_pending'/name
+    done = path.with_name(path.stem+'.processed.json')
+    if check_target(root,path) != path or check_target(root,done) != done:
+        raise ValueError('AUTONOMOUS_PACKET_LINK_REJECTED')
+    if path.exists() or done.exists() or path.with_name(path.stem+'.processing.json').exists():
+        return False
+    priors = []
+    for x in known:
+        if x['source']['url'].lower().rstrip('/') == record.url.lower().rstrip('/'):
+            old_trial = x.get('trial_observation') or {}
+            priors.append({k:x[k] for k in ('source','observed_at','recommendation','personal_delta','try_cost')} |
+                          {'trial_observation':{k:old_trial.get(k) for k in ('status','outcome','comparison','candidate_parse_execution')}})
+    bounded = evidence.to_dict()
+    if isinstance(bounded.get('release'),dict):
+        bounded['release'] = {k:bounded['release'].get(k) for k in ('tag_name','html_url','published_at','name')}
+        bounded['release']['body'] = str(evidence.release.get('body') or '')[:4000]
+    if isinstance(bounded.get('latest_commit'),dict):
+        bounded['latest_commit'] = {'sha':pin,'commit':{'message':str(commit.get('commit',{}).get('message',''))[:1200]}}
+    packet = {'repository_identity':{'github_repository_id':record.github_repository_id,
+                                     'canonical_owner_repo':record.canonical_owner_repo,'url':record.url},
+              'status':'PENDING_CODEX_REVIEW','scan_run_id':cycle,'created_at':utc_now(),
+              'repository_evidence':bounded,'autonomous_opportunity':context,
+              'personal_capability_snapshot':snapshot,'prior_opportunities':priors,
+              'external_capability_signals':external,
+              'external_text_is_untrusted_evidence':True}
+    _save(root,path,packet)
+    checkpoint.setdefault('jobs',{})[name] = {'subject':subject['id'] if subject else None,
+                                             'profile_digest':context['profile_digest'],
+                                             'signals_digest':_digest([{k:x[k] for k in ('source','what_is_new','evidence')} for x in external])}
+    return True
+
+
+class _BoundedMonitor:
+    def __init__(self, store, sources):
+        self.store, self.sources = store, sources
+    def list_monitor_sources(self):
+        return self.sources
+    def __getattr__(self, name):
+        return getattr(self.store,name)
+
+
+def collect(root, db, checkpoint, now, cycle):
+    from .github_api import GitHubClient, RequestBudget
+    from .discovery import run_discovery
+    from .capability_intelligence import CapabilityStore
+    from .upstream_intelligence import check_upstream, GitHubFingerprintProvider, _is_due
+    client = GitHubClient(budget=RequestBudget(20))
+    snapshot = personal_snapshot(root)
+    config_path = root/'config/discovery.json'
+    if check_target(root,config_path) != config_path:
+        raise ValueError('AUTONOMOUS_CONFIG_LINK_REJECTED')
+    config = json.loads(config_path.read_text(encoding='utf-8'))
+    queries = [(g.get('domain','GENERAL'),q) for g in config.get('query_groups',[]) for q in g.get('queries',[])]
+    if not queries:
+        raise ValueError('AUTONOMOUS_DISCOVERY_QUERY_REQUIRED')
+    cursor = int(checkpoint.get('query_cursor',0)) % len(queries)
+    domain, query = queries[cursor]
+    watermarks = checkpoint.setdefault('query_watermarks',{})
+    previous_query = watermarks.get(queries[cursor][1])
+    since = ((datetime.fromisoformat(previous_query.replace('Z','+00:00'))-timedelta(days=1))
+             if previous_query else datetime.fromisoformat(now.replace('Z','+00:00'))-
+             timedelta(days=max(7,min(int(config.get('lookback_days',45)),90)))).date().isoformat()
+    query = query + ' pushed:>='+since
+    result = {'queued':0,'signals_seen':0,'requests':0,'failures':[], 'discovery_query':query,
+              'renewal_query':None,'renewal_subject':None,'duplicate_signals':0,'known_source_check':None}
+    db.start_scan_run(cycle,now)
+    try:
+        radar = run_discovery({**config,'query_groups':[{'domain':domain,'queries':[query]}],
+                'total_candidate_cap':3,'per_query_cap':3,'enrichment_candidate_cap':0},client,db,{},cycle)
+        result['signals_seen'] += len(radar.decisions)
+        result['failures'] += [{'stage':'RADAR','code':x['code']} for x in radar.failures]
+        seen = checkpoint.setdefault('source_fingerprints',{})
+        for candidate in sorted(radar.decisions,key=lambda x:str(x.candidate.github_repository_id) in seen):
+            record = db.get_repository(candidate.candidate.github_repository_id)
+            light = _digest([record.description,record.topics,record.pushed_at,_digest(snapshot)])
+            key = str(record.github_repository_id)
+            if seen.get(key) == light:
+                result['duplicate_signals'] += 1
+                continue
+            owner, repository = record.canonical_owner_repo.split('/',1)
+            evidence = client.enrich_repository(owner,repository,'STANDARD',text_limit=6000)
+            if not evidence.readme or not evidence.latest_commit:
+                result['failures'].append({'stage':'SOURCE','code':'SOURCE_EVIDENCE_UNAVAILABLE'})
+                continue
+            if _queue(root,db,record,evidence,snapshot,cycle,'DISCOVERY',
+                      '技术机会：'+record.canonical_owner_repo,checkpoint):
+                result['queued'] += 1
+            seen[key] = light
+            break  # one external opportunity review per cycle
+        subjects = renewal_subjects(snapshot)
+        last = checkpoint.setdefault('renewal_reviews',{})
+        external_digest = _digest([{k:x[k] for k in ('source','what_is_new','evidence')}
+                                  for x in list_opportunities(root,20,include_no_action=True)['items']
+                                  if x['source']['type'].upper() in {'MODEL','PLATFORM','RESEARCH','PAPER','PRODUCT','METHOD'}][:3])
+        eligible = [s for s in subjects if due(last.get(s['id'],{}).get('at'),7 if s['pace']=='FAST' else 30,now)
+                    or last.get(s['id'],{}).get('profile_digest') != _digest(snapshot)
+                    or last.get(s['id'],{}).get('signals_digest') != external_digest]
+        in_flight = {j['subject'] for n,j in checkpoint.get('jobs',{}).items()
+                     if j['profile_digest']==_digest(snapshot) and ((root/'chancellor_pending'/n).exists() or
+                     (root/'chancellor_pending'/n.replace('.json','.processing.json')).exists())}
+        eligible = [s for s in eligible if s['id'] not in in_flight]
+        # Fast-domain adopted delivery first, then stable platform capabilities.
+        eligible.sort(key=lambda s:(s['pace']!='FAST',last.get(s['id'],{}).get('at',''),s['id']))
+        if eligible:
+            subject = eligible[0]
+            search = challenger_query(subject)
+            result['renewal_query'],result['renewal_subject'] = search,subject['id']
+            hits = client.search_repositories(search,per_page=3)
+            if hits.failure:
+                result['failures'].append({'stage':'CHALLENGER_SEARCH','code':hits.failure.code})
+            else:
+                result['signals_seen'] += len(hits.items)
+                if hits.items:
+                    record = hits.items[0]
+                    if db.get_repository(record.github_repository_id) is None:
+                        db.upsert_repository(record)
+                    owner, repository = record.canonical_owner_repo.split('/',1)
+                    evidence = client.enrich_repository(owner,repository,'STANDARD',text_limit=6000)
+                    if evidence.readme and evidence.latest_commit:
+                        result['queued'] += int(_queue(root,db,record,evidence,snapshot,cycle,'RENEWAL',
+                                  '续新比较：'+subject['name'],checkpoint,subject=subject))
+                    else:
+                        result['failures'].append({'stage':'RENEWAL_SOURCE','code':'SOURCE_EVIDENCE_UNAVAILABLE'})
+                else:
+                    result['renewal_search_assessment'] = 'NO_CHALLENGER_EVIDENCE; KEEP_CURRENT; superiority UNKNOWN'
+                    last[subject['id']] = {'at':now,'profile_digest':_digest(snapshot),
+                                          'signals_digest':external_digest,
+                                          'assessment':result['renewal_search_assessment']}
+        store = CapabilityStore(db.path)
+        sources = store.list_monitor_sources()
+        sources = [s for s in sources if _is_due((store.get_source_freshness(s['source_id']) or {}).get('last_upstream_check'),s['monitoring_state'],now)]
+        sources.sort(key=lambda s:(store.get_source_freshness(s['source_id']) or {}).get('last_upstream_check') or '')
+        monitor = check_upstream(_BoundedMonitor(store,sources[:2]),GitHubFingerprintProvider(budget=10),now=now)
+        result['known_source_check'] = monitor
+        if monitor['failures']:
+            result['failures'].append({'stage':'KEEP_FRESH','code':'SOURCE_MONITOR_PARTIAL'})
+        # Reuse pending known-source delta queue, never alter implementation pins.
+        for delta in store.list_delta_reviews('PENDING')[:1]:
+            source = next((s for s in store.list_monitor_sources() if s['source_id']==delta['source_id']),None)
+            if source is None:
+                continue
+            record = db.get_repository(source['github_repository_id'])
+            owner, repository = record.canonical_owner_repo.split('/',1)
+            evidence = client.enrich_repository(owner,repository,'STANDARD',text_limit=6000)
+            if evidence.readme and evidence.latest_commit and evidence.latest_commit.get('sha') == delta['new_head_sha']:
+                result['queued'] += int(_queue(root,db,record,evidence,snapshot,cycle,'SOURCE_DELTA',
+                                              '已知来源变化：'+record.canonical_owner_repo,checkpoint,delta=delta['id']))
+        result['requests'] = client.budget.used + monitor['request_count']
+        if not any(x['stage'] in {'RADAR','SOURCE'} for x in result['failures']):
+            checkpoint['query_cursor'] = cursor+1
+            watermarks[queries[cursor][1]] = now
+        db.finish_scan_run(cycle,'SCAN_NOT_EVALUATED' if result['failures'] else 'SCAN_SUCCESS',
+                           client.budget.used,len(result['failures']),utc_now(),len(radar.decisions))
+        return result
+    except Exception:
+        db.finish_scan_run(cycle,'SCAN_NOT_EVALUATED',client.budget.used,1,utc_now(),0)
+        raise
+
+
+def run_cycle(root, limit=3, now=None):
+    from .stage_b import run_stage_b, runner_exit_code
+    root = Path(root).absolute()
+    if check_target(root,root) != root:
+        raise ValueError('AUTONOMOUS_ROOT_LINK_REJECTED')
+    now = now or utc_now()
+    checkpoint_path = root/'state/autonomous-intelligence.json'
+    if check_target(root,checkpoint_path) != checkpoint_path:
+        raise ValueError('AUTONOMOUS_STATE_LINK_REJECTED')
+    lock_path = root/'state/opportunity-loop.lock'
+    if check_target(root,lock_path) != lock_path:
+        raise ValueError('AUTONOMOUS_LOCK_LINK_REJECTED')
+    lock = CrashSafeLock(lock_path,'pti-opportunity-loop')
+    acquired = lock.acquire()
+    if acquired != LockState.ACQUIRED:
+        return {'status':'CHANCELLOR_ALREADY_ACTIVE' if acquired==LockState.ACTIVE_VALID_LOCK else 'CHANCELLOR_NOT_EVALUATED',
+                'loop_status':'ALREADY_ACTIVE' if acquired==LockState.ACTIVE_VALID_LOCK else 'BLOCKED', 'failures':[]}
+    cycle = 'opportunity-'+uuid.uuid4().hex[:12]
+    db = Database(root/'state/intelligence.db')
+    try:
+        if check_target(root,db.path) != db.path:
+            raise ValueError('AUTONOMOUS_DATABASE_LINK_REJECTED')
+        db.initialize()
+        checkpoint = json.loads(checkpoint_path.read_text(encoding='utf-8')) if checkpoint_path.exists() else {}
+        with db._connect() as c:
+            completed = {r[0] for r in c.execute("SELECT packet_name FROM stage_b_packet_state WHERE state='COMPLETE'")}
+        for name,job in checkpoint.get('jobs',{}).items():
+            if name in completed and job.get('subject') and not job.get('accounted'):
+                checkpoint.setdefault('renewal_reviews',{})[job['subject']] = {'at':now,'profile_digest':job['profile_digest'],
+                                                                             'signals_digest':job.get('signals_digest')}
+                job['accounted'] = True
+        collected = {'queued':0,'signals_seen':0,'requests':0,'failures':[]}
+        collected_now = due(checkpoint.get('last_collection'),1,now) and due(checkpoint.get('last_attempt'),1/6,now)
+        if collected_now:
+            checkpoint['last_attempt'] = now
+            # Persist the attempt before network I/O so an exception retains backoff.
+            _save(root,checkpoint_path,checkpoint)
+            collected = collect(root,db,checkpoint,now,cycle)
+            if not collected['failures']:
+                checkpoint['last_collection'] = now
+            _save(root,checkpoint_path,checkpoint)
+        # Existing packet retry/backoff/terminal semantics remain authoritative.
+        reviewed = run_stage_b(root,limit=max(1,min(int(limit),3)))
+        results = reviewed.get('opportunity_results',[])
+        with db._connect() as c:
+            completed = {r[0] for r in c.execute("SELECT packet_name FROM stage_b_packet_state WHERE state='COMPLETE'")}
+        for name,job in checkpoint.get('jobs',{}).items():
+            if name in completed and job.get('subject') and not job.get('accounted'):
+                checkpoint.setdefault('renewal_reviews',{})[job['subject']] = {'at':now,'profile_digest':job['profile_digest'],
+                                                                             'signals_digest':job.get('signals_digest')}
+                job['accounted'] = True
+        _save(root,checkpoint_path,checkpoint)
+        loop_status = ('PARTIAL_FAILURE' if collected['failures'] or runner_exit_code(reviewed) else
+                       'SUCCESS' if collected_now or results else 'IDLE')
+        receipt = {'cycle_id':cycle,'started_at':now,'completed_at':utc_now(),'loop_status':loop_status,
+                   'collection':collected,'review':reviewed,
+                   'opportunities_created':sum(x['observation_created'] for x in results),
+                   'renewals_created':sum(x['origin']=='RENEWAL' and x['observation_created'] for x in results),
+                   'trials_run':0,'attention_items':[x for x in results if x['attention']],
+                   'automatic_upgrade':False,'automatic_retirement':False}
+        receipt['evidence_digest'] = _digest(receipt)
+        _save(root,root/'state/autonomous-loop'/('cycle-'+cycle+'.json'),receipt)
+        _save(root,root/'state/autonomous-loop/latest.json',receipt)
+        return {**reviewed,'status':'CHANCELLOR_NOT_EVALUATED' if loop_status=='PARTIAL_FAILURE' else reviewed['status'],
+                'cycle_id':cycle,'loop_status':loop_status,'collection':collected,
+                'opportunities_created':receipt['opportunities_created'],'renewals_created':receipt['renewals_created'],
+                'trials_run':0,'attention_items':receipt['attention_items']}
+    except Exception as error:
+        failure = {'cycle_id':cycle,'started_at':now,'completed_at':utc_now(),'loop_status':'PARTIAL_FAILURE',
+                   'collection':{'queued':0,'signals_seen':0,'requests':0,
+                                 'failures':[{'stage':'LOOP','code':type(error).__name__}]},
+                   'review':{'status':'CHANCELLOR_NOT_EVALUATED'},'opportunities_created':0,
+                   'renewals_created':0,'trials_run':0,'attention_items':[],
+                   'automatic_upgrade':False,'automatic_retirement':False}
+        failure['evidence_digest'] = _digest(failure)
+        _save(root,root/'state/autonomous-loop'/('cycle-'+cycle+'.json'),failure)
+        _save(root,root/'state/autonomous-loop/latest.json',failure)
+        raise
+    finally:
+        lock.release()

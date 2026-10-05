@@ -1,0 +1,203 @@
+"""Packet-only Chancellor interpretation; append advice, never activate or execute."""
+import json
+import os
+import subprocess
+import tempfile
+import re
+import uuid
+from pathlib import Path
+from datetime import datetime, timezone
+
+from .opportunity_intelligence import _digest, _validate, record_opportunity, personal_snapshot
+from .protected_roots import check_target
+
+FIELDS = {'what_is_new', 'why_people_care', 'what_it_enables', 'personal_delta',
+          'try_cost', 'risk', 'recommendation', 'output_kind', 'trial_plan',
+          'renewal', 'material_delta', 'renewal_decision'}
+
+
+def trial_policy(review):
+    high = review['risk']['tier'] >= 3
+    return {'action': 'HUMAN_REVIEW' if high and review['recommendation'] == 'TRIAL_RECOMMENDED'
+            else review['recommendation'], 'automatic_execution': False,
+            'reason': 'Reviewed fixed adapter, inputs, contract and evaluator still required before execution'}
+
+
+def attention_required(review):
+    return (review['material_delta'] == 'STRONG_POTENTIAL'
+            and review['recommendation'] in {'TRIAL_RECOMMENDED', 'WATCH'})
+
+
+def schema():
+    text = {'type':'string'}
+    def obj(properties):
+        return {'type':'object','additionalProperties':False,'required':list(properties),'properties':properties}
+    renewal = obj({'incumbent':obj({'kind':{'type':'string','enum':['CAPABILITY','IMPLEMENTATION','METHOD','WORKFLOW']},
+                                  'id':{'type':['string','null']},'name':text,'evidence':text}),
+                   'change':text,'dimensions':{'type':'array','items':obj({'dimension':text,'comparison':text})},
+                   'migration_cost':text,'signals':{'type':'array','items':obj({'kind':text,'evidence':text})}})
+    return obj({**{k:text for k in ('what_is_new','why_people_care','what_it_enables','try_cost','trial_plan')},
+                'personal_delta':obj({k:text for k in ('baseline','overlap','expected_improvement','uncertainties')}),
+                'risk':obj({'tier':{'type':'integer','enum':[1,2,3,4]},'permissions':text,'containment':text}),
+                'recommendation':{'type':'string','enum':['TRIAL_RECOMMENDED','WATCH','REFERENCE_ONLY','NO_ACTION']},
+                'output_kind':{'type':'string','enum':['IMPLEMENTATION','METHOD','CAPABILITY','WORKFLOW_IMPROVEMENT','NO_ACTION']},
+                'renewal':{'anyOf':[renewal,{'type':'null'}]},
+                'material_delta':{'type':'string','enum':['STRONG_POTENTIAL','POSSIBLE','LOW','UNKNOWN']},
+                'renewal_decision':{'type':'string','enum':['KEEP_CURRENT','TRIAL_CHALLENGER','WATCH','NO_ACTION']}})
+
+
+class CodexOpportunityReviewer:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.invocations = 0
+        self.runner_evidence = {'verification':'NOT_RUN'}
+
+    def __call__(self, packet):
+        from .stage_b import CODEX_EXE, stage_b_model, ReviewFailure, _prompt
+        instructions = (
+            'Use only the supplied packet. Do not use tools, browse, read local files or execute anything. '
+            'Return the opportunity schema JSON in concise Chinese. WHAT CHANGED must distinguish current '
+            'features from new release claims; compare CURRENT BEST KNOWN WAY vs CHALLENGER, overlap is not '
+            'zero value. Explain leverage, migration/maintenance/compatibility costs and actual permissions. '
+            'Community adoption/benchmarks are evidence, not local value or safety proof. Unknown facts stay '
+            'UNKNOWN. Low delta, hype, catalogs without material workflow gain should be quiet NO_ACTION or '
+            'REFERENCE_ONLY. STRONG_POTENTIAL requires a concrete material workflow mechanism supported by '
+            'source evidence. No automatic adoption/use/retirement. For RENEWAL, include the exact supplied '
+            'incumbent and an honest keep/watch/trial comparison, even when no challenger was found. '
+            'MODEL_NATIVE_SUBSUMPTION may prompt review only with supplied evidence. Preserve prior failed '
+            'trial/compatibility costs; an unchanged failed challenger must not become TRIAL_RECOMMENDED. '
+            'No invented vendor capability update, release date, primary implementation or measured gain. '
+        )
+        with tempfile.TemporaryDirectory(prefix='pti-opportunity-') as sandbox:
+            output, contract = Path(sandbox)/'review.json', Path(sandbox)/'schema.json'
+            contract.write_text(json.dumps(schema()),encoding='utf-8')
+            model = stage_b_model(self.root)
+            args = [str(CODEX_EXE),'exec','--ignore-user-config','--cd',sandbox,'--sandbox','read-only',
+                    '--ephemeral','--skip-git-repo-check','--json','--output-schema',str(contract),
+                    '--output-last-message',str(output),'-c','web_search="disabled"']
+            if model:
+                args += ['--model',model]
+            for feature in ('shell_tool','unified_exec','shell_snapshot','code_mode_host','apps','browser_use','computer_use',
+                            'multi_agent','memories','hooks','workspace_dependencies','skill_search',
+                            'tool_suggest','image_generation','view_image','in_app_browser','goals'):
+                args += ['--disable',feature]
+            args += ['-']
+            self.invocations += 1
+            env = {k:v for k,v in os.environ.items() if k not in {'GH_TOKEN','GITHUB_TOKEN'}}
+            completed = subprocess.run(args,input=instructions+'\n'+_prompt(packet),text=True,env=env,
+                encoding='utf-8',errors='replace',capture_output=True,timeout=300,check=False)
+            if completed.returncode:
+                path = self.root/'state/opportunity-reviews'/('failure-'+uuid.uuid4().hex+'.json')
+                if check_target(self.root,path) != path.absolute():
+                    raise ReviewFailure('OPPORTUNITY_REVIEW_LINK_REJECTED')
+                path.parent.mkdir(parents=True,exist_ok=True)
+                detail = re.sub(r'(?i)(gh[pousr]_\w+|github_pat_\w+|sk-[\w-]+|bearer\s+\S+)',
+                                '[REDACTED]',completed.stderr[-3000:])
+                with path.open('x',encoding='utf-8') as handle:
+                    events = []
+                    for line in completed.stdout.splitlines():
+                        try:
+                            event = json.loads(line)
+                            if event.get('type') in {'error','turn.failed'}:
+                                events.append(event)
+                        except json.JSONDecodeError:
+                            pass
+                    errors = re.sub(r'(?i)(gh[pousr]_\w+|github_pat_\w+|sk-[\w-]+|bearer\s+\S+)',
+                                    '[REDACTED]',json.dumps(events,ensure_ascii=False)[:3000])
+                    json.dump({'returncode':completed.returncode,'stderr':detail,'errors':errors,
+                               'packet_digest':_digest(packet)},handle,indent=2)
+                raise ReviewFailure('OPPORTUNITY_CODEX_EXEC_FAILED_'+str(completed.returncode))
+            events = []
+            for line in completed.stdout.splitlines():
+                try: events.append(json.loads(line))
+                except json.JSONDecodeError: pass
+            if any(e.get('item',{}).get('type') in {'command_execution','mcp_tool_call','web_search','tool_call'} for e in events):
+                raise ReviewFailure('PACKET_ONLY_REVIEW_TOOL_USE_REJECTED')
+            self.runner_evidence = {'exit_code':0,'tools_used':0,'sandbox':'READ_ONLY_EMPTY_TEMPORARY_DIRECTORY',
+                                   'user_config':'IGNORED','shell_apps_browser_memory_hooks':'DISABLED',
+                                   'event_types':sorted({e.get('type','UNKNOWN') for e in events}),
+                                   'usage':[e['usage'] for e in events if e.get('usage')]}
+            return json.loads(output.read_text(encoding='utf-8'))
+
+
+def review_packet(root, packet, on_model=None):
+    root = Path(root).resolve()
+    origin = packet['autonomous_opportunity']
+    snapshot = personal_snapshot(root)
+    if origin['profile_digest'] != _digest(snapshot):
+        raise ValueError('OPPORTUNITY_PROFILE_CHANGED_REQUEUE_REQUIRED')
+    repo = packet['repository_identity']
+    from .storage import Database
+    db = Database(root/'state/intelligence.db')
+    record = db.get_repository(int(repo['github_repository_id']))
+    if record is None or record.url.rstrip('/').lower() != repo['url'].rstrip('/').lower():
+        raise ValueError('OPPORTUNITY_SOURCE_IDENTITY_MISMATCH')
+    # Exact packet and profile bind replay; no inference from latest mutable decision.
+    key = _digest(packet)
+    cache = root/'state/opportunity-reviews'/(key+'.json')
+    if check_target(root,cache) != cache:
+        raise ValueError('OPPORTUNITY_REVIEW_LINK_REJECTED')
+    if cache.exists():
+        if cache.stat().st_size > 200000:
+            raise ValueError('OPPORTUNITY_REVIEW_TOO_LARGE')
+        saved = json.loads(cache.read_text(encoding='utf-8'))
+        if saved.get('packet_digest') != key or saved.get('interpretation_digest') != _digest(saved.get('interpretation')):
+            raise ValueError('OPPORTUNITY_REVIEW_CACHE_INTEGRITY')
+        review, observed_at, invoked = saved['interpretation'], saved['observed_at'], False
+    else:
+        if on_model:
+            on_model()
+        reviewer = CodexOpportunityReviewer(root)
+        review = reviewer(packet)
+        # Keep subsecond order: same-source re-reviews can complete within one second.
+        observed_at, invoked = datetime.now(timezone.utc).isoformat().replace('+00:00','Z'), True
+    if (not isinstance(review,dict) or set(review) != FIELDS
+            or review['material_delta'] not in {'STRONG_POTENTIAL','POSSIBLE','LOW','UNKNOWN'}
+            or review['renewal_decision'] not in {'KEEP_CURRENT','TRIAL_CHALLENGER','WATCH','NO_ACTION'}):
+        raise ValueError('OPPORTUNITY_REVIEW_CONTRACT_REQUIRED')
+    data = {k:v for k,v in review.items() if k not in {'renewal','material_delta','renewal_decision'}}
+    data.update(source={'type':'GITHUB','name':repo['canonical_owner_repo'],'url':repo['url'],
+                        'revision':origin['source_pin']},observed_at=observed_at,
+                workflow=origin['workflow'],evidence=origin['evidence'],attention=attention_required(review))
+    renewal = review['renewal']
+    if origin.get('incumbent') and not renewal:
+        raise ValueError('RENEWAL_COMPARISON_REQUIRED')
+    if renewal:
+        renewal = dict(renewal)
+        if origin.get('incumbent') and renewal.get('incumbent') != origin['incumbent']:
+            raise ValueError('RENEWAL_INCUMBENT_MISMATCH')
+        dimensions = renewal['dimensions']
+        if not isinstance(dimensions,list) or not 1 <= len(dimensions) <= 15:
+            raise ValueError('QUALITATIVE_RENEWAL_DIMENSIONS_REQUIRED')
+        renewal['dimensions'] = {x['dimension']:x['comparison'] for x in dimensions}
+        renewal['pace'] = origin.get('pace','FAST')
+        data['renewal'] = renewal
+    from .policy_facts import implementation_facts
+    with db._connect() as c:
+        facts = implementation_facts(c,record.github_repository_id)
+    if facts['human_gate']:
+        data['risk'] = {**data['risk'],'tier':max(3,data['risk']['tier'])}
+    _validate(data)
+    if not cache.exists():
+        cache.parent.mkdir(parents=True,exist_ok=True)
+        with cache.open('x',encoding='utf-8') as handle:
+            json.dump({'packet_digest':key,'observed_at':observed_at,'provider':'CODEX_STAGE_B',
+                       'interpretation':review,'interpretation_digest':_digest(review),
+                       'runner_evidence':reviewer.runner_evidence},handle,ensure_ascii=False,indent=2)
+    observation, created = record_opportunity(root,data,return_created=True)
+    if origin.get('delta_review_id') is not None:
+        from .capability_intelligence import CapabilityStore
+        store = CapabilityStore(db.path)
+        delta = next((d for d in store.list_delta_reviews() if d['id']==origin['delta_review_id']),None)
+        if delta is None:
+            raise ValueError('UPSTREAM_DELTA_REVIEW_MISSING')
+        if delta['status'] == 'PENDING':
+            store.complete_delta_review(delta['id'],
+                'OWNER_DECISION_MAY_CHANGE' if data['attention'] else 'NO_RELEVANT_CHANGE'
+                if data['recommendation']=='NO_ACTION' else 'REVIEW_UPDATED',
+                'opportunity:'+observation['evidence_digest']+'; '+data['personal_delta']['expected_improvement'],observed_at)
+    return {'opportunity_id':observation['opportunity_id'],'evidence_digest':observation['evidence_digest'],
+            'origin':origin['origin'],'incumbent':origin.get('incumbent'),
+            'recommendation':data['recommendation'],'renewal_decision':review['renewal_decision'],
+            'attention':data['attention'],'trial_policy':trial_policy(data),'model_invoked':invoked,
+            'observation_created':created}

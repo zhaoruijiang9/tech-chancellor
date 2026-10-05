@@ -32,6 +32,11 @@ this is a triage default, never an obsolescence threshold. STABLE age alone does
 not trigger reassessment. With no pace, use evidence alone. The opportunity read
 model projects `renewal_reassessment` without rewriting observations.
 
+The [autonomous worker](AUTONOMOUS_INTELLIGENCE.md) separately budgets challenger
+search every seven days for fast delivery and thirty days for stable delivery,
+or on changed profile/cited external signals. Its cadence requests evidence;
+it does not mark capabilities or methods obsolete.
+
 Signals can describe maintenance decline, deprecation, successor/fork, ecosystem
 migration, stronger benchmark evidence, compatibility drift, integration cost,
 lost actual use or MODEL_NATIVE_SUBSUMPTION. Evidence prompts review rather than

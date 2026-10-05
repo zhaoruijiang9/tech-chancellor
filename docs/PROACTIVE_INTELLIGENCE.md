@@ -19,8 +19,9 @@ flowchart LR
 ```
 
 This is the product loop. Reviewed opportunities now share the existing one-shot
-trial backend with Gap candidates. Autonomous opportunity review, automated
-canary and unattended updates remain future work.
+trial backend with Gap candidates. [Autonomous discovery and renewal](AUTONOMOUS_INTELLIGENCE.md)
+now connects bounded Radar searches to packet-only Stage-B interpretation and
+journal projection. Automated canary and unattended updates remain future work.
 
 ## Opportunity, without a fake gap
 
@@ -72,7 +73,9 @@ Recommendations are TRIAL_RECOMMENDED, WATCH, REFERENCE_ONLY or NO_ACTION.
 High-risk trial suggestions route to HUMAN_REVIEW; nothing is made runnable.
 The home page shows at most three curated opportunities; NO_ACTION remains in
 history but is hidden from this attention surface. No new notification is sent.
-The current journal intake is reviewed, not an autonomous opportunity reviewer.
+Explicit intake remains available alongside the autonomous background reviewer.
+Automatically reviewed low-delta results have `attention=false` and stay in quiet
+history. The reviewer cannot authorize candidate execution or personal state changes.
 
 ## Value, trial and adoption
 

@@ -27,7 +27,7 @@ try {
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
-    $psi.Arguments = '"' + (Join-Path $root 'run.py') + '" stage-b --limit ' + $Limit
+    $psi.Arguments = '"' + (Join-Path $root 'run.py') + '" autonomous-cycle --limit ' + $Limit
     $process = [Diagnostics.Process]::Start($psi)
     $out = $process.StandardOutput.ReadToEndAsync()
     $err = $process.StandardError.ReadToEndAsync()

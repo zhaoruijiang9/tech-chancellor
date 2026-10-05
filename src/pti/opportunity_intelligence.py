@@ -71,8 +71,10 @@ def _public_url(value):
 
 def _validate(data):
     if (not isinstance(data, dict) or not OPPORTUNITY_FIELDS <= set(data)
-            or set(data) - OPPORTUNITY_FIELDS - {'renewal'}):
+            or set(data) - OPPORTUNITY_FIELDS - {'renewal', 'attention'}):
         raise ValueError('OPPORTUNITY_FIELDS_REQUIRED')
+    if 'attention' in data and type(data['attention']) is not bool:
+        raise ValueError('OPPORTUNITY_ATTENTION_BOOLEAN_REQUIRED')
     if any(not _text(data[key]) for key in ('observed_at', 'workflow', 'what_is_new',
             'why_people_care', 'what_it_enables', 'try_cost', 'trial_plan')):
         raise ValueError('OPPORTUNITY_EXPLANATION_REQUIRED')
@@ -113,7 +115,7 @@ def _validate(data):
         validate_renewal(data['renewal'])
 
 
-def record_opportunity(root, data):
+def record_opportunity(root, data, *, return_created=False):
     """Append an advisory observation. No DB, queue, activation or use writes."""
     _validate(data)
     source = data['source']
@@ -137,13 +139,15 @@ def record_opportunity(root, data):
     if check_target(root, target) != target:
         raise ValueError('OPPORTUNITY_EVIDENCE_LINK_REJECTED')
     text = json.dumps(result, ensure_ascii=False, indent=2) + '\n'
+    created = True
     try:
         with target.open('x', encoding='utf-8') as handle:
             handle.write(text)
     except FileExistsError:
+        created = False
         if target.read_text(encoding='utf-8') != text:
             raise ValueError('OPPORTUNITY_EVIDENCE_CONFLICT')
-    return result
+    return (result, created) if return_created else result
 
 
 def list_opportunities(root, limit=3, include_no_action=False):
@@ -160,7 +164,7 @@ def list_opportunities(root, limit=3, include_no_action=False):
             value = json.loads(file.read_text(encoding='utf-8'))
             if not isinstance(value, dict):
                 raise ValueError('OPPORTUNITY_RECORD_OBJECT_REQUIRED')
-            _validate({key: value[key] for key in OPPORTUNITY_FIELDS | ({'renewal'} if 'renewal' in value else set())})
+            _validate({key: value[key] for key in OPPORTUNITY_FIELDS | (set(value) & {'renewal','attention'})})
             if (not isinstance(value.get('opportunity_id'), str)
                     or not re.fullmatch(r'opportunity:[0-9a-f]{24}', value['opportunity_id'])
                     or not isinstance(value.get('profile_digest'), str)
@@ -187,7 +191,7 @@ def list_opportunities(root, limit=3, include_no_action=False):
     trials = opportunity_trial_history(root)
     errors.extend(trials['errors'])
     for item in latest.values():
-        if item['recommendation'] == 'NO_ACTION' and not include_no_action:
+        if (item['recommendation'] == 'NO_ACTION' or item.get('attention') is False) and not include_no_action:
             continue
         stale = item['profile_digest'] != current
         action = ('RECOMPARE' if stale else 'HUMAN_REVIEW' if item['risk']['tier'] >= 3
@@ -218,7 +222,7 @@ def load_opportunity(root, digest):
     value = json.loads(path.read_text(encoding='utf-8'))
     if not isinstance(value, dict):
         raise ValueError('OPPORTUNITY_RECORD_OBJECT_REQUIRED')
-    _validate({k: value[k] for k in OPPORTUNITY_FIELDS | ({'renewal'} if 'renewal' in value else set())})
+    _validate({k: value[k] for k in OPPORTUNITY_FIELDS | (set(value) & {'renewal','attention'})})
     if (value.get('evidence_digest') != digest
             or _digest({k:v for k,v in value.items() if k != 'evidence_digest'}) != digest
             or _digest(value.get('personal_snapshot')) != value.get('profile_digest')

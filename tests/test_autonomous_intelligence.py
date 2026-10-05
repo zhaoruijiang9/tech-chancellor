@@ -1,0 +1,233 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+from pti.storage import Database
+from pti.models import RepositoryRecord
+from pti.opportunity_intelligence import personal_snapshot, list_opportunities, _digest
+from pti.stage_b import run_stage_b
+
+
+def interpretation():
+    return {'what_is_new':'Maintained release adds structured local output',
+            'why_people_care':'Official source and published comparison, local benefit unmeasured',
+            'what_it_enables':'Simpler bounded document workflow',
+            'personal_delta':{'baseline':'Existing extraction path', 'overlap':'Text already covered',
+                              'expected_improvement':'Potential structured output improvement', 'uncertainties':'Unmeasured'},
+            'try_cost':'One adapter and paired trial', 'risk':{'tier':1,'permissions':'Public inputs only',
+            'containment':'Offline disposable container'}, 'recommendation':'TRIAL_RECOMMENDED',
+            'output_kind':'WORKFLOW_IMPROVEMENT','trial_plan':'Use same public input',
+            'renewal':None,'material_delta':'STRONG_POTENTIAL','renewal_decision':'TRIAL_CHALLENGER'}
+
+
+class AutonomousTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve(); self.db = Database(self.root/'state/intelligence.db')
+        self.db.initialize(); (self.root/'config').mkdir(); (self.root/'chancellor_pending').mkdir()
+        self.db.upsert_repository(RepositoryRecord(7,'example/tool','https://github.com/example/tool'))
+        self.packet = {'repository_identity':{'github_repository_id':7,'canonical_owner_repo':'example/tool',
+                       'url':'https://github.com/example/tool'},'scan_run_id':'cycle',
+                       'status':'PENDING_CODEX_REVIEW','autonomous_opportunity':{
+                       'origin':'DISCOVERY','source_pin':'a'*40,'workflow':'Public document workflow',
+                       'profile_digest':_digest(personal_snapshot(self.root)), 'incumbent':None,
+                       'pace':'FAST','evidence':[{'url':'https://github.com/example/tool','kind':'OFFICIAL_SOURCE',
+                       'claim':'Bounded README and release supplied'}]},
+                       'repository_evidence':{'readme':'Public tool with structured output'}}
+
+    def enqueue(self):
+        (self.root/'chancellor_pending/opportunity-test.json').write_text(json.dumps(self.packet),encoding='utf-8')
+
+    def test_stage_b_automatically_records_opportunity_without_activation_and_replay_is_quiet(self):
+        self.enqueue()
+        with patch('pti.opportunity_review.CodexOpportunityReviewer.__call__',return_value=interpretation()) as reviewer:
+            result=run_stage_b(self.root,limit=1)
+            self.assertEqual(result['processed'],1)
+            self.assertEqual(result['opportunity_results'][0]['recommendation'],'TRIAL_RECOMMENDED')
+            repeat=run_stage_b(self.root,limit=1)
+            self.assertEqual(repeat['codex_invocations'],0)
+            self.assertEqual(reviewer.call_count,1)
+        item=list_opportunities(self.root)['items'][0]
+        self.assertIsNone(item['gap_id']); self.assertEqual(item['source']['revision'],'a'*40)
+        with self.db._connect() as c:
+            self.assertEqual(c.execute('SELECT count(*) FROM activation_queue').fetchone()[0],0)
+            self.assertEqual(c.execute('SELECT count(*) FROM personal_states').fetchone()[0],0)
+
+    def test_unknown_gain_high_risk_and_low_delta_do_not_get_automatic_trial_permission(self):
+        from pti.opportunity_review import trial_policy, attention_required
+        data=interpretation()
+        self.assertEqual(trial_policy(data)['action'],'TRIAL_RECOMMENDED')
+        self.assertFalse(trial_policy(data)['automatic_execution'])
+        data['risk']['tier']=3
+        self.assertEqual(trial_policy(data)['action'],'HUMAN_REVIEW')
+        data['recommendation']='NO_ACTION'; data['material_delta']='LOW'
+        self.assertFalse(attention_required(data))
+
+    def test_invalid_review_has_bounded_retry_and_no_journal_entry(self):
+        self.enqueue()
+        with patch('pti.opportunity_review.CodexOpportunityReviewer.__call__',return_value={'recommendation':'TRIAL_RECOMMENDED'}):
+            result=run_stage_b(self.root,limit=1)
+        self.assertEqual(result['processed'],0); self.assertTrue(result['failures'])
+        self.assertEqual(result['codex_invocations'],1)
+        self.assertEqual(list_opportunities(self.root)['items'],[])
+
+    def test_profile_change_rejects_before_model_and_projection_retry_reuses_interpretation(self):
+        from pti.opportunity_review import review_packet
+        original=self.packet['autonomous_opportunity']['profile_digest']
+        self.packet['autonomous_opportunity']['profile_digest']='0'*64
+        with patch('pti.opportunity_review.CodexOpportunityReviewer.__call__') as reviewer:
+            with self.assertRaises(ValueError): review_packet(self.root,self.packet)
+            reviewer.assert_not_called()
+        self.packet['autonomous_opportunity']['profile_digest']=original
+        with patch('pti.opportunity_review.CodexOpportunityReviewer.__call__',return_value=interpretation()) as reviewer:
+            with patch('pti.opportunity_review.record_opportunity',side_effect=RuntimeError('projection failed')):
+                with self.assertRaises(RuntimeError): review_packet(self.root,self.packet)
+            review_packet(self.root,self.packet)
+            self.assertEqual(reviewer.call_count,1)
+
+    def test_fast_and_stable_cadence_requests_challenger_search_not_retirement(self):
+        from pti.autonomous_intelligence import due, renewal_subjects, challenger_query
+        self.assertTrue(due('2026-09-26T00:00:00Z',7,'2026-10-05T00:00:00Z'))
+        self.assertFalse(due('2026-09-26T00:00:00Z',30,'2026-10-05T00:00:00Z'))
+        snap={'capabilities':{'capabilities':[{'capability_id':'PROJECT_ARCHITECTURE_VISUALIZATION',
+              'name':'Architecture','description':'Diagram workflow','implementations':[]}]},
+              'methods':[{'method_id':'method:test','name':'Context planning','description':'Planning workflow',
+                          'adoption_state':'ADOPTED'}]}
+        subjects=renewal_subjects(snap)
+        self.assertEqual({x['kind'] for x in subjects},{'CAPABILITY','METHOD'})
+        self.assertIn('architecture',challenger_query(subjects[0]).lower())
+
+    def test_cadence_and_fingerprint_skip_same_cycle_without_network_or_llm(self):
+        from pti.autonomous_intelligence import run_cycle
+        clock='2026-10-05T00:00:00Z'
+        with patch('pti.autonomous_intelligence.collect',return_value={'queued':0,'signals_seen':0,'requests':0,'failures':[]}) as collect:
+            first=run_cycle(self.root,limit=1,now=clock)
+            second=run_cycle(self.root,limit=1,now=clock)
+            self.assertEqual(first['loop_status'],'SUCCESS')
+            self.assertEqual(second['loop_status'],'IDLE')
+            self.assertEqual(collect.call_count,1)
+
+    def test_independent_facts_force_human_gate_and_low_delta_stays_in_quiet_history(self):
+        from pti.opportunity_review import review_packet
+        from pti.policy_facts import set_policy_facts
+        set_policy_facts(self.db,7,{'protected_data':'SENSITIVE'},'independent evidence')
+        with patch('pti.opportunity_review.CodexOpportunityReviewer.__call__',return_value=interpretation()):
+            result=review_packet(self.root,self.packet)
+        self.assertEqual(result['trial_policy']['action'],'HUMAN_REVIEW')
+        self.assertFalse(result['trial_policy']['automatic_execution'])
+        self.packet['autonomous_opportunity']['source_pin']='b'*40
+        output=interpretation(); output['material_delta']='LOW'; output['recommendation']='NO_ACTION'
+        with patch('pti.opportunity_review.CodexOpportunityReviewer.__call__',return_value=output):
+            review_packet(self.root,self.packet)
+        self.assertEqual(list_opportunities(self.root)['items'],[])
+        self.assertEqual(len(list_opportunities(self.root,20,include_no_action=True)['items']),1)
+
+    def test_real_radar_glue_fingerprints_skip_reenrichment_and_queries_use_watermarks(self):
+        from pti.autonomous_intelligence import collect
+        from pti.models import EnrichmentEvidence
+        client=SimpleNamespace(budget=SimpleNamespace(used=1))
+        client.enrich_repository=lambda *a,**k: EnrichmentEvidence('STANDARD',readme='Owned public evidence',
+                                                 latest_commit={'sha':'a'*40})
+        (self.root/'config/discovery.json').write_text(json.dumps({'query_groups':[{'domain':'AI_AGENT','queries':['agent']}]}))
+        checkpoint={}
+        radar=SimpleNamespace(decisions=[SimpleNamespace(candidate=SimpleNamespace(github_repository_id=7))],failures=[])
+        with (patch('pti.github_api.GitHubClient',return_value=client),
+              patch('pti.discovery.run_discovery',return_value=radar) as discovery,
+              patch('pti.autonomous_intelligence.renewal_subjects',return_value=[])):
+            first=collect(self.root,self.db,checkpoint,'2026-10-05T00:00:00Z','first')
+            second=collect(self.root,self.db,checkpoint,'2026-10-13T00:00:00Z','second')
+        self.assertEqual(first['queued'],1); self.assertEqual(second['queued'],0)
+        self.assertEqual(second['duplicate_signals'],1)
+        self.assertIn('pushed:>=2026-10-04',second['discovery_query'])
+
+    def test_reconciliation_does_not_slide_renewal_date_on_every_idle_run(self):
+        from pti.autonomous_intelligence import run_cycle
+        self.enqueue()
+        checkpoint={'last_collection':'2026-10-05T00:00:00Z','jobs':{'opportunity-test.json':{
+                    'subject':'subject','profile_digest':self.packet['autonomous_opportunity']['profile_digest']}}}
+        (self.root/'state/autonomous-intelligence.json').write_text(json.dumps(checkpoint))
+        with patch('pti.opportunity_review.CodexOpportunityReviewer.__call__',return_value=interpretation()):
+            run_cycle(self.root,now='2026-10-05T00:00:00Z')
+        run_cycle(self.root,now='2026-10-05T01:00:00Z')
+        state=json.loads((self.root/'state/autonomous-intelligence.json').read_text())
+        self.assertEqual(state['renewal_reviews']['subject']['at'],'2026-10-05T00:00:00Z')
+
+    def test_collection_exception_is_visible_and_retains_retry_backoff(self):
+        from pti.autonomous_intelligence import run_cycle
+        with patch('pti.autonomous_intelligence.collect',side_effect=RuntimeError('network failed')) as collect:
+            with self.assertRaises(RuntimeError):
+                run_cycle(self.root,now='2026-10-05T00:00:00Z')
+            failed=json.loads((self.root/'state/autonomous-loop/latest.json').read_text())
+            self.assertEqual(failed['loop_status'],'PARTIAL_FAILURE')
+            repeated=run_cycle(self.root,now='2026-10-05T01:00:00Z')
+            self.assertEqual(collect.call_count,1)
+            self.assertEqual(repeated['collection']['requests'],0)
+
+    def test_packet_reviewer_disables_tools_and_omits_github_credentials(self):
+        from pti.opportunity_review import CodexOpportunityReviewer
+        def execute(args,**kwargs):
+            self.assertIn('--ignore-user-config',args)
+            self.assertIn('shell_snapshot',args)
+            self.assertIn('shell_tool',args)
+            self.assertIn('web_search="disabled"',args)
+            self.assertNotIn('GITHUB_TOKEN',kwargs['env'])
+            self.assertNotIn('GH_TOKEN',kwargs['env'])
+            Path(args[args.index('--output-last-message')+1]).write_text(json.dumps(interpretation()),encoding='utf-8')
+            return SimpleNamespace(returncode=0,stderr='',stdout='{"type":"turn.completed","usage":{"input_tokens":1}}')
+        with patch.dict('os.environ',{'GH_TOKEN':'test-only','GITHUB_TOKEN':'test-only'}), patch('pti.opportunity_review.subprocess.run',side_effect=execute):
+            reviewer=CodexOpportunityReviewer(self.root)
+            self.assertEqual(reviewer(self.packet)['recommendation'],'TRIAL_RECOMMENDED')
+            self.assertEqual(reviewer.runner_evidence['tools_used'],0)
+
+    def test_tool_event_rejects_even_schema_valid_interpretation(self):
+        from pti.opportunity_review import CodexOpportunityReviewer
+        from pti.stage_b import ReviewFailure
+        def execute(args,**kwargs):
+            Path(args[args.index('--output-last-message')+1]).write_text(json.dumps(interpretation()),encoding='utf-8')
+            return SimpleNamespace(returncode=0,stderr='',stdout='{"type":"item.completed","item":{"type":"command_execution"}}')
+        with patch('pti.opportunity_review.subprocess.run',side_effect=execute):
+            with self.assertRaises(ReviewFailure):
+                CodexOpportunityReviewer(self.root)(self.packet)
+
+    def test_health_receipt_digest_detects_tampered_success(self):
+        from pti.autonomous_intelligence import run_cycle
+        from pti.health import health_report
+        with patch('pti.autonomous_intelligence.collect',return_value={'queued':0,'signals_seen':0,'requests':0,'failures':[]}):
+            run_cycle(self.root,now='2026-10-05T00:00:00Z')
+        path=self.root/'state/autonomous-loop/latest.json'
+        with patch('pti.health._task',return_value={'name':'task','last_result':'0'}):
+            self.assertEqual(health_report(self.root)['autonomous_intelligence']['status'],'SUCCESS')
+            receipt=json.loads(path.read_text()); receipt['opportunities_created']=10
+            path.write_text(json.dumps(receipt),encoding='utf-8')
+            report=health_report(self.root)
+            self.assertEqual(report['status'],'NOT_EVALUATED')
+            self.assertIn('AUTONOMOUS_LOOP_HEALTH_INVALID',report['issues'])
+
+    def test_same_second_lower_delta_review_supersedes_old_attention(self):
+        from pti.opportunity_review import review_packet
+        quiet=interpretation(); quiet['material_delta']='LOW'; quiet['recommendation']='NO_ACTION'
+        with patch('pti.opportunity_review.datetime') as clock, patch('pti.opportunity_review.CodexOpportunityReviewer.__call__',side_effect=[interpretation(),quiet]):
+            clock.now.side_effect=[datetime(2026,10,5,0,0,0,1,tzinfo=timezone.utc),
+                                   datetime(2026,10,5,0,0,0,2,tzinfo=timezone.utc)]
+            review_packet(self.root,self.packet)
+            self.packet['autonomous_opportunity']['source_pin']='b'*40
+            review_packet(self.root,self.packet)
+        self.assertEqual(list_opportunities(self.root)['items'],[])
+        history=list_opportunities(self.root,20,include_no_action=True)['items']
+        self.assertEqual(len(history),1)
+        self.assertTrue(history[0]['observed_at'].endswith('.000002Z'))
+
+    def test_cached_projection_replay_does_not_count_existing_observation_as_new(self):
+        from pti.opportunity_review import review_packet
+        with patch('pti.opportunity_review.CodexOpportunityReviewer.__call__',return_value=interpretation()) as reviewer:
+            first=review_packet(self.root,self.packet)
+            second=review_packet(self.root,self.packet)
+        self.assertTrue(first['observation_created'])
+        self.assertFalse(second['observation_created'])
+        self.assertFalse(second['model_invoked'])
+        self.assertEqual(reviewer.call_count,1)
+        self.assertEqual(len(list((self.root/'state/opportunities').glob('*.json'))),1)

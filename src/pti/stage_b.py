@@ -82,6 +82,7 @@ def run_stage_b(root: str | Path, limit: int = 5, repository: str | None = None)
     claimed = 0
     codex_invocations = 0
     activation_results: list[dict[str, Any]] = []
+    opportunity_results: list[dict[str, Any]] = []
     run_id = uuid.uuid4().hex[:12]
     started_at = utc_now()
     db = Database(state / "intelligence.db")
@@ -135,6 +136,18 @@ def run_stage_b(root: str | Path, limit: int = 5, repository: str | None = None)
                     if not review_schema.is_file():
                         review_schema = Path(__file__).parent / 'data/defaults/gap_chancellor_review.schema.json'
                 record_attempt(db, active_path.name, packet)
+                if packet.get('autonomous_opportunity'):
+                    from .opportunity_review import review_packet
+                    def count_opportunity_model():
+                        nonlocal codex_invocations
+                        codex_invocations += 1
+                    result = review_packet(root, packet, on_model=count_opportunity_model)
+                    opportunity_results.append(result)
+                    set_packet_state(db, active_path.name, 'PROJECTED', projection_complete=True)
+                    complete_packet(packet_path)
+                    set_packet_state(db, active_path.name, 'COMPLETE', projection_complete=True)
+                    processed += 1
+                    continue
                 decision, current = recorded_decision(db, active_path.name, packet)
                 if decision is None:
                     codex_invocations += 1
@@ -219,7 +232,8 @@ def run_stage_b(root: str | Path, limit: int = 5, repository: str | None = None)
         build_human_toolbox(root)
         return {"status": status, "run_id": run_id, "started_at": started_at, "completed_at": finished_at,
                 "claimed": claimed, "codex_invocations": codex_invocations, "processed": processed, "model": model or "CODEX_CONFIG_DEFAULT",
-                "failures": failures, "activation_results": activation_results}
+                "failures": failures, "activation_results": activation_results,
+                "opportunity_results":opportunity_results}
     except Exception:
         db.finish_stage_b_run(run_id, utc_now(), "CHANCELLOR_NOT_EVALUATED", claimed, codex_invocations,
                               processed, len(failures) + 1, not active_packets, False, 1)
