@@ -106,12 +106,32 @@ class Database:
                 no_pending INTEGER NOT NULL DEFAULT 0, already_active INTEGER NOT NULL DEFAULT 0,
                 exit_status INTEGER
             )""")
-            connection.execute("""CREATE TABLE IF NOT EXISTS stage_b_packet_state (
-                packet_name TEXT PRIMARY KEY, repository_id INTEGER NOT NULL, scan_run_id TEXT,
+            packet_state_ddl = """CREATE TABLE IF NOT EXISTS stage_b_packet_state (
+                packet_name TEXT PRIMARY KEY, repository_id INTEGER, scan_run_id TEXT,
                 attempt_count INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL,
                 last_error TEXT, next_attempt_at REAL NOT NULL DEFAULT 0,
                 projection_complete INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
-            )""")
+            )"""
+            connection.execute(packet_state_ddl)
+            columns = list(connection.execute('PRAGMA table_info(stage_b_packet_state)'))
+            if next(r for r in columns if r['name']=='repository_id')['notnull']:
+                # External signals have no repository. Preserve the existing ledger verbatim.
+                expected = ['packet_name','repository_id','scan_run_id','attempt_count','state',
+                            'last_error','next_attempt_at','projection_complete','updated_at']
+                if [r['name'] for r in columns] != expected:
+                    raise ValueError('UNKNOWN_STAGE_B_LEDGER_SCHEMA')
+                rows = [tuple(r) for r in connection.execute('SELECT * FROM stage_b_packet_state ORDER BY packet_name')]
+                objects = [r[0] for r in connection.execute("SELECT sql FROM sqlite_master WHERE tbl_name='stage_b_packet_state' AND type IN ('index','trigger') AND sql IS NOT NULL")]
+                connection.execute('SAVEPOINT external_signal_ledger')
+                connection.execute('ALTER TABLE stage_b_packet_state RENAME TO stage_b_packet_state_repo_v1')
+                connection.execute(packet_state_ddl)
+                connection.execute('INSERT INTO stage_b_packet_state SELECT * FROM stage_b_packet_state_repo_v1')
+                if [tuple(r) for r in connection.execute('SELECT * FROM stage_b_packet_state ORDER BY packet_name')] != rows:
+                    raise ValueError('STAGE_B_LEDGER_MIGRATION_INTEGRITY')
+                connection.execute('DROP TABLE stage_b_packet_state_repo_v1')
+                for sql in objects:
+                    connection.execute(sql)
+                connection.execute('RELEASE SAVEPOINT external_signal_ledger')
             connection.execute("""CREATE TABLE IF NOT EXISTS activation_records (
                 github_repository_id INTEGER PRIMARY KEY,
                 activation_tier TEXT NOT NULL,

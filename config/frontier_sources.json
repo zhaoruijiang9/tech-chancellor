@@ -1,0 +1,5 @@
+{
+  "collection_policy": "DAILY_PUBLIC_READ",
+  "provider": "CLAUDE_PLATFORM",
+  "lookback_days": 45
+}

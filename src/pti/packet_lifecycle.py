@@ -1,5 +1,6 @@
 import json
 import time
+import re
 from pathlib import Path
 
 
@@ -13,8 +14,12 @@ def _is_packet(path: Path) -> bool:
     if not isinstance(payload, dict):
         return False
     identity = payload.get("repository_identity")
+    external = payload.get('external_signal')
+    external_valid = (isinstance(external,dict) and set(external)=={'identity','evidence_digest'}
+                      and all(isinstance(v,str) and re.fullmatch('[0-9a-f]{64}',v) for v in external.values())
+                      and bool(payload.get('autonomous_opportunity')) and not identity)
     return (payload.get("status") in {"PENDING_CODEX_REVIEW", "FAILED_RETRYABLE"}
-            and isinstance(identity, dict) and identity.get("github_repository_id") is not None)
+            and (external_valid or isinstance(identity, dict) and identity.get("github_repository_id") is not None))
 
 
 def recover_stale_processing(root: str | Path, max_age_seconds: int = 900) -> list[Path]:

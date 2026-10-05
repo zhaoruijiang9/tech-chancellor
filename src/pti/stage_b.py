@@ -98,7 +98,7 @@ def run_stage_b(root: str | Path, limit: int = 5, repository: str | None = None)
         active_packets = list_active_pending_packets(pending_root)
         if repository is not None:
             active_packets = [path for path in active_packets if
-                              json.loads(path.read_text(encoding="utf-8"))["repository_identity"].get("canonical_owner_repo", "").lower() == repository.lower()]
+                              json.loads(path.read_text(encoding="utf-8")).get("repository_identity",{}).get("canonical_owner_repo", "").lower() == repository.lower()]
         db.start_stage_b_run(run_id, os.environ.get("PTI_TRIGGER", "scheduler"), started_at, len(active_packets))
         with db._connect() as connection:
             queue = {item['packet']: item for item in inventory(root, connection)}

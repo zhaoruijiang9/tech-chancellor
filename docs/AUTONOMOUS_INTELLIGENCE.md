@@ -69,10 +69,11 @@ supported contract and meaningful evaluator through the existing contained path.
 No credential, private host data, financial project or privileged service access
 is granted. Automatic execution, upgrade and retirement remain disabled.
 
-Automatic coverage is GitHub discovery and known GitHub sources. Existing cited
-MODEL/PLATFORM/RESEARCH/PAPER/PRODUCT/METHOD journal signals can inform renewal
-without fake repositories. Their intake remains explicit, not an autonomous
-vendor/research monitor. Expand coverage from observed important omissions.
+Automatic coverage is GitHub discovery/known sources and one fixed official
+model/platform release feed. [Frontier Signals](FRONTIER_SIGNALS.md) describes its
+bounded incremental intake, native source identity and evidence boundaries.
+Other cited MODEL/RESEARCH/PAPER/PRODUCT/METHOD journal signals can inform renewal;
+their intake remains explicit. This is not a universal vendor/research monitor.
 
 ## Runtime and observed case
 
@@ -82,6 +83,8 @@ immutable cycles and a latest pointer in `state/autonomous-loop/`.
 `health.autonomous_intelligence` reports the last observed cycle separately from
 scheduler, review failures and personal state. Old failures remain; an idle cycle
 is not fresh discovery evidence.
+The `frontier_collection` receipt and `health.autonomous_intelligence.frontier_source`
+separate non-repository intake from GitHub work. The shared model cap remains three.
 
 The first real cycle retrieved six bounded hits and automatically evaluated Ruflo
 as a quiet WATCH. Architecture renewal compared current Archify with Diagrams;

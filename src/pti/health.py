@@ -165,6 +165,8 @@ def health_report(root: str | Path) -> dict:
                           'opportunities_created':loop['opportunities_created'],
                           'renewals_created':loop['renewals_created'],'trials_run':loop['trials_run'],
                           'attention_items':len(loop['attention_items'])}
+            frontier=loop.get('frontier_collection',{})
+            autonomous['frontier_source']={k:frontier.get(k) for k in ('status','family','signals_seen','queued','requests')}
             if loop['loop_status']=='PARTIAL_FAILURE':
                 issues.append('AUTONOMOUS_LOOP_PARTIAL_FAILURE')
                 background_issues.append('AUTONOMOUS_LOOP_PARTIAL_FAILURE')

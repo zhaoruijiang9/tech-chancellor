@@ -284,6 +284,9 @@ def run_cycle(root, limit=3, now=None):
             if not collected['failures']:
                 checkpoint['last_collection'] = now
             _save(root,checkpoint_path,checkpoint)
+        from .frontier_signals import collect_frontier
+        frontier = collect_frontier(root,checkpoint,now,cycle)
+        _save(root,checkpoint_path,checkpoint)
         # Existing packet retry/backoff/terminal semantics remain authoritative.
         reviewed = run_stage_b(root,limit=max(1,min(int(limit),3)))
         results = reviewed.get('opportunity_results',[])
@@ -295,10 +298,10 @@ def run_cycle(root, limit=3, now=None):
                                                                              'signals_digest':job.get('signals_digest')}
                 job['accounted'] = True
         _save(root,checkpoint_path,checkpoint)
-        loop_status = ('PARTIAL_FAILURE' if collected['failures'] or runner_exit_code(reviewed) else
-                       'SUCCESS' if collected_now or results else 'IDLE')
+        loop_status = ('PARTIAL_FAILURE' if collected['failures'] or frontier['failures'] or runner_exit_code(reviewed) else
+                       'SUCCESS' if collected_now or results or frontier['status'] in {'SUCCESS','NOT_MODIFIED'} else 'IDLE')
         receipt = {'cycle_id':cycle,'started_at':now,'completed_at':utc_now(),'loop_status':loop_status,
-                   'collection':collected,'review':reviewed,
+                   'collection':collected,'frontier_collection':frontier,'review':reviewed,
                    'opportunities_created':sum(x['observation_created'] for x in results),
                    'renewals_created':sum(x['origin']=='RENEWAL' and x['observation_created'] for x in results),
                    'trials_run':0,'attention_items':[x for x in results if x['attention']],
@@ -308,6 +311,7 @@ def run_cycle(root, limit=3, now=None):
         _save(root,root/'state/autonomous-loop/latest.json',receipt)
         return {**reviewed,'status':'CHANCELLOR_NOT_EVALUATED' if loop_status=='PARTIAL_FAILURE' else reviewed['status'],
                 'cycle_id':cycle,'loop_status':loop_status,'collection':collected,
+                'frontier_collection':frontier,
                 'opportunities_created':receipt['opportunities_created'],'renewals_created':receipt['renewals_created'],
                 'trials_run':0,'attention_items':receipt['attention_items']}
     except Exception as error:

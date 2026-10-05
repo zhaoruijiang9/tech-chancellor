@@ -36,6 +36,8 @@ The [background intelligence loop](docs/AUTONOMOUS_INTELLIGENCE.md) now rotates
 bounded Radar queries, searches for due challengers, and writes formal reviewed
 opportunities automatically. Low-delta results stay quiet; trial execution still
 requires a reviewed fixed adapter and contract.
+The same pipeline also reads one [official model/platform release feed](docs/FRONTIER_SIGNALS.md)
+and compares native capability changes without inventing GitHub repositories.
 
 A **source** is where evidence comes from; an **implementation** is one way to deliver it; a **capability** is what you can do. One repository may provide several capabilities, and several repositories may implement the same capability. A bookmark is not proof of ownership or usefulness.
 

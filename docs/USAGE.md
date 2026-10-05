@@ -84,6 +84,11 @@ See [Autonomous Intelligence](AUTONOMOUS_INTELLIGENCE.md) for budgets, cadence,
 quiet attention and coverage limits. `health` includes the last observed loop;
 no-work success does not prove new signals were reviewed.
 
+`config/frontier_sources.json` controls the fixed official model/platform release
+feed. It runs through the same command and Stage-B budget, with no new scheduler.
+Set `collection_policy` to `OFF` to stop this provider. See [Frontier Signals](FRONTIER_SIGNALS.md)
+for source identity, streaming lookback, authority boundaries and remaining gaps.
+
 `python run.py stage-b OWNER/REPO --limit 1` reviews only an existing official packet; it needs Codex.
 
 For a known historical handoff problem, first run `python run.py repair-stranded-candidates OWNER/REPO`. Inspect the dry-run result; only then add `--apply` to resume that one identity. This is a maintenance tool, not a first-install step or a bulk rediscovery command.

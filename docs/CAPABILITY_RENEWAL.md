@@ -43,7 +43,9 @@ lost actual use or MODEL_NATIVE_SUBSUMPTION. Evidence prompts review rather than
 proving superiority. NEWER and POPULARITY alone do not trigger this signal rule.
 Methods and skills can be superseded by native model/platform capabilities; cite
 the changed capability and compare its actual workflow before advising retirement.
-No multi-vendor monitor or automatic native-capability detection is implemented.
+A [bounded official release intake](FRONTIER_SIGNALS.md) now supplies native
+model/platform signals to the same review path. No universal multi-vendor monitor
+or automatic proof of method obsolescence is implemented.
 
 Known-source fingerprints and state-sensitive monitoring continue to use the
 existing Keep Fresh queue. Changed commit/release evidence of deprecation,

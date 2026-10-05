@@ -123,7 +123,9 @@ Reuse source freshness fingerprints, state-sensitive cadence, delta review
 queue, pinned versions, evaluation and atomic promotion/rollback. Today the
 GitHub monitor detects known-source changes and queues review; AUTO_UPGRADE is
 still NO. General research/model monitoring and automatic regression/canary are
-not implemented. The desired low-risk update path is new fixed release ->
+not implemented; one [bounded official release feed](FRONTIER_SIGNALS.md) now
+supplies model/platform signals through the shared reviewer. The desired low-risk
+update path is new fixed release ->
 capability/risk delta -> bounded regression/canary -> promote or retain old pin.
 New permissions or high-risk changes require human review. Minor low-risk updates
 should not be permanently frozen merely because they are updates.

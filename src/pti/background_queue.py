@@ -20,7 +20,8 @@ def record_attempt(db, name, packet):
             (packet_name,repository_id,scan_run_id,attempt_count,state,updated_at)
             VALUES (?,?,?,1,'PROCESSING',?) ON CONFLICT(packet_name) DO UPDATE SET
             attempt_count=attempt_count+1,state='PROCESSING',updated_at=excluded.updated_at''',
-            (name, int(packet['repository_identity']['github_repository_id']), packet.get('scan_run_id'), utc_now()))
+            (name, None if packet.get('external_signal') else int(packet['repository_identity']['github_repository_id']),
+             packet.get('scan_run_id'), utc_now()))
 
 
 def set_packet_state(db, name, state, *, error=None, projection_complete=None):
@@ -59,16 +60,22 @@ def inventory(root, connection):
             packet = json.loads(path.read_text(encoding='utf-8'))
             if not isinstance(packet, dict):
                 raise ValueError('packet must be an object')
-            identity = packet.get('repository_identity', {})
-            repo = int(identity['github_repository_id'])
-            canonical_name = identity.get('canonical_owner_repo', '')
+            external = packet.get('external_signal')
+            if external:
+                from .frontier_signals import load_packet_signal
+                signal = load_packet_signal(Path(root),packet)
+                repo,canonical_name = None,signal['source']['name']
+            else:
+                identity = packet.get('repository_identity', {})
+                repo = int(identity['github_repository_id'])
+                canonical_name = identity.get('canonical_owner_repo', '')
             status = packet.get('status')
         except (OSError, ValueError, KeyError, TypeError):
             records.append({'packet': name, 'classification': 'ORPHANED_STATE', 'reason': 'INVALID_PACKET'})
             continue
         state = states.get(name, {})
         marker = path.with_name(name[:-5] + '.processed.json')
-        known = connection.execute('SELECT 1 FROM repositories WHERE github_repository_id=?', (repo,)).fetchone() if 'repositories' in tables else None
+        known = True if external else connection.execute('SELECT 1 FROM repositories WHERE github_repository_id=?', (repo,)).fetchone() if 'repositories' in tables else None
         if marker.exists() or state.get('state') == 'COMPLETE':
             classification = 'STALE_DUPLICATE'
         elif not known or (state and (state['repository_id'] != repo or state['scan_run_id'] != packet.get('scan_run_id'))):

@@ -67,6 +67,11 @@ class CodexOpportunityReviewer:
             'MODEL_NATIVE_SUBSUMPTION may prompt review only with supplied evidence. Preserve prior failed '
             'trial/compatibility costs; an unchanged failed challenger must not become TRIAL_RECOMMENDED. '
             'No invented vendor capability update, release date, primary implementation or measured gain. '
+            'For external MODEL/PLATFORM signals, official release announcements establish publisher claims '
+            'and stated availability, not independent benchmarks, safe operation or personal availability. '
+            'Keep research-author claims, independent benchmarks and community adoption distinct. '
+            'Native context/skills/agent features can request MODEL_NATIVE_SUBSUMPTION reassessment, '
+            'but do not retire a current method without local comparison and migration/rollback evidence. '
         )
         with tempfile.TemporaryDirectory(prefix='pti-opportunity-') as sandbox:
             output, contract = Path(sandbox)/'review.json', Path(sandbox)/'schema.json'
@@ -126,12 +131,19 @@ def review_packet(root, packet, on_model=None):
     snapshot = personal_snapshot(root)
     if origin['profile_digest'] != _digest(snapshot):
         raise ValueError('OPPORTUNITY_PROFILE_CHANGED_REQUEUE_REQUIRED')
-    repo = packet['repository_identity']
     from .storage import Database
     db = Database(root/'state/intelligence.db')
-    record = db.get_repository(int(repo['github_repository_id']))
-    if record is None or record.url.rstrip('/').lower() != repo['url'].rstrip('/').lower():
-        raise ValueError('OPPORTUNITY_SOURCE_IDENTITY_MISMATCH')
+    record = None
+    if packet.get('external_signal'):
+        from .frontier_signals import load_packet_signal
+        source = load_packet_signal(root,packet)['source']
+    else:
+        repo = packet['repository_identity']
+        record = db.get_repository(int(repo['github_repository_id']))
+        if record is None or record.url.rstrip('/').lower() != repo['url'].rstrip('/').lower():
+            raise ValueError('OPPORTUNITY_SOURCE_IDENTITY_MISMATCH')
+        source = {'type':'GITHUB','name':repo['canonical_owner_repo'],'url':repo['url'],
+                  'revision':origin['source_pin']}
     # Exact packet and profile bind replay; no inference from latest mutable decision.
     key = _digest(packet)
     cache = root/'state/opportunity-reviews'/(key+'.json')
@@ -156,8 +168,7 @@ def review_packet(root, packet, on_model=None):
             or review['renewal_decision'] not in {'KEEP_CURRENT','TRIAL_CHALLENGER','WATCH','NO_ACTION'}):
         raise ValueError('OPPORTUNITY_REVIEW_CONTRACT_REQUIRED')
     data = {k:v for k,v in review.items() if k not in {'renewal','material_delta','renewal_decision'}}
-    data.update(source={'type':'GITHUB','name':repo['canonical_owner_repo'],'url':repo['url'],
-                        'revision':origin['source_pin']},observed_at=observed_at,
+    data.update(source=source,observed_at=observed_at,
                 workflow=origin['workflow'],evidence=origin['evidence'],attention=attention_required(review))
     renewal = review['renewal']
     if origin.get('incumbent') and not renewal:
@@ -174,7 +185,7 @@ def review_packet(root, packet, on_model=None):
         data['renewal'] = renewal
     from .policy_facts import implementation_facts
     with db._connect() as c:
-        facts = implementation_facts(c,record.github_repository_id)
+        facts = implementation_facts(c,record.github_repository_id) if record else {'human_gate':False}
     if facts['human_gate']:
         data['risk'] = {**data['risk'],'tier':max(3,data['risk']['tier'])}
     _validate(data)
