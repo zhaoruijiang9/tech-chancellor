@@ -7,8 +7,8 @@ small, informative experiment when its actual permission surface can be containe
 Acquisition includes [proactive opportunities](PROACTIVE_INTELLIGENCE.md) as well
 as reactive needs. A confirmed Gap is not a product-wide entry or adoption gate.
 Community use, releases and research evidence inform value and review depth;
-they are neither zero information nor execution permission. The trial API below
-is the existing reactive adapter, not a restriction on opportunity discovery.
+they are neither zero information nor execution permission. Both sources share
+the trial API below, with origin-specific review and the same permission limits.
 
 ## Trial and activation
 
@@ -19,7 +19,9 @@ community use) supports focused review; an unfamiliar source needs expanded
 entrypoint review. Popularity never grants privileges or proves safety.
 
 `run_trial` reuses the qualified Docker/WSL backend for an explicitly requested,
-formally reviewed candidate of an open confirmed gap. A current activation
+formally reviewed candidate of an open confirmed gap, or a reviewed opportunity
+with `gap_id=None`. The latter binds the immutable opportunity digest, public
+repository identity, fixed pin, profile, contract and source snapshot. A current activation
 qualification of INCOMPLETE, LIMITED or REJECTED does not itself prohibit this
 different, narrower execution path. Independent high-risk reviews still gate it.
 The caller supplies reviewed public inputs and a bounded source package; this is
@@ -29,6 +31,12 @@ an internal one-shot API, not an unrestricted launcher or background service.
 fixed revision and hashed receipt. An identical receipt replays to the same row.
 Trial rows do not install, select, enqueue, promote, record use or close a gap.
 Library projections show the observation without advertising a runnable capability.
+
+Opportunity trials use an immutable local receipt journal rather than inserting a
+fake Gap or changing the historical Gap table. The opportunity read model exposes
+the newest receipt for the same source pin. Review and receipt APIs are internal,
+explicit one-shot operations; opportunity intake alone cannot execute a candidate.
+See [capability renewal](CAPABILITY_RENEWAL.md) for incumbent/challenger decisions.
 
 Only a useful real paired evaluation justifies further integration. Activation
 still needs a fixed reproducible implementation, acceptable provenance, a bounded

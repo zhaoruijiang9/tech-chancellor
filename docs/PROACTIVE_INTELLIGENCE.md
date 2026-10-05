@@ -18,8 +18,9 @@ flowchart LR
     Fresh --> Compare
 ```
 
-This is the product loop. Automated canary/update and a generic proactive trial
-handoff are next increments, not implemented behavior implied by the diagram.
+This is the product loop. Reviewed opportunities now share the existing one-shot
+trial backend with Gap candidates. Autonomous opportunity review, automated
+canary and unattended updates remain future work.
 
 ## Opportunity, without a fake gap
 
@@ -96,10 +97,22 @@ platform. Benchmark/trial success does not produce USED.
 Gap closure is not an adoption prerequisite. Existing non-Gap activation already
 supports reviewed fixed implementations with an explicit adapter and evaluator.
 Methods need actual workflow mechanism and verified use; do not register every
-prompt as AVAILABLE. The current one-shot `capability_trial.run_trial` remains a
-Gap-specific adapter: it requires an open reviewed gap candidate. This limits
-that adapter, not the product's acquisition model. A shared proactive handoff,
-without synthetic gaps or weakened permissions, is the next implementation step.
+prompt as AVAILABLE. The one-shot `capability_trial.run_trial` accepts either an
+open reviewed Gap candidate or `gap_id=None` with an exact reviewed opportunity
+digest. Both paths use the same admission policy, independent risk facts and
+Docker/WSL execution backend. Opportunity execution binds the public repository,
+fixed source revision, current profile, execution contract and owned source
+snapshot to the review. A changed profile or snapshot requires another review.
+
+Opportunity receipts are immutable, replayable observations in
+`state/opportunity-trials/`; existing Gap trial rows remain unchanged. Receipts
+attach to the same opportunity and source pin in the CLI and dashboard. A failed
+initialization is TRIAL_FAILED with benefit UNKNOWN, even when diagnostic capture
+and cleanup succeeded. No receipt makes a capability AVAILABLE or USED.
+
+[Capability renewal](CAPABILITY_RENEWAL.md) compares the current best known way
+with a challenger. Overlap does not imply zero value; migration, integration,
+maintenance and regression costs must enter the decision.
 
 ## Keep fresh and current limits
 
@@ -121,6 +134,11 @@ Personal details and raw observations remain local; clean installs are empty.
 
 The existing two code/document gaps, failed trials and retrieval studies remain
 reactive history. Their candidate-specific acquisition pauses do not freeze
-unrelated proactive technology discovery. The next bottleneck is a reliable
-opportunity review -> contained trial handoff and real workflow gain; more source
+unrelated proactive technology discovery. The 2026-10-05 LiteParse attempt
+exercised this handoff without a Gap, using three synthetic PDF inputs prepared
+for comparison with the existing PDF workflow. The fixed candidate failed native
+initialization on the qualified runtime; parsing and workflow benefit remain
+unmeasured. The decision is KEEP_CURRENT and WATCH, with no adoption. Personal
+receipts and detailed evidence remain local. The next candidate-specific blocker
+is a compatible contained runtime path worth its integration cost; more source
 connectors are justified only when observed source coverage misses matter.

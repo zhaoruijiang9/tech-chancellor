@@ -27,6 +27,11 @@ capabilities. The existing Radar supplies repository signals; cited research,
 model and method observations can also enter this workflow without fake repos or
 gaps. New source crawlers and automatic promotion are not implied.
 
+Reviewed opportunities can share the contained trial backend without a fake Gap.
+[Capability renewal](docs/CAPABILITY_RENEWAL.md) compares challengers against the
+current workflow, including overlapping tools and methods. Replacement remains
+evidence-backed advice; automatic upgrades and retirement are disabled.
+
 A **source** is where evidence comes from; an **implementation** is one way to deliver it; a **capability** is what you can do. One repository may provide several capabilities, and several repositories may implement the same capability. A bookmark is not proof of ownership or usefulness.
 
 ## Quick Start (Windows)

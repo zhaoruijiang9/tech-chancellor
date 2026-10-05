@@ -73,10 +73,12 @@ def classify_change(old: Fingerprint, new: Fingerprint, state: str) -> dict[str,
     ).lower()
     relevant_failed = state == "VALIDATION_FAILED" and any(term in text for term in BLOCKER_TERMS)
     relevant_method = state == "METHOD_SOURCE" and any(term in text for term in METHOD_TERMS)
-    queue_review = release_changed or (readme_changed and relevant_method) or relevant_failed
+    renewal_signal = any(term in text for term in ('deprecated', 'end of life', 'successor',
+                                                  'native capability', 'compatibility break'))
+    queue_review = release_changed or (readme_changed and relevant_method) or relevant_failed or renewal_signal
     if relevant_failed:
         outcome = "REVALIDATION_REQUIRED"
-    elif relevant_method:
+    elif relevant_method or renewal_signal:
         outcome = "REVIEW_UPDATED"
     elif queue_review:
         outcome = "REVIEW_STILL_VALID"

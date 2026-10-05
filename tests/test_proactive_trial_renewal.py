@@ -1,0 +1,160 @@
+import copy
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from pti.capability_trial import run_trial, record_trial
+from pti.models import RepositoryRecord
+from pti.opportunity_intelligence import record_opportunity, _digest
+from pti.secure_execution import SandboxRejected
+from pti.storage import Database
+from test_opportunity_intelligence import opportunity
+from test_risk_policy import contract
+
+
+class ProactiveTrialTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.db = Database(self.root/'state/intelligence.db')
+        self.db.initialize()
+        self.db.upsert_repository(RepositoryRecord(7, 'a/b', 'https://github.com/a/b'))
+        self.spec = contract()
+        data = opportunity()
+        data['source']['revision'] = self.spec.source_pin
+        self.op = record_opportunity(self.root, data)
+        self.review = {'fixed_provenance': True, 'entrypoint_reviewed': True,
+                       'lock_verified': True, 'maturity_evidence': ['official maintained package'],
+                       'opportunity_digest': self.op['evidence_digest'],
+                       'execution_contract_digest': _digest(self.spec.to_dict())}
+        self.source = self.root/'state/activation_work/12/source'
+        self.source.mkdir(parents=True)
+        self.review['source_snapshot_digest'] = _digest({})
+
+    def run_candidate(self, review=None, spec=None):
+        return run_trial(self.root, self.db, 7, None, spec or self.spec,
+                         review or self.review, self.source, '{}', 12)
+
+    def test_reviewed_opportunity_can_use_shared_backend_without_gap_or_business_writes(self):
+        before = Path(self.db.path).read_bytes()
+        with patch('pti.secure_execution.DockerWSL2Backend') as backend, patch('pti.tiered_execution.load_profile'):
+            backend.return_value.run.return_value = {'exit_code': 0, 'cleanup': 'CONTAINER_DESTROYED'}
+            admission, result = self.run_candidate()
+            self.assertTrue(admission['trial_eligible'])
+            backend.return_value.prepare.assert_called_once()
+            backend.return_value.run.assert_called_once()
+            self.assertEqual(result['trial_origin'], 'OPPORTUNITY')
+            self.assertEqual(result['opportunity_digest'], self.op['evidence_digest'])
+        self.assertEqual(Path(self.db.path).read_bytes(), before)
+
+    def test_pin_contract_source_and_stale_profile_are_checked_before_backend(self):
+        cases = [self.review | {'execution_contract_digest': '0'*64},
+                 self.review | {'source_snapshot_digest': '0'*64},
+                 self.review | {'opportunity_digest': '0'*64}]
+        with patch('pti.secure_execution.DockerWSL2Backend') as backend, patch('pti.tiered_execution.load_profile'):
+            for review in cases:
+                with self.assertRaises(ValueError): self.run_candidate(review=review)
+            with self.assertRaises(ValueError): self.run_candidate(spec=contract(source_pin='c'*40))
+            self.db.upsert_repository(RepositoryRecord(7, 'other/source', 'https://github.com/other/source'))
+            with self.assertRaises(ValueError): self.run_candidate()
+            self.db.upsert_repository(RepositoryRecord(7, 'a/b', 'https://github.com/a/b'))
+            with self.db._connect() as c:
+                c.execute("INSERT INTO methods(method_id,name) VALUES('changed','changed')")
+            with self.assertRaises(ValueError): self.run_candidate()
+            backend.assert_not_called()
+
+    def test_independent_high_risk_fact_cannot_be_downgraded_by_opportunity(self):
+        from pti.policy_facts import set_policy_facts
+        set_policy_facts(self.db, 7, {'protected_data': 'SENSITIVE'}, 'independent-review')
+        with patch('pti.secure_execution.DockerWSL2Backend') as backend, patch('pti.tiered_execution.load_profile'):
+            with self.assertRaises(SandboxRejected): self.run_candidate()
+            backend.return_value.prepare.assert_not_called()
+            backend.return_value.run.assert_not_called()
+
+    def test_receipt_is_append_only_and_replay_does_not_create_gap_available_or_used(self):
+        before = Path(self.db.path).read_bytes()
+        receipt = {'status':'SANDBOX_EVALUATED', 'outcome':'USEFUL_DELTA', 'candidate_execution':True,
+                   'cleanup':'CONTAINER_DESTROYED', 'filesystem_input_unchanged':True,
+                   'artifact_cleanup':'REMOVED', 'trial_origin':'OPPORTUNITY',
+                   'opportunity_digest':self.op['evidence_digest'], 'execution_contract':self.spec.to_dict(),
+                   'execution_contract_digest':_digest(self.spec.to_dict()),
+                   'comparison':{'incumbent':'existing PDF workflow', 'challenger':'a/b',
+                                 'decision':'COEXIST', 'net_value':'Useful supplementary path, not universal replacement',
+                                 'migration_cost':'Add one bounded adapter', 'rollback':'KEEP_INCUMBENT_UNCHANGED',
+                                 'evidence':'Same three public input digests, raw observed outputs'}}
+        (self.root/'receipt.json').write_text(json.dumps(receipt), encoding='utf-8')
+        a = record_trial(self.root, self.db, 7, None, self.spec.source_pin, 'receipt.json')
+        b = record_trial(self.root, self.db, 7, None, self.spec.source_pin, 'receipt.json')
+        self.assertEqual(a,b)
+        self.assertIsNone(a['gap_id'])
+        self.assertEqual(a['adoption_effect'], 'NONE')
+        self.assertEqual(a['usage_effect'], 'NONE')
+        self.assertEqual(Path(self.db.path).read_bytes(), before)
+        self.assertEqual(len(list((self.root/'state/opportunity-trials').glob('*.json'))),1)
+        from pti.opportunity_intelligence import list_opportunities
+        item = list_opportunities(self.root)['items'][0]
+        self.assertEqual(item['trial_observation']['comparison']['decision'], 'COEXIST')
+        newer = opportunity()
+        newer['source']['revision'] = 'c'*40
+        newer['observed_at'] = '2026-10-06T00:00:00Z'
+        record_opportunity(self.root,newer)
+        self.assertIsNone(list_opportunities(self.root)['items'][0]['trial_observation'])
+
+
+class RenewalTests(unittest.TestCase):
+    def test_failed_trial_cannot_justify_replacement_or_retirement(self):
+        from pti.capability_renewal import validate_comparison
+        data = {'incumbent':'Current', 'challenger':'New', 'decision':'REPLACE',
+                'net_value':'Unproven', 'migration_cost':'Unknown', 'rollback':'Keep old', 'evidence':'Failed'}
+        with self.assertRaises(ValueError): validate_comparison(data,'UNKNOWN')
+        with self.assertRaises(ValueError): validate_comparison(data,'USEFUL_DELTA','TRIAL_FAILED')
+        data['decision'] = 'RETIRE_RECOMMENDED'
+        with self.assertRaises(ValueError): validate_comparison(data,'UNKNOWN')
+        data['decision'] = 'KEEP_CURRENT'
+        validate_comparison(data,'UNKNOWN')
+
+    def test_overlap_can_request_improvement_trial_without_registering_fake_capability(self):
+        from pti.opportunity_intelligence import list_opportunities
+        with tempfile.TemporaryDirectory() as d:
+            data = opportunity()
+            data['renewal'] = {'incumbent':{'kind':'WORKFLOW', 'id':None, 'name':'Existing PDF workflow',
+                                           'evidence':'Bundled PDF toolchain currently callable'},
+                               'change':'IMPROVEMENT', 'dimensions':{'quality':'Compare exact text and position'},
+                               'migration_cost':'One optional wrapper', 'pace':'FAST',
+                               'signals':[{'kind':'COMPATIBILITY_DRIFT', 'evidence':'Observed native runtime mismatch'}]}
+            record_opportunity(Path(d), data)
+            item = list_opportunities(Path(d))['items'][0]
+            self.assertEqual(item['next_action'], 'TRIAL_RECOMMENDED')
+            self.assertEqual(item['renewal']['change'], 'IMPROVEMENT')
+            self.assertTrue(item['renewal_reassessment']['reassess'])
+            self.assertFalse(item['renewal_reassessment']['automatic_upgrade'])
+            data['renewal']['pace'] = []
+            with self.assertRaises(ValueError): record_opportunity(Path(d), data)
+
+    def test_freshness_requests_reassessment_not_obsolete_and_stable_age_is_not_failure(self):
+        from pti.capability_renewal import reassessment
+        now = '2026-10-05T00:00:00Z'
+        fast = reassessment('FAST', '2025-10-01T00:00:00Z', [], now)
+        stable = reassessment('STABLE', '2020-10-01T00:00:00Z', [], now)
+        self.assertTrue(fast['reassess'])
+        self.assertFalse(stable['reassess'])
+        self.assertFalse(fast['obsolete'])
+        native = reassessment('STABLE', None, [{'kind':'MODEL_NATIVE_SUBSUMPTION',
+                              'evidence':'Official platform release plus current workflow comparison'}], now)
+        self.assertTrue(native['reassess'])
+        self.assertFalse(native['obsolete'])
+
+    def test_deprecation_commit_queues_existing_keep_fresh_review(self):
+        from pti.upstream_intelligence import Fingerprint, classify_change
+        old = Fingerprint('a'*40, 'v1', None, 'same', None, None)
+        new = Fingerprint('b'*40, 'v1', None, 'same', None, None,
+                          commit_message='Deprecated in favor of successor implementation')
+        result = classify_change(old,new,'USED')
+        self.assertTrue(result['queue_review'])
+
+
+if __name__ == '__main__':
+    unittest.main()

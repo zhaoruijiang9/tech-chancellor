@@ -4,7 +4,7 @@ import json
 import re
 import sqlite3
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -70,7 +70,8 @@ def _public_url(value):
 
 
 def _validate(data):
-    if not isinstance(data, dict) or set(data) != OPPORTUNITY_FIELDS:
+    if (not isinstance(data, dict) or not OPPORTUNITY_FIELDS <= set(data)
+            or set(data) - OPPORTUNITY_FIELDS - {'renewal'}):
         raise ValueError('OPPORTUNITY_FIELDS_REQUIRED')
     if any(not _text(data[key]) for key in ('observed_at', 'workflow', 'what_is_new',
             'why_people_care', 'what_it_enables', 'try_cost', 'trial_plan')):
@@ -107,6 +108,9 @@ def _validate(data):
         raise ValueError('SOURCE_CITED_EVIDENCE_REQUIRED')
     if len(json.dumps(data, ensure_ascii=False).encode()) > 50000:
         raise ValueError('OPPORTUNITY_INTAKE_TOO_LARGE')
+    if 'renewal' in data:
+        from .capability_renewal import validate_renewal
+        validate_renewal(data['renewal'])
 
 
 def record_opportunity(root, data):
@@ -115,6 +119,9 @@ def record_opportunity(root, data):
     source = data['source']
     path = _directory(root)
     snapshot = personal_snapshot(root)
+    if 'renewal' in data:
+        from .capability_renewal import incumbent_view
+        incumbent_view(snapshot, data['renewal']['incumbent'])
     parts = urlsplit(source['url'])
     identity = parts.netloc.lower() + parts.path.rstrip('/') + ('?' + parts.query if parts.query else '')
     if parts.hostname.lower() == 'github.com':
@@ -153,7 +160,7 @@ def list_opportunities(root, limit=3, include_no_action=False):
             value = json.loads(file.read_text(encoding='utf-8'))
             if not isinstance(value, dict):
                 raise ValueError('OPPORTUNITY_RECORD_OBJECT_REQUIRED')
-            _validate({key: value[key] for key in OPPORTUNITY_FIELDS})
+            _validate({key: value[key] for key in OPPORTUNITY_FIELDS | ({'renewal'} if 'renewal' in value else set())})
             if (not isinstance(value.get('opportunity_id'), str)
                     or not re.fullmatch(r'opportunity:[0-9a-f]{24}', value['opportunity_id'])
                     or not isinstance(value.get('profile_digest'), str)
@@ -176,14 +183,46 @@ def list_opportunities(root, limit=3, include_no_action=False):
         except (ValueError, KeyError, OSError) as error:
             errors.append({'file': file.name, 'reason': str(error)})
     rows = []
+    from .capability_trial import opportunity_trial_history
+    trials = opportunity_trial_history(root)
+    errors.extend(trials['errors'])
     for item in latest.values():
         if item['recommendation'] == 'NO_ACTION' and not include_no_action:
             continue
         stale = item['profile_digest'] != current
         action = ('RECOMPARE' if stale else 'HUMAN_REVIEW' if item['risk']['tier'] >= 3
                   and item['recommendation'] == 'TRIAL_RECOMMENDED' else item['recommendation'])
-        rows.append({**item, 'comparison_stale': stale, 'next_action': action})
+        observation = next((t for t in trials['items'] if t.get('opportunity_id') == item['opportunity_id']
+                            and t.get('source_pin') == item['source']['revision']), None)
+        renewal_review = None
+        if 'renewal' in item:
+            from .capability_renewal import reassessment
+            renewal = item['renewal']
+            renewal_review = reassessment(renewal.get('pace'), item['observed_at'],
+                                          renewal['signals'], datetime.now(timezone.utc).isoformat())
+        rows.append({**item, 'comparison_stale': stale, 'next_action': action,
+                     'trial_observation':observation, 'renewal_reassessment':renewal_review})
     rows.sort(key=lambda item: (item['next_action'] != 'TRIAL_RECOMMENDED',
                                item['recommendation'] == 'NO_ACTION', item['opportunity_id']))
     return {'status': 'PARTIAL' if errors else 'OK', 'items': rows[:max(0, min(int(limit), 20))],
             'errors': errors, 'opportunity_count': len(latest)}
+
+
+def load_opportunity(root, digest):
+    """Load an exact immutable reviewed observation, including historical versions."""
+    if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
+        raise ValueError('EXACT_OPPORTUNITY_DIGEST_REQUIRED')
+    path = _directory(root) / (digest + '.json')
+    if check_target(root, path) != path or not path.is_file() or path.stat().st_size > 200000:
+        raise ValueError('OPPORTUNITY_EVIDENCE_UNAVAILABLE')
+    value = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(value, dict):
+        raise ValueError('OPPORTUNITY_RECORD_OBJECT_REQUIRED')
+    _validate({k: value[k] for k in OPPORTUNITY_FIELDS | ({'renewal'} if 'renewal' in value else set())})
+    if (value.get('evidence_digest') != digest
+            or _digest({k:v for k,v in value.items() if k != 'evidence_digest'}) != digest
+            or _digest(value.get('personal_snapshot')) != value.get('profile_digest')
+            or value.get('runnable') is not False or value.get('gap_id') is not None
+            or value.get('adoption_effect') != 'NONE' or value.get('usage_effect') != 'NONE'):
+        raise ValueError('OPPORTUNITY_EVIDENCE_INTEGRITY_REQUIRED')
+    return value
