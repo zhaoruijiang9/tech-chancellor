@@ -12,6 +12,29 @@ broker actions, persistent services, admin and host access retain their gates.
 The actual entrypoint and execution contract decide the scope. A component trial
 does not qualify an entire trading framework.
 
+## Prepare an ordinary runtime, then execute
+
+The user authorizes ordinary development runtimes and official base images.
+This permits project/container preparation, not credentials, account access,
+admin changes, protected roots or Docker socket mounts.
+
+```powershell
+python run.py prepare-runtime python
+```
+
+The small Python helper resolves the official `python:3.11-slim-bookworm` image
+to a Linux/amd64 digest, pulls that digest and tests Python 3.11+ through the
+existing offline, nonroot, read-only-input executor. It records the local pin in
+`state/python-runtime.local.json`; use that exact image in a Python execution
+contract. A verified cached image is reused. An evicted image is restored at the
+same digest before candidate execution. No Python packages are installed by the
+helper. Existing Node qualification remains unchanged.
+
+Runtime download/probe failures are `RUNTIME_UNAVAILABLE`, with the existing
+bounded retry behavior. They do not record candidate failure, revoke availability
+or demand a new review approval. Invalid local receipts and mismatched image pins
+remain execution rejections. Candidate exit/results retain their existing meaning.
+
 ## Watches have an end
 
 The ignored `state/capability-flow.local.json` contains optional notes keyed by

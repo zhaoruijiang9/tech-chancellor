@@ -102,25 +102,31 @@ class ActivationWorkerTests(unittest.TestCase):
             self.assertEqual(provider.fetches, 1)
             self.assertEqual(db.list_activation_queue()[0]["status"], "SUCCEEDED")
 
-    def test_network_failure_is_retryable_and_keeps_same_job(self):
+    def test_preparation_failure_is_retryable_and_keeps_same_job(self):
+        from pti.common_runtime import RuntimeUnavailable
         class FlakyProvider(FakeProvider):
             def pin(self, owner_repo):
                 self.pins += 1
                 if self.pins == 1:
-                    raise OSError("temporary network error")
+                    raise preparation_error
                 return "a" * 40
 
         readme = "- [pdf](https://github.com/one/pdf-skill)\n- [pptx](https://github.com/two/slide-skill)\n- [xlsx](https://github.com/three/sheet-skill)"
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            db, _ = self.setup_candidate(root)
-            provider = FlakyProvider(archive_with_readme(readme))
-            self.assertEqual(run_activation_worker(root, db, provider=provider)[0]["status"], "RETRYABLE")
-            existing_id = db.list_activation_queue()[0]["id"]
-            self.assertEqual(db.enqueue_activation(7, "TIER_1_DECLARATIVE_SKILL", "QUARANTINED", "duplicate"), existing_id)
-            self.assertEqual(run_activation_worker(root, db, provider=provider)[0]["status"], "SUCCEEDED")
-            self.assertEqual(len(db.list_activation_queue()), 1)
-            self.assertEqual(db.list_activation_queue()[0]["attempt_count"], 2)
+        for preparation_error in (OSError('temporary network error'), RuntimeUnavailable('RUNTIME_UNAVAILABLE:pull')):
+            with self.subTest(error=type(preparation_error).__name__), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                db, _ = self.setup_candidate(root)
+                provider = FlakyProvider(archive_with_readme(readme))
+                result = run_activation_worker(root, db, provider=provider)[0]
+                self.assertEqual(result['status'], 'RETRYABLE')
+                self.assertEqual(db.get_activation(7)['activation_state'], 'QUARANTINE_READY')
+                if isinstance(preparation_error, RuntimeUnavailable):
+                    self.assertFalse(result['candidate_execution'])
+                existing_id = db.list_activation_queue()[0]["id"]
+                self.assertEqual(db.enqueue_activation(7, "TIER_1_DECLARATIVE_SKILL", "QUARANTINED", "duplicate"), existing_id)
+                self.assertEqual(run_activation_worker(root, db, provider=provider)[0]["status"], "SUCCEEDED")
+                self.assertEqual(len(db.list_activation_queue()), 1)
+                self.assertEqual(db.list_activation_queue()[0]["attempt_count"], 2)
 
     def test_only_explicit_real_use_projects_used(self):
         readme = "- [pdf](https://github.com/one/pdf-skill)\n- [pptx](https://github.com/two/slide-skill)\n- [xlsx](https://github.com/three/sheet-skill)"

@@ -26,7 +26,7 @@ from pti import __version__
 def main(project_root: Path | None = None) -> int:
     parser = argparse.ArgumentParser(description="TechChancellor local technical intelligence")
     parser.add_argument("--version", action="version", version=__version__)
-    parser.add_argument("action", nargs="?", choices=["extract-code", "method-use", "autonomous-cycle", "opportunities", "opportunity-record", "personal-profile", "gap-detect", "gap-list", "gap-observe", "gap-confirm", "gap-intent", "gap-discover", "gap-select", "gap-activate", "init", "scan", "stage-b", "repair-stranded-candidates", "activation-run", "activation-status", "activation-search", "activation-readiness", "risk-readiness", "feedback", "pending-count", "health", "build-library", "my-capabilities", "search-capabilities", "dashboard", "install-shortcut", "migrate-capabilities", "check-upstream", "review-upstream", "review-delta"], default="scan")
+    parser.add_argument("action", nargs="?", choices=["prepare-runtime", "extract-code", "method-use", "autonomous-cycle", "opportunities", "opportunity-record", "personal-profile", "gap-detect", "gap-list", "gap-observe", "gap-confirm", "gap-intent", "gap-discover", "gap-select", "gap-activate", "init", "scan", "stage-b", "repair-stranded-candidates", "activation-run", "activation-status", "activation-search", "activation-readiness", "risk-readiness", "feedback", "pending-count", "health", "build-library", "my-capabilities", "search-capabilities", "dashboard", "install-shortcut", "migrate-capabilities", "check-upstream", "review-upstream", "review-delta"], default="scan")
     parser.add_argument("repo", nargs="?")
     parser.add_argument("label", nargs="?")
     parser.add_argument("note", nargs="?", default="")
@@ -60,6 +60,13 @@ def main(project_root: Path | None = None) -> int:
     guard = validate_output_root(root)
     if not guard.allowed:
         parser.error(guard.reason)
+    if args.action == 'prepare-runtime':
+        from pti.common_runtime import prepare_python
+        if args.repo != 'python':
+            parser.error('prepare-runtime currently supports python')
+        runtime = prepare_python(root)
+        print(json.dumps({key: runtime[key] for key in ('status', 'image', 'python')}, indent=2))
+        return 0
     if args.action == 'extract-code':
         from pti.execution_adapter import extract_code
         if not args.repo or not args.evidence_file:

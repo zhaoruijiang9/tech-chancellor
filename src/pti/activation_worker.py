@@ -21,6 +21,7 @@ from .tiered_execution import load_profile
 from .capability_intelligence import project_activation_state, revoke_activation_availability
 from .quarantine import quarantine_public_repo_archive
 from .runtime_lock import CrashSafeLock, LockState
+from .common_runtime import RuntimeUnavailable
 from .static_analysis import analyze_tree
 
 MAX_ARCHIVE_BYTES = 12 * 1024 * 1024
@@ -557,6 +558,12 @@ def run_activation_worker(root: str | Path, db, *, provider=None, limit: int = 3
                 continue
             try:
                 results.append(_advance(root, db, claimed, provider))
+            except RuntimeUnavailable as error:
+                reason = str(error)[:200]
+                status = 'FAILED_TERMINAL' if claimed['attempt_count'] >= 3 else 'RETRYABLE'
+                db.complete_activation(job['id'], status, reason)
+                results.append({'repository_id': job['repository_id'], 'status': status,
+                                'reason': reason, 'candidate_execution': False})
             except (HumanGate, SandboxRejected) as error:
                 reason = str(error)
                 db.complete_activation(job["id"], "BLOCKED_HUMAN", reason)

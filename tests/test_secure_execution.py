@@ -3,7 +3,7 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from pti.secure_execution import (ExecutionContract, SandboxRejected, DockerWSL2Backend,
                                   secure_execution_status, REQUIRED_CHECKS, register_verified_backend)
@@ -71,6 +71,38 @@ class SecureExecutionTests(unittest.TestCase):
         self.assertFalse({'GH_TOKEN', 'OPENAI_API_KEY', 'SSH_AUTH_SOCK'} & env.keys())
         self.assertEqual(env['DOCKER_CONFIG'], str(Path('isolated-config')))
         self.assertNotEqual(env['PATH'], 'unsafe')
+
+    def test_python_runtime_reuses_verified_pin_and_retries_preparation_without_candidate_execution(self):
+        from pti.common_runtime import PYTHON_TAG, RuntimeUnavailable, prepare_python, registered_python
+        image = 'python@sha256:' + 'c' * 64
+        observed = {'version': '3.11.17', 'uid': 65534, 'network': 'NONE'}
+        receipt = {'status': 'READY', 'official_tag': PYTHON_TAG, 'image': image, 'python': observed,
+                   'backend': 'synthetic-backend', 'verification': {'sandbox_image': image, 'exit_code': 0,
+                       'cleanup': 'CONTAINER_DESTROYED', 'filesystem_input_unchanged': True,
+                       'outputs': {'runtime.json': json.dumps(observed)}}}
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / 'state').mkdir()
+            path = root / 'state/python-runtime.local.json'
+            path.write_text(json.dumps(receipt), encoding='utf-8')
+            backend = Mock(proof={'backend': 'synthetic-backend'})
+            backend._call.return_value = (0, '', '')
+            self.assertEqual(prepare_python(root, backend), receipt)
+            backend._call.assert_called_once_with('image', 'inspect', image, check=False)
+            backend.run.assert_not_called()
+
+            backend._call.reset_mock()
+            backend._call.side_effect = [(1, '', 'missing'), SandboxRejected('registry unavailable')]
+            with self.assertRaisesRegex(RuntimeUnavailable, 'RUNTIME_UNAVAILABLE'):
+                prepare_python(root, backend)
+            self.assertEqual(backend._call.call_args.args, ('pull', image))
+            backend.run.assert_not_called()
+            self.assertEqual(json.loads(path.read_text()), receipt)
+
+            receipt['verification']['sandbox_image'] = IMAGE
+            path.write_text(json.dumps(receipt), encoding='utf-8')
+            with self.assertRaisesRegex(SandboxRejected, 'PYTHON_RUNTIME_RECEIPT_INVALID'):
+                registered_python(root, backend.proof)
 
     def test_profile_has_only_readonly_inputs_and_bounded_tmpfs_output(self):
         backend = object.__new__(DockerWSL2Backend)

@@ -356,9 +356,13 @@ class DockerWSL2Backend:
         created = False
         started = time.monotonic()
         try:
-            self.health()
             if spec.sandbox_image not in self.config['approved_images']:
-                raise SandboxRejected('IMAGE_NOT_APPROVED')
+                from .common_runtime import prepare_python, registered_python
+                runtime = registered_python(self.root, self.proof) if spec.runtime_type == 'PYTHON' else None
+                if runtime is None or spec.sandbox_image != runtime['image']:
+                    raise SandboxRejected('IMAGE_NOT_APPROVED')
+                prepare_python(self.root, self)
+            self.health()
             created = True
             self._call(*self.create_arguments(spec, name, source, inputs))
             _, raw, _ = self._call('inspect', name)
