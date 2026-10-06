@@ -14,53 +14,71 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 from pti.secure_execution import DockerWSL2Backend, ExecutionContract, ENDPOINT, _tree_hashes
-from pti.tradingagents_budget import load_deepseek_key, historical_rows
+from pti.tradingagents_budget import load_deepseek_key, historical_rows, MAX_REQUESTS, HARD_USD
 
-SCOPE = ROOT / 'state/tradingagents-deepseek-v1'
-SOURCE = ROOT / 'state/activation_work/96100601/source'
+SCOPE = ROOT / 'state/tradingagents-deepseek-v2'
+SOURCE = ROOT / 'state/activation_work/96100602/source'
+TRIAL_SECONDS = 1200
 
 
-def main(dry=False, resume=False):
+def main(dry=False, resume=False, repair_input=False):
     # No credential is read for setup/build or offline smoke checks.
     receipt = None
-    if resume:
-        previous = json.loads((SCOPE / 'trial-result.json').read_text())
-        if (dry or previous.get('reason') != 'UnicodeEncodeError'
-                or previous.get('status') != 'PROVIDER_OR_BUDGET_STOP'
-                or not (SCOPE / 'started.json').exists() or (SCOPE / 'resume-started.json').exists()):
-            raise ValueError('ONLY_CONFIRMED_ENCODING_FAILURE_MAY_RESUME')
-        receipt = json.loads((SCOPE / 'budget-receipt.json').read_text())
+    if repair_input:
+        previous = json.loads((SCOPE / 'trial-result.json').read_text(encoding='utf-8'))
+        if (dry or resume or previous.get('status') != 'WORKFLOW_COMPLETED'
+                or not (SCOPE / 'started.json').exists() or (SCOPE / 'input-repair-started.json').exists()):
+            raise ValueError('ONLY_ONE_DOCUMENTED_INPUT_REPAIR_ALLOWED')
+        receipt = json.loads((SCOPE / 'budget-receipt.json').read_text(encoding='utf-8'))
         from pti.tradingagents_budget import TrialBudget
         TrialBudget().restore(receipt)
-        shutil.copyfile(SCOPE / 'trial-result.json', SCOPE / 'encoding-failure.json')
-        shutil.copyfile(SCOPE / 'baseline.json', SOURCE / 'baseline.json')
+        for name in ['trial-result.json','baseline.json','input-facts.json','candidate-stderr.txt']:
+            shutil.copyfile(SCOPE / name, SCOPE / ('first-complete-' + name))
+        if not (SCOPE / 'first-complete-candidate.py').is_file():
+            raise ValueError('PRESERVE_ORIGINAL_CALLER_BEFORE_INPUT_REPAIR')
+    elif resume:
+        previous = json.loads((SCOPE / 'trial-result.json').read_text(encoding='utf-8'))
+        if (dry or previous.get('status') != 'ENVIRONMENT_OR_SDK_FAILURE'
+                or not (SCOPE / 'started.json').exists() or (SCOPE / 'resume-started.json').exists()):
+            raise ValueError('ONLY_ONE_DIAGNOSED_CALLER_FAILURE_MAY_RESUME')
+        receipt = json.loads((SCOPE / 'budget-receipt.json').read_text(encoding='utf-8'))
+        from pti.tradingagents_budget import TrialBudget
+        TrialBudget().restore(receipt)
+        shutil.copyfile(SCOPE / 'trial-result.json', SCOPE / 'caller-failure.json')
+        if (SCOPE / 'baseline.json').exists():
+            shutil.copyfile(SCOPE / 'baseline.json', SOURCE / 'baseline.json')
     elif (SCOPE / 'started.json').exists() and not dry:
         raise ValueError('ONE_AUTHORIZED_TRIAL_ALREADY_STARTED')
     backend = DockerWSL2Backend(ROOT)
     backend.health()
-    code, raw, _ = backend._call('image', 'inspect', 'pti-tradingagents-trial:96100601')
+    pinned_image = json.loads((SCOPE / 'runtime.json').read_text(encoding='utf-8'))['image_id']
+    code, raw, _ = backend._call('image', 'inspect', pinned_image)
     image = json.loads(raw)[0]['Id']
-    if not image.startswith('sha256:') or len(image) != 71:
+    if image != pinned_image or not image.startswith('sha256:') or len(image) != 71:
         raise ValueError('FIXED_LOCAL_IMAGE_ID_REQUIRED')
     (SOURCE / 'pti_tradingagents_budget.py').write_bytes((ROOT / 'src/pti/tradingagents_budget.py').read_bytes())
     (SOURCE / 'trial.py').write_bytes((ROOT / 'scripts/tradingagents_candidate.py').read_bytes())
     historical_rows(SOURCE / 'historical.csv')
     hashes = _tree_hashes(SOURCE)
     spec = ExecutionContract.from_dict({'sandbox_backend': 'DOCKER_WSL2_LINUX',
-        'sandbox_image': json.loads((ROOT / 'state/python-runtime.local.json').read_text())['image'],
+        'sandbox_image': json.loads((ROOT / 'state/python-runtime.local.json').read_text(encoding='utf-8'))['image'],
         'source_pin': '1394a3f72aa4393e1a98f51b382434c4b4c2d972', 'runtime_type': 'PYTHON',
         'command': ['python3', '/candidate/trial.py'], 'expected_outputs': ['trial.json'],
         'timeout_seconds': 120, 'memory_mb': 1024, 'cpus': 2, 'pids_limit': 128})
-    workspace = backend.prepare(spec, SOURCE, '{}', 96100601)
+    workspace = backend.prepare(spec, SOURCE, '{}', 96100602)
     name = 'pti-ta-' + uuid.uuid4().hex
     args = backend.create_arguments(spec, name, workspace / 'source', workspace / 'input')
     # Only this owned trial uses the dependency image. Its immutable local ID
     # is recorded; no persistent executor allowlist or qualification is changed.
     args[-3] = image
+    # This API-mediated experiment has its own bounded wall-clock lifetime;
+    # common offline command limits and persistent executor policy stay intact.
+    args[-1] = f'exec sleep {TRIAL_SECONDS + 30}'
     provider = candidate = None
     provider_packets = queue.Queue()
     result = {'image_id': image, 'source_pin': spec.source_pin, 'candidate_key': False,
-              'network': 'NONE', 'host_writable_mounts': 0, 'status': 'UNKNOWN', 'source_hashes': hashes}
+              'network': 'NONE', 'host_writable_mounts': 0, 'status': 'UNKNOWN', 'source_hashes': hashes,
+              'wall_time_limit_seconds': TRIAL_SECONDS}
     created = False
     started = time.monotonic()
     with tempfile.TemporaryFile() as candidate_errors:
@@ -101,8 +119,9 @@ def main(dry=False, resume=False):
                     ack = provider_packets.get(timeout=5)
                     if ack.get('type') != 'resumed' or ack['budget'] != receipt:
                         raise ValueError('PAID_ALLOWANCE_NOT_RESTORED')
-                (SCOPE / ('resume-started.json' if resume else 'started.json')).write_text(json.dumps({'source_pin': spec.source_pin,
-                    'approved_calls': 16, 'approved_usd': '0.25', 'started_utc': __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()}))
+                marker = 'input-repair-started.json' if repair_input else 'resume-started.json' if resume else 'started.json'
+                (SCOPE / marker).write_text(json.dumps({'source_pin': spec.source_pin,
+                    'approved_calls': MAX_REQUESTS, 'approved_usd': str(HARD_USD), 'started_utc': __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()}))
             command = [str(backend.executable), '--host', ENDPOINT, 'exec', '-i', '--user', '65534:65534', name,
                 '/usr/bin/env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'HOME=/tmp', 'LANG=C.UTF-8',
                 'PYTHONDONTWRITEBYTECODE=1', 'python3', '/candidate/trial.py'] + (['--dry'] if dry else []) + (['--resume'] if resume else [])
@@ -112,7 +131,7 @@ def main(dry=False, resume=False):
 
             def reader():
                 for line in candidate.stdout:
-                    if len(line.encode()) > 262144:
+                    if len(line.encode()) > 2_097_152:
                         packets.put({'type': 'failure', 'reason': 'PROTOCOL_OUTPUT_LIMIT'})
                         break
                     try:
@@ -122,7 +141,7 @@ def main(dry=False, resume=False):
                 packets.put({'type': 'eof'})
 
             threading.Thread(target=reader, daemon=True).start()
-            deadline = time.monotonic() + 120
+            deadline = time.monotonic() + TRIAL_SECONDS
             ledger = receipt or {}
             while time.monotonic() < deadline:
                 try:
@@ -137,7 +156,7 @@ def main(dry=False, resume=False):
                     try:
                         reply = provider_packets.get(timeout=max(0.01, deadline - time.monotonic()))
                     except queue.Empty:
-                        result.update(status='TRIAL_TIMEOUT', reason='120_SECOND_BOUND')
+                        result.update(status='TRIAL_TIMEOUT', reason='EXPERIMENT_WALL_TIME_BOUND')
                         break
                     if reply['type'] == 'reserved':
                         ledger = reply['budget']
@@ -147,7 +166,7 @@ def main(dry=False, resume=False):
                         try:
                             reply = provider_packets.get(timeout=max(0.01, deadline - time.monotonic()))
                         except queue.Empty:
-                            result.update(status='TRIAL_TIMEOUT', reason='120_SECOND_BOUND')
+                            result.update(status='TRIAL_TIMEOUT', reason='EXPERIMENT_WALL_TIME_BOUND')
                             break
                     if reply['type'] not in {'response', 'error'}:
                         raise ValueError('PROVIDER_CHILD_FAILED')
@@ -156,17 +175,19 @@ def main(dry=False, resume=False):
                     trace_name = ('request-' + str(ledger['requests']) if reply['type'] == 'response'
                                   else 'blocked-request-' + str(ledger['requests'] + 1))
                     (SCOPE / (trace_name + '.json')).write_text(
-                        json.dumps({'request': packet['body'], 'reply': reply}, ensure_ascii=False, indent=2), encoding='utf-8')
+                        json.dumps({'phase': packet.get('phase'), 'request': packet['body'], 'reply': reply}, ensure_ascii=False, indent=2), encoding='utf-8')
                     (SCOPE / 'budget-receipt.json').write_text(json.dumps(ledger, indent=2), encoding='utf-8')
                     # Only model content and sanitized usage come back; no headers/key.
                     candidate.stdin.write(json.dumps(reply, ensure_ascii=False) + '\n')
                     candidate.stdin.flush()
-                    print('MODEL_REQUESTS_COMPLETED', ledger['requests'], flush=True)
+                    print('MODEL_REQUESTS_COMPLETED' if reply['type'] == 'response' else 'MODEL_REQUEST_STOPPED', ledger['requests'], flush=True)
                     if reply['type'] == 'error':
                         result.update(status='PROVIDER_OR_BUDGET_STOP', reason=reply['reason'])
                         break
                 elif packet['type'] == 'baseline':
                     (SCOPE / 'baseline.json').write_text(json.dumps(packet, ensure_ascii=False, indent=2), encoding='utf-8')
+                elif packet['type'] == 'facts':
+                    (SCOPE / 'input-facts.json').write_text(json.dumps(packet, ensure_ascii=False, indent=2), encoding='utf-8')
                 elif packet['type'] == 'result':
                     result.update(packet)
                     break
@@ -174,7 +195,7 @@ def main(dry=False, resume=False):
                     result.update(status='ENVIRONMENT_OR_SDK_FAILURE', diagnostic=packet)
                     break
             else:
-                result.update(status='TRIAL_TIMEOUT', reason='120_SECOND_BOUND')
+                result.update(status='TRIAL_TIMEOUT', reason='EXPERIMENT_WALL_TIME_BOUND')
             result['budget'] = ledger
             if candidate.poll() is None and result['status'] in {'WORKFLOW_COMPLETED', 'DRY_RUN_PASS'}:
                 candidate.wait(timeout=5)
@@ -201,7 +222,7 @@ def main(dry=False, resume=False):
 
 if __name__ == '__main__':
     try:
-        result = main('--dry' in sys.argv, '--resume' in sys.argv)
+        result = main('--dry' in sys.argv, '--resume' in sys.argv, '--repair-input' in sys.argv)
         raise SystemExit(0 if result['status'] in {'WORKFLOW_COMPLETED', 'DRY_RUN_PASS'} else 1)
     except Exception as error:
         print(json.dumps({'status': 'PREPARATION_FAILED', 'error_type': type(error).__name__}), flush=True)

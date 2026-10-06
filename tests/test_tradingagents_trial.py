@@ -11,15 +11,15 @@ from pti.tradingagents_budget import (TrialBudget, BudgetStop, historical_rows,
 
 
 def payload():
-    return {'model': 'deepseek-flash', 'max_tokens': 768, 'thinking': {'type': 'disabled'},
+    return {'model': 'deepseek-flash', 'max_tokens': 4096, 'thinking': {'type': 'disabled'},
             'messages': [{'role': 'user', 'content': 'fixed historical facts'}]}
 
 
 class TradingAgentsTrialTests(unittest.TestCase):
     def test_reservations_enforce_all_hard_caps_and_unknown_usage_stays_reserved(self):
-        for field, value, reason in [('requests', 16, 'REQUEST_CAP'), ('input_tokens', 95999, 'INPUT_TOKEN_CAP'),
-                                     ('output_tokens', 12288, 'OUTPUT_TOKEN_CAP'),
-                                     ('cost', Decimal('0.24999'), 'USD_COST_CAP')]:
+        for field, value, reason in [('requests', 128, 'REQUEST_CAP'), ('input_tokens', 999999, 'INPUT_TOKEN_CAP'),
+                                     ('output_tokens', 120000, 'OUTPUT_TOKEN_CAP'),
+                                     ('cost', Decimal('1.99999'), 'USD_COST_CAP')]:
             with self.subTest(cap=field):
                 budget = TrialBudget()
                 setattr(budget, field, value)
@@ -28,13 +28,13 @@ class TradingAgentsTrialTests(unittest.TestCase):
                     budget.reserve(payload())
                 self.assertEqual(budget.receipt(), before)
         budget = TrialBudget()
-        for _ in range(16):
+        for _ in range(128):
             budget.reserve(payload())
             budget.reconcile({'usage': {'prompt_tokens': 100, 'completion_tokens': 100}})
         with self.assertRaisesRegex(BudgetStop, 'REQUEST_CAP'):
             budget.reserve(payload())
-        self.assertEqual(budget.input_tokens, 1600)
-        self.assertEqual(budget.output_tokens, 1600)
+        self.assertEqual(budget.input_tokens, 12800)
+        self.assertEqual(budget.output_tokens, 12800)
         restored = TrialBudget()
         restored.restore(budget.receipt())
         self.assertEqual(restored.receipt(), budget.receipt())
@@ -45,7 +45,11 @@ class TradingAgentsTrialTests(unittest.TestCase):
         with self.assertRaisesRegex(BudgetStop, 'PROVIDER_USAGE_UNAVAILABLE'):
             uncertain.reconcile({})
         self.assertEqual(uncertain.input_tokens, bound)
-        self.assertEqual(uncertain.output_tokens, 768)
+        self.assertEqual(uncertain.output_tokens, 4096)
+        oversized = payload()
+        oversized['max_tokens'] = 4097
+        with self.assertRaisesRegex(BudgetStop, 'FROZEN_MODEL_SETTINGS_REQUIRED'):
+            TrialBudget().reserve(oversized)
 
     def test_secret_is_selected_only_from_ignored_channel_and_provider_never_echoes_it(self):
         secret = 'synthetic-key-only'

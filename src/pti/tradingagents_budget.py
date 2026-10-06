@@ -11,6 +11,11 @@ import urllib.request
 from decimal import Decimal
 
 MODEL = 'deepseek-flash'
+MAX_REQUESTS = 128
+MAX_INPUT = 1_000_000
+MAX_OUTPUT = 120_000
+MAX_EACH_OUTPUT = 4096
+HARD_USD = Decimal('2.00')
 INPUT_RATE = Decimal('0.30') / 1_000_000
 OUTPUT_RATE = Decimal('1.20') / 1_000_000
 SNAPSHOT_SHA = '8e4026ba46270bb5e344f0bab3253c5bb792cbf399ea89a35d26f9c58785f270'
@@ -47,12 +52,12 @@ class TrialBudget:
         outputs = sum(r['output_tokens'] for r in records)
         cost = inputs * INPUT_RATE + outputs * OUTPUT_RATE
         if (self.requests or receipt.get('pending_reservation') or requests != len(records)
-                or not 0 <= requests <= 16 or not 0 <= inputs <= 96000
-                or not 0 <= outputs <= 12288 or cost > Decimal('0.25')
+                or not 0 <= requests <= MAX_REQUESTS or not 0 <= inputs <= MAX_INPUT
+                or not 0 <= outputs <= MAX_OUTPUT or cost > HARD_USD
                 or inputs != receipt['input_tokens'] or outputs != receipt['output_tokens']
                 or cost != Decimal(receipt['peak_cost_upper_bound_usd'])
                 or any(r['request'] != i + 1 or r['input_tokens'] < 0
-                       or not 0 <= r['output_tokens'] <= 768 for i, r in enumerate(records))):
+                       or not 0 <= r['output_tokens'] <= MAX_EACH_OUTPUT for i, r in enumerate(records))):
             raise BudgetStop('INVALID_RESUME_RECEIPT')
         self.requests, self.input_tokens, self.output_tokens, self.cost = requests, inputs, outputs, cost
         self.records = list(records)
@@ -60,8 +65,10 @@ class TrialBudget:
     def reserve(self, payload):
         if self.pending is not None:
             raise BudgetStop('OUTSTANDING_REQUEST')
+        output_bound = payload.get('max_tokens')
         if (payload.get('model') != MODEL or payload.get('stream', False)
-                or payload.get('n', 1) != 1 or payload.get('max_tokens') != 768
+                or payload.get('n', 1) != 1 or isinstance(output_bound, bool)
+                or not isinstance(output_bound, int) or not 1 <= output_bound <= MAX_EACH_OUTPUT
                 or payload.get('thinking') != {'type': 'disabled'}):
             raise BudgetStop('FROZEN_MODEL_SETTINGS_REQUIRED')
         messages = payload.get('messages')
@@ -73,17 +80,17 @@ class TrialBudget:
         # UTF-8 bytes. Add generous framing/schema overhead rather than relying
         # on a character-ratio estimate or a tokenizer from a different model.
         bound = len(json.dumps(payload, ensure_ascii=False).encode()) + 2048 + 64 * len(messages)
-        reserved_cost = bound * INPUT_RATE + 768 * OUTPUT_RATE
-        if self.requests >= 16:
+        reserved_cost = bound * INPUT_RATE + output_bound * OUTPUT_RATE
+        if self.requests >= MAX_REQUESTS:
             raise BudgetStop('REQUEST_CAP')
-        if self.input_tokens + bound > 96000:
+        if self.input_tokens + bound > MAX_INPUT:
             raise BudgetStop('INPUT_TOKEN_CAP')
-        if self.output_tokens + 768 > 12288:
+        if self.output_tokens + output_bound > MAX_OUTPUT:
             raise BudgetStop('OUTPUT_TOKEN_CAP')
-        if self.cost + reserved_cost > Decimal('0.25'):
+        if self.cost + reserved_cost > HARD_USD:
             raise BudgetStop('USD_COST_CAP')
         self.requests += 1
-        self.pending = (bound, 768, reserved_cost)
+        self.pending = (bound, output_bound, reserved_cost)
         return bound
 
     def reconcile(self, response):
@@ -104,6 +111,9 @@ class TrialBudget:
         self.output_tokens += outputs
         self.cost += peak_cost
         self.records.append({'request': self.requests, 'input_tokens': inputs, 'output_tokens': outputs,
+                             'output_reserved': output_bound,
+                             'finish_reason': response.get('choices', [{}])[0].get('finish_reason'),
+                             'model': response.get('model'),
                              'input_reserved': bound, 'peak_cost_upper_bound_usd': str(peak_cost),
                              'prompt_cache_hit_tokens': usage.get('prompt_cache_hit_tokens', 0),
                              'prompt_cache_miss_tokens': usage.get('prompt_cache_miss_tokens', inputs)})
@@ -184,7 +194,7 @@ def provider_main():
             request = urllib.request.Request('https://api.deepseek.com/chat/completions',
                 data=json.dumps(payload, ensure_ascii=False).encode(),
                 headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key})
-            with opener.open(request, timeout=40) as response:
+            with opener.open(request, timeout=180) as response:
                 raw = response.read(131073)
             if len(raw) > 131072 or key.encode() in raw:
                 raise BudgetStop('PROVIDER_RESPONSE_REJECTED')

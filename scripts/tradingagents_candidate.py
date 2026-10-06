@@ -39,7 +39,7 @@ def main(dry=False, resume=False):
             payload = super()._get_request_payload(input_, stop=stop, **kwargs)
             # This SDK now emits OpenAI's newer field; the frozen DeepSeek
             # chat-completions path uses max_tokens instead.
-            payload['max_tokens'] = payload.pop('max_completion_tokens', 768)
+            payload['max_tokens'] = payload.pop('max_completion_tokens', 4096)
             return payload
 
         def with_structured_output(self, *args, **kwargs):
@@ -67,12 +67,16 @@ def main(dry=False, resume=False):
             start, end = args
             selected = fixed_ohlcv(symbol, end)
             selected = selected[selected['Date'] >= pd.Timestamp(start)]
-            result = 'Frozen public raw OHLCV; no later data.\n' + selected.tail(45).to_csv(index=False)
+            result = 'Frozen public raw OHLCV; no later data.\n' + selected.to_csv(index=False)
         elif kind == 'get_indicators':
             indicator, current, look_back = args
-            data = wrap(fixed_ohlcv(symbol, current))
-            data[indicator]
-            result = f'Frozen {symbol} {indicator}, as of {current}\n' + data[[indicator]].tail(min(30, max(1, int(look_back)))).reset_index().to_csv(index=False)
+            selected = fixed_ohlcv(symbol, current)
+            dates = selected['Date'].copy()
+            data = wrap(selected)
+            values = pd.DataFrame({'Date': dates, indicator: data[indicator].to_numpy()})
+            start = pd.Timestamp(current) - pd.Timedelta(days=max(1, int(look_back)))
+            values = values[values['Date'] >= start]
+            result = f'Frozen {symbol} {indicator}, as of {current}; {len(values)} dated rows\n' + values.to_csv(index=False)
         else:
             raise ValueError('NO_VENDOR_FALLBACK')
         tool_calls.append({'tool': kind, 'as_of': str(args[1]), 'symbol': symbol})
@@ -93,20 +97,20 @@ def main(dry=False, resume=False):
             if request.url.host != 'api.deepseek.com' or request.url.path != '/chat/completions':
                 raise ValueError('FIXED_PROVIDER_ONLY')
             payload = json.loads(request.content)
-            emit({'type': 'request', 'body': payload})
+            emit({'type': 'request', 'phase': phase, 'body': payload})
             reply = json.loads(sys.stdin.readline())
             if reply['type'] != 'response':
                 raise RuntimeError(reply.get('reason', 'PROVIDER_FAILED'))
             return httpx.Response(200, json=reply['body'], request=request)
 
-    client = httpx.Client(transport=Relay(), timeout=40, trust_env=False)
+    client = httpx.Client(transport=Relay(), timeout=180, trust_env=False)
     llm = FlashClient(model='deepseek-flash', api_key='not-a-real-key',
-        base_url='https://api.deepseek.com', http_client=client, max_tokens=768, max_retries=0,
+        base_url='https://api.deepseek.com', http_client=client, max_tokens=4096, max_retries=0,
         extra_body={'thinking': {'type': 'disabled'}})
     graph_module.create_tier_client = lambda config, tier, **extra: SimpleNamespace(get_llm=lambda: llm)
     config = {**DEFAULT_CONFIG, 'llm_provider': 'deepseek', 'quick_think_llm': 'deepseek-flash',
         'deep_think_llm': 'deepseek-flash', 'max_debate_rounds': 1, 'max_risk_discuss_rounds': 1,
-        'max_tool_rounds': 3, 'max_recur_limit': 32, 'llm_max_retries': 0, 'max_tokens': 768,
+        'max_tool_rounds': 3, 'max_recur_limit': 32, 'llm_max_retries': 0, 'max_tokens': 4096,
         'checkpoint_enabled': False, 'results_dir': '/output/results', 'data_cache_dir': '/output/cache',
         'memory_log_path': '/output/memory.md',
         'data_vendors': {k: 'frozen_snapshot_only' for k in DEFAULT_CONFIG['data_vendors']},
@@ -120,6 +124,19 @@ def main(dry=False, resume=False):
     graph.graph = graph.workflow.compile()
     facts = snapshot.build_verified_market_snapshot('AAPL', AS_OF, 30)
     facts += '\n' + fixed_route('get_stock_data', 'AAPL', '2024-07-31', AS_OF)
+    indicator_names = ['close_10_ema', 'close_50_sma', 'close_200_sma', 'rsi', 'boll',
+                       'boll_ub', 'boll_lb', 'macd', 'macds', 'macdh', 'atr', 'vwma']
+    derived_rows = fixed_ohlcv('AAPL', AS_OF)
+    derived_dates = derived_rows['Date'].copy()
+    derived = wrap(derived_rows)
+    for indicator in indicator_names:
+        derived[indicator]
+    dated = pd.DataFrame({'Date': derived_dates,
+                         **{k: derived[k].to_numpy() for k in indicator_names}})
+    dated = dated[dated['Date'] >= pd.Timestamp(AS_OF) - pd.Timedelta(days=60)]
+    facts += '\nSame-source technical indicator series, last 60 calendar days:\n'
+    facts += dated.to_csv(index=False)
+    emit({'type': 'facts', 'text': facts, 'rows': len(rows), 'as_of': AS_OF})
     if dry:
         from pti_tradingagents_budget import TrialBudget
         checked = []
@@ -134,30 +151,41 @@ def main(dry=False, resume=False):
                 'usage': {'prompt_tokens': 1, 'completion_tokens': 1}}, request=request)
 
         offline = FlashClient(model='deepseek-flash', api_key='not-a-real-key',
-            base_url='https://api.deepseek.com', max_tokens=768, max_retries=0,
+            base_url='https://api.deepseek.com', max_tokens=4096, max_retries=0,
             extra_body={'thinking': {'type': 'disabled'}},
             http_client=httpx.Client(transport=httpx.MockTransport(capture), trust_env=False))
         offered_tools = __import__('tradingagents.agents.analysts.market_analyst', fromlist=['TOOLS']).TOOLS
         offline.bind_tools(offered_tools).invoke('offline SDK check; do not call a provider')
-        fixed_route('get_indicators', 'AAPL', 'rsi', AS_OF, 3)
+        probe = fixed_route('get_indicators', 'AAPL', 'rsi', AS_OF, 60)
+        import csv
+        checked_rows = list(csv.DictReader(probe.split('\n', 1)[1].splitlines()))
+        assert len(checked_rows) == len(dated) > 30
+        assert checked_rows[-1]['Date'] == AS_OF
         assert checked == [True]
         emit({'type': 'result', 'status': 'DRY_RUN_PASS', 'rows': len(rows), 'facts': facts,
               'tools': [t.name for t in offered_tools], 'sdk_budget_payload_check': 'PASS',
               'real_key_in_candidate': False, 'network': 'NONE'})
         return
     started = time.monotonic()
-    if resume:
-        saved = json.loads(Path('/candidate/baseline.json').read_text())
+    phase = 'baseline'
+    if resume and Path('/candidate/baseline.json').is_file():
+        saved = json.loads(Path('/candidate/baseline.json').read_text(encoding='utf-8'))
         baseline = SimpleNamespace(content=saved['text'])
         baseline_seconds = saved['seconds']
+        baseline_finish = saved.get('finish_reason')
     else:
         baseline = llm.invoke([{'role': 'system', 'content': SCOPE}, {'role': 'user', 'content':
-        'Provide a concise market research report using these same fixed input facts. Include verified facts, '
+        'Provide a complete market research report using these fixed input facts. Include verified facts, '
         'bull and bear hypotheses, reconcile disagreement, uncertainty, risk and a final research judgment. '
-        'Finish all sections within 350 words; cite at most five key numbers rather than listing every indicator. '
+        'Use enough detail to support the full judgment, roughly 800-1400 words. Prioritize completing all sections '
+        'over repeating tables. Explain conflicting signals, plausible alternative readings, what would change the '
+        'judgment, and what is unknown. Include data provenance, numeric checks and limitations of technical inference. '
             'Use explicit Fact/Inference labels and cite concrete dates/values. No profitability claims.\n' + facts}])
         baseline_seconds = round(time.monotonic() - started, 3)
-    emit({'type': 'baseline', 'text': baseline.content, 'seconds': baseline_seconds})
+        baseline_finish = baseline.response_metadata.get('finish_reason')
+    emit({'type': 'baseline', 'text': baseline.content, 'seconds': baseline_seconds,
+          'finish_reason': baseline_finish})
+    phase = 'tradingagents'
     started = time.monotonic()
     state, signal = graph.propagate('AAPL', AS_OF, portfolio=None)
     reports = {k: state.get(k) for k in ['market_report', 'investment_debate_state',
