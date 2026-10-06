@@ -71,6 +71,26 @@ then use the full suite for an important integration commit. Keep the actual
 output as evidence. On the next task, reuse only the relevant checks. Stop using
 the procedure when its cost exceeds its benefit; it installs no services or hooks.
 
+## Keep the useful part of a completed trial
+
+Whole-tool adoption, scoped component adoption, method harvest and no action are
+consumption choices, not additional lifecycle states. A completed trial can
+justify one without the others. Retain the source's original outcome and history.
+Do not return a rejected tool to WATCH just because a useful practice was found.
+
+For a plausible practice, write a small mechanism, link it to the source through
+the existing `methods.source_id` and nonqualifying reference evidence, and try it
+once in the actual consumer workflow against a fair current approach. Record
+concrete benefit and costs; use `method-use` only after successful observed use.
+Otherwise take no action. No generic harvesting queue or new evaluator is needed.
+
+The Personal Capability Profile includes verified methods separately from
+executable capabilities. A method derived from a rejected tool neither makes
+that tool AVAILABLE nor satisfies an executable Gap. For research with competing
+interpretations, [evidence-conditioned synthesis](EVIDENCE_CONDITIONED_SYNTHESIS.md)
+provides one optional direct-analysis prompt; it adds no roles or calls. Inspect
+its use evidence and limits before reuse. Other tasks can simply omit it.
+
 ## A small callable tool
 
 Codedown's mapped capability is Markdown code-block extraction. It is not agent

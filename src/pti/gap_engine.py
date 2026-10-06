@@ -81,7 +81,7 @@ def gap_projection(root, db_path=None):
     from .protected_roots import check_target
     path = check_target(root, path)
     if not path.is_file():
-        return {'profile': {'capabilities': [], 'available': 0, 'used': 0}, 'gaps': []}
+        return {'profile': {'capabilities': [], 'methods': [], 'available': 0, 'used': 0}, 'gaps': []}
     connection = sqlite3.connect(f'file:{path.as_posix()}?mode=ro', uri=True)
     connection.row_factory = sqlite3.Row
     try:
@@ -93,7 +93,7 @@ def gap_projection(root, db_path=None):
 
 
 def personal_capability_profile(connection, bindings=()):
-    """Only qualified personal state; reviewed implementations are not owned tools."""
+    """Owned tools and verified methods; source review alone confers neither."""
     capabilities = _rows(connection, 'capabilities', 'SELECT * FROM capabilities ORDER BY capability_id')
     states = _rows(connection, 'personal_states', "SELECT * FROM personal_states WHERE state IN ('AVAILABLE','USED')")
     mappings = _rows(connection, 'implementation_capabilities', 'SELECT * FROM implementation_capabilities')
@@ -140,7 +140,14 @@ def personal_capability_profile(connection, bindings=()):
         result.append({**capability, 'personal_states': sorted({s['state'] for s in owned}),
                        'implementations': tools, 'kind': 'IMPLEMENTED' if tools else 'PLATFORM',
                        'evidence': [s['evidence_ref'] for s in owned]})
-    return {'capabilities': result, 'available': len(result),
+    method_evidence = _rows(connection, 'method_evidence',
+                            'SELECT * FROM method_evidence WHERE qualifies=1 ORDER BY id')
+    methods = []
+    for method in _rows(connection, 'methods', 'SELECT * FROM methods ORDER BY method_id'):
+        evidence = [e for e in method_evidence if e['method_id'] == method['method_id']]
+        if {'WORKFLOW_MECHANISM', 'VERIFIED_USE'}.issubset({e['evidence_type'] for e in evidence}):
+            methods.append({**method, 'adoption_state': 'ADOPTED', 'evidence': evidence})
+    return {'capabilities': result, 'methods': methods, 'available': len(result),
             'used': sum('USED' in c['personal_states'] for c in result),
             'basis': 'qualified personal state, activation facts and actual consumer contracts; not reviewed repositories'}
 

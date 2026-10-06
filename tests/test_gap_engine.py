@@ -211,6 +211,17 @@ class GapEngineTests(unittest.TestCase):
         self.activate(7, 'example/tool7')
         self.db.upsert_activation({'github_repository_id': 7, 'activation_tier': 'TIER_2_EXECUTABLE_CODE', 'activation_state': 'ROLLED_BACK'})
         self.assertEqual(self.store.profile()['available'], 0)
+        methods = CapabilityStore(self.db.path)
+        methods.upsert_method('DISTILLED', 'github:7', 'Useful practice', 'Direct workflow practice')
+        methods.record_method_evidence('DISTILLED', 'WORKFLOW_MECHANISM', 'docs/practice.md', 'One prompt', True)
+        self.assertEqual(self.store.profile()['methods'], [])
+        methods.record_method_evidence('DISTILLED', 'VERIFIED_USE', 'reports/use.json', 'Observed benefit', True)
+        profile = gap_projection(self.root)['profile']
+        self.assertEqual([m['method_id'] for m in profile['methods']], ['DISTILLED'])
+        self.assertEqual(profile['methods'][0]['source_id'], 'github:7')
+        self.assertEqual(profile['available'], 0)
+        self.assertEqual(profile['used'], 0)
+        self.assertEqual(capability_coverage(profile, 'SYMBOL_CONTEXT', 'DEVELOPMENT'), 'NO_COVERAGE')
 
     def test_exact_existing_coverage_prevents_new_confirmation(self):
         self.activate(7, 'example/tool7')
