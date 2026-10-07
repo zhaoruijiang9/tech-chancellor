@@ -26,6 +26,9 @@ def interpretation():
 
 class AutonomousTests(unittest.TestCase):
     def setUp(self):
+        preparation=patch('pti.trial_preparation.prepare_opportunity',return_value={
+            'status':'NOT_AUTO_PREPARABLE','reason':'Synthetic discovery fixture has no executable package'})
+        preparation.start(); self.addCleanup(preparation.stop)
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve(); self.db = Database(self.root/'state/intelligence.db')
         self.db.initialize(); (self.root/'config').mkdir(); (self.root/'chancellor_pending').mkdir()
@@ -189,9 +192,10 @@ class AutonomousTests(unittest.TestCase):
             self.assertIn('web_search="disabled"',args)
             self.assertNotIn('GITHUB_TOKEN',kwargs['env'])
             self.assertNotIn('GH_TOKEN',kwargs['env'])
+            self.assertNotIn('DEEPSEEK_API_KEY',kwargs['env'])
             Path(args[args.index('--output-last-message')+1]).write_text(json.dumps(interpretation()),encoding='utf-8')
             return SimpleNamespace(returncode=0,stderr='',stdout='{"type":"turn.completed","usage":{"input_tokens":1}}')
-        with patch.dict('os.environ',{'GH_TOKEN':'test-only','GITHUB_TOKEN':'test-only'}), patch('pti.opportunity_review.subprocess.run',side_effect=execute):
+        with patch.dict('os.environ',{'GH_TOKEN':'test-only','GITHUB_TOKEN':'test-only','DEEPSEEK_API_KEY':'test-only'}), patch('pti.opportunity_review.subprocess.run',side_effect=execute):
             reviewer=CodexOpportunityReviewer(self.root)
             self.assertEqual(reviewer(self.packet)['recommendation'],'TRIAL_RECOMMENDED')
             self.assertEqual(reviewer.runner_evidence['tools_used'],0)

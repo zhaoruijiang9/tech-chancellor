@@ -211,12 +211,23 @@ def list_opportunities(root, limit=3, include_no_action=False):
         if action == 'TRIAL_RECOMMENDED' and not observation and progress:
             if progress.get('status') == 'RUNTIME_UNAVAILABLE':
                 action = 'RUNTIME_UNAVAILABLE'
+            elif progress.get('status') in {'NOT_AUTO_PREPARABLE','PREPARATION_UNAVAILABLE'}:
+                action = progress['status']
             elif progress.get('status') in {'STARTED','EXECUTION_INCOMPLETE','COMPLETED'}:
                 action = 'REVIEW_TRIAL_RESULT'
         if (observation and observation.get('automatic_trial') is True
                 and item['recommendation'] == 'TRIAL_RECOMMENDED'):
             if observation['outcome'] in {'USEFUL_DELTA','SIGNIFICANT_DELTA'}:
                 action = 'ACTIVATION_RECOMMENDED'
+                from .storage import Database
+                database_path=Path(root)/'state/intelligence.db'
+                if database_path.exists() and check_target(root,database_path)==database_path.absolute():
+                    database=Database(database_path)
+                    repository=database.get_repository_by_name(item['source']['name'])
+                    activation=database.get_activation(repository.github_repository_id) if repository else None
+                    if (activation and activation.get('pinned_version')==item['source']['revision']
+                            and activation.get('activation_state') in {'TRIAL_ENABLED','USED'}):
+                        action='AVAILABLE'
             elif observation['outcome'] in {'NO_DELTA','NEGATIVE','MARGINAL'}:
                 action, archived = 'NO_ACTION', True
             else:

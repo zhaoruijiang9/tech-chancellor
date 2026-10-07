@@ -14,6 +14,64 @@ from .static_analysis import analyze_tree
 ADAPTER = 'DOCKER_BOUNDED_OFFLINE'
 
 
+def transform_text(root,repository_id,input_path,*,project='',workflow=''):
+    """Call an AVAILABLE generic text recipe on one staged public input."""
+    import uuid
+    from .protected_roots import check_target
+    from .storage import Database
+    from .trial_semantics import adoption_allowed
+    from .common_runtime import prepare_trial_runtime
+    root=Path(root).absolute()
+    original=Path(input_path)
+    original=original if original.is_absolute() else root/original
+    path=check_target(root,original)
+    if (path!=original.absolute() or not path.is_relative_to(root/'state/public-inputs')
+            or path.suffix.lower() not in {'.html','.txt','.json'} or not path.is_file()
+            or not 0<path.stat().st_size<=60000):
+        raise SandboxRejected('ONE_STAGED_BOUNDED_PUBLIC_INPUT_REQUIRED')
+    db=Database(check_target(root,root/'state/intelligence.db'))
+    activation=db.get_activation(repository_id) or {}
+    if activation.get('activation_state') not in {'TRIAL_ENABLED','USED'}:
+        raise SandboxRejected('TEXT_TRANSFORM_NOT_AVAILABLE')
+    pointer_path=check_target(root,root/'managed_capabilities'/f'repo-{repository_id}'/'active.json')
+    pointer=json.loads(pointer_path.read_text(encoding='utf-8'))
+    job=next((j for j in db.list_activation_queue() if j['id']==pointer['activation_job_id']
+              and j['repository_id']==repository_id and j['status']=='SUCCEEDED'),None)
+    if not job: raise SandboxRejected('QUALIFIED_TEXT_TRANSFORM_JOB_REQUIRED')
+    contract,evidence=json.loads(job['contract_json']),json.loads(job['evidence_json'])
+    plan=validate_plan(contract['execution_plan'])
+    if (contract.get('fetch_strategy')!='REUSE_VERIFIED_COMPLETED_TRIAL'
+            or not adoption_allowed(evidence['evaluation']) or plan_digest(plan)!=contract['execution_plan_sha256']
+            or pointer['sha']!=activation['pinned_version'] or pointer['sha']!=plan['execution']['source_pin']):
+        raise SandboxRejected('ACTIVE_TEXT_RECIPE_BINDING_REQUIRED')
+    hashes=evidence['static_review']['source_hashes']
+    managed=check_target(root,pointer_path.parent/'versions'/pointer['sha']/'source')
+    source=check_target(root,root/'state/activation_work'/str(job['id'])/'source')
+    if _tree_hashes(managed)!=hashes or _tree_hashes(source)!=hashes:
+        raise SandboxRejected('QUALIFIED_TEXT_SOURCE_CHANGED')
+    spec=ExecutionContract.from_dict(plan['execution'])
+    backend=prepare_trial_runtime(root,spec)
+    text=path.read_text(encoding='utf-8')
+    result=backend.run(spec,backend.prepare(spec,source,text,job['id']))
+    if (result.get('exit_code')!=0 or result.get('timed_out') or result.get('cleanup')!='CONTAINER_DESTROYED'
+            or not result.get('filesystem_input_unchanged') or result.get('artifact_cleanup') not in {'REMOVED','NOT_CREATED'}):
+        raise SandboxRejected('TEXT_TRANSFORM_EXECUTION_FAILED')
+    output=result.pop('outputs')[spec.expected_outputs[0]]
+    destination=check_target(root,root/'reports/text-transforms'/(uuid.uuid4().hex+'.txt'))
+    destination.parent.mkdir(parents=True,exist_ok=True);destination.write_text(output,encoding='utf-8')
+    receipt={**result,'input_path':str(path.relative_to(root)),'input_scope':'PUBLIC_SYNTHETIC',
+        'input_sha256':hashlib.sha256(text.encode()).hexdigest(),'source_pin':pointer['sha'],
+        'output_path':str(destination),'output_sha256':hashlib.sha256(output.encode()).hexdigest()}
+    receipt_path=destination.with_suffix('.json')
+    receipt_path.write_text(json.dumps(receipt,ensure_ascii=False,indent=2),encoding='utf-8')
+    real_use=bool(output.strip() and project.strip() and workflow.strip())
+    if real_use:
+        db.record_real_use(repository_id,project,workflow,'USED_SUCCESSFULLY',
+                           str(receipt_path.relative_to(root)),real_task_evidence=True)
+    return {'status':'TEXT_TRANSFORMED','output_path':str(destination),'receipt_path':str(receipt_path),
+            'usage_recorded':real_use}
+
+
 def extract_code(root, language, input_path):
     """Reuse a qualified Codedown installation on one explicitly selected file."""
     import uuid
@@ -97,6 +155,13 @@ def validate_plan(plan: dict) -> dict:
                                        'CODE_BLOCK_EXTRACTION', 'WEB_TEXT_EXTRACTION'}:
         raise SandboxRejected('NO_EXECUTABLE_EVALUATOR_FOR_TARGET_CAPABILITY')
     evaluation = plan['evaluation']
+    if isinstance(evaluation, dict) and evaluation.get('kind') == 'BOUNDED_TRANSFORM_COMPARISON':
+        if (set(evaluation) != {'kind','operation','input_text','baseline_output'}
+                or evaluation['operation'] not in {'HTML_TO_MARKDOWN','HTML_TO_TEXT','JSON_FORMAT'}
+                or any(not isinstance(evaluation[k],str) or not 1 <= len(evaluation[k].encode()) <= 65536
+                       for k in ('input_text','baseline_output')) or len(spec.expected_outputs) != 1):
+            raise SandboxRejected('INVALID_BOUNDED_TRANSFORM_COMPARISON')
+        return {**plan,'execution':spec.to_dict()}
     if isinstance(evaluation, dict) and evaluation.get('kind') == 'BOUNDED_EXACT_TEXT_TRANSFORM':
         if (spec.contract_version != 2 or set(evaluation) != {'kind', 'input_text', 'expected_output', 'baseline_output'}
                 or any(not isinstance(evaluation[key], str) or not 1 <= len(evaluation[key].encode()) <= 65536
@@ -195,7 +260,10 @@ def functional_execution(root: Path, job_id: int, contract: dict, review: dict) 
     backend = DockerWSL2Backend(root)
     workspace = backend.prepare(spec, source, plan['evaluation']['input_text'], job_id)
     result = backend.run(spec, workspace)
-    return evaluate_trial_result(plan, result)
+    output = result.get('outputs',{}).get(spec.expected_outputs[0],'')
+    result, evaluation = evaluate_trial_result(plan, result)
+    from .trial_semantics import apply_semantic_check
+    return result, apply_semantic_check(root,plan,output,evaluation)
 
 
 def evaluate_trial_result(plan, result):
@@ -210,6 +278,12 @@ def evaluate_trial_result(plan, result):
     result = dict(result)
     output = result.pop('outputs')[spec.expected_outputs[0]]
     task = plan['evaluation']
+    if task['kind']=='BOUNDED_TRANSFORM_COMPARISON':
+        evaluation={'outcome':'SEMANTIC_REVIEW_REQUIRED','metric':'BOUNDED_DIRECT_TRANSFORM_COMPARISON',
+                    'baseline_bytes':len(task['baseline_output'].encode()),'candidate_bytes':len(output.encode()),
+                    'adoption_allowed':False,'scope':'one representative public/synthetic workflow'}
+        result.update(output_sha256=hashlib.sha256(output.encode()).hexdigest(),upstream_code_executed=True)
+        return result,evaluation
     if task['kind'] == 'BOUNDED_EXACT_TEXT_TRANSFORM':
         if output != task['expected_output']:
             raise SandboxRejected('GOLDEN_TEXT_OUTPUT_MISMATCH')
@@ -223,7 +297,8 @@ def evaluate_trial_result(plan, result):
         raise SandboxRejected('REQUIRED_SYNTHETIC_FACTS_NOT_RETAINED')
     baseline, candidate = len(task['input_text'].encode()), len(output.encode())
     reduction = 1 - candidate / baseline
-    evaluation = {'outcome': 'IMPROVED' if reduction >= task['minimum_reduction'] else 'NO_MEANINGFUL_DELTA',
+    evaluation = {'outcome': 'SEMANTIC_REVIEW_REQUIRED', 'adoption_allowed':False,
+                  'compression_target_met':reduction >= task['minimum_reduction'],
                   'metric': 'UTF8_BYTES_WITH_REQUIRED_LITERAL_FACT_RETENTION', 'baseline_bytes': baseline,
                   'candidate_bytes': candidate, 'reduction_ratio': round(reduction, 6),
                   'required_facts_retained': len(task['required_facts']),

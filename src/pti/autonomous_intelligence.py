@@ -301,7 +301,7 @@ def run_cycle(root, limit=3, now=None):
         from .autonomous_trial import run_auto_trial
         automatic_trial = run_auto_trial(root,db,now)
         loop_status = ('PARTIAL_FAILURE' if collected['failures'] or frontier['failures'] or runner_exit_code(reviewed)
-                       or automatic_trial['status'] in {'RUNTIME_UNAVAILABLE','EXECUTION_INCOMPLETE'} else
+                       or automatic_trial['status'] in {'RUNTIME_UNAVAILABLE','PREPARATION_UNAVAILABLE','EXECUTION_INCOMPLETE'} else
                        'SUCCESS' if collected_now or results or automatic_trial['trials_run']
                        or frontier['status'] in {'SUCCESS','NOT_MODIFIED'} else 'IDLE')
         receipt = {'cycle_id':cycle,'started_at':now,'completed_at':utc_now(),'loop_status':loop_status,

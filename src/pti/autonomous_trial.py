@@ -69,7 +69,8 @@ def automatic_trial_progress(root, op):
     try:
         repository_id, review = _prepared_review(root,op)
         if review is None:
-            return None
+            from .trial_preparation import preparation_progress
+            return preparation_progress(root,op)
         plan = load_execution_plan(root,repository_id)
         if (plan is None or plan_digest(plan) != review.get('plan_digest')
                 or plan['execution']['source_pin'] != op['source']['revision']):
@@ -86,16 +87,27 @@ def run_auto_trial(root, db, now=None):
     from .autonomous_intelligence import due
     root, now = Path(root).absolute(), now or utc_now()
     report = {'status':'IDLE','trials_run':0,'items':[],'skipped':[]}
-    opportunities = list_opportunities(root,20)['items']
+    # Quiet advice controls notifications, not eligibility: a useful small tool
+    # must not need STRONG_POTENTIAL merely to receive a cheap bounded trial.
+    opportunities = list_opportunities(root,20,include_no_action=True)['items']
     for op in opportunities:
-        if op['next_action'] not in {'TRIAL_RECOMMENDED','RUNTIME_UNAVAILABLE'} or op['risk']['tier'] >= 3:
+        if op['next_action'] not in {'TRIAL_RECOMMENDED','RUNTIME_UNAVAILABLE','PREPARATION_UNAVAILABLE'} or op['risk']['tier'] >= 3:
             continue
         # Public observations cannot supply executable commands or authorize
         # installation. Only a prepared local plan and its bound review can.
         repository_id, review = _prepared_review(root,op)
         if review is None:
-            report['skipped'].append({'opportunity_id':op['opportunity_id'],'reason':'PREPARED_PLAN_REQUIRED'})
-            continue
+            from .trial_preparation import prepare_opportunity
+            preparation=prepare_opportunity(root,db,op,now=now)
+            report['preparation']=preparation
+            repository_id, review = _prepared_review(root,op)
+            if review is None:
+                report['skipped'].append({'opportunity_id':op['opportunity_id'],
+                                          'reason':preparation['status'],'detail':preparation.get('reason','')})
+                if preparation.get('preparation_invoked'):
+                    report['status']=preparation['status']
+                    return report
+                continue
         try:
             plan = load_execution_plan(root,repository_id)
             if plan is None or plan_digest(plan) != review.get('plan_digest'):
@@ -157,23 +169,38 @@ def run_auto_trial(root, db, now=None):
                 if valid:
                     try:
                         result, evaluation = evaluate_trial_result(plan,result)
-                        outcome = 'USEFUL_DELTA' if evaluation['outcome']=='IMPROVED' else 'NO_DELTA'
+                        from .trial_semantics import apply_semantic_check
+                        evaluation=apply_semantic_check(root,plan,outputs[spec.expected_outputs[0]],evaluation)
+                        outcome = {'IMPROVED':'USEFUL_DELTA','MARGINAL':'MARGINAL','NEGATIVE':'NEGATIVE',
+                                   'UNKNOWN':'UNKNOWN'}.get(evaluation['outcome'],'NO_DELTA')
                     except SandboxRejected as error:
                         evaluation, outcome = {'outcome':'FAILED','reason':str(error)}, 'NEGATIVE'
                     status = 'SANDBOX_EVALUATED'
                 else:
                     evaluation, outcome, status = {'outcome':'INCOMPLETE'}, 'UNKNOWN', 'TRIAL_FAILED'
+                semantic=evaluation.get('semantic',{})
+                if semantic:
+                    comparison['net_value']=semantic.get('reason','')+' '+semantic.get('gain','')+'; '+outcome
                 if outcome != 'USEFUL_DELTA':
-                    comparison.update(decision='KEEP_CURRENT',net_value='No verified net gain; '+outcome)
+                    comparison.update(decision='KEEP_CURRENT')
+                    if not semantic:
+                        comparison['net_value']='No verified net gain; '+outcome
                 receipt = {**context,**result,'observed_at':now,'status':status,'outcome':outcome,
                            'candidate_execution':candidate_execution,'outputs':outputs,'evaluation':evaluation,
                            'comparison':comparison,'automatic_trial':True,'admission':admission}
                 _write(root,receipt_path,receipt)
                 record_trial(root,db,repository_id,None,spec.source_pin,receipt_path.relative_to(root))
+                activation=None
+                if outcome=='USEFUL_DELTA' and review.get('prepared_by')=='BOUNDED_DECLARATIVE_PREPARER_V1':
+                    from .activation_worker import activate_completed_trial
+                    try:
+                        activation=activate_completed_trial(root,db,repository_id,review,receipt)
+                    except (ValueError,OSError,subprocess.TimeoutExpired) as error:
+                        activation={'status':'ACTIVATION_PENDING','reason':type(error).__name__}
                 _write(root,claim,{'status':'COMPLETED','at':now,'receipt':str(receipt_path.relative_to(root)),
-                                  'opportunity_id':op['opportunity_id'],'outcome':outcome})
+                                  'opportunity_id':op['opportunity_id'],'outcome':outcome,'activation':activation})
                 report['items'].append({'opportunity_id':op['opportunity_id'],'status':status,'outcome':outcome,
-                                       'receipt':str(receipt_path.relative_to(root))})
+                                       'receipt':str(receipt_path.relative_to(root)),'activation':activation})
             except (SandboxRejected,OSError,ValueError,KeyError,subprocess.TimeoutExpired) as error:
                 # The executor always tears down. Without a returned execution
                 # receipt, value is UNKNOWN; dependency/provider glue is not a

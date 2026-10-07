@@ -53,7 +53,7 @@ class CodexOpportunityReviewer:
         self.runner_evidence = {'verification':'NOT_RUN'}
 
     def __call__(self, packet):
-        from .stage_b import CODEX_EXE, stage_b_model, ReviewFailure, _prompt
+        from .stage_b import _prompt
         instructions = (
             'Use only the supplied packet. Do not use tools, browse, read local files or execute anything. '
             'Return the opportunity schema JSON in concise Chinese. WHAT CHANGED must distinguish current '
@@ -73,9 +73,14 @@ class CodexOpportunityReviewer:
             'Native context/skills/agent features can request MODEL_NATIVE_SUBSUMPTION reassessment, '
             'but do not retire a current method without local comparison and migration/rollback evidence. '
         )
+        return self.review_json(packet, schema(), instructions+'\n'+_prompt(packet))
+
+    def review_json(self, packet, output_schema, prompt):
+        """Reuse the packet-only runner for bounded recipe/semantic comparisons."""
+        from .stage_b import CODEX_EXE, stage_b_model, ReviewFailure
         with tempfile.TemporaryDirectory(prefix='pti-opportunity-') as sandbox:
             output, contract = Path(sandbox)/'review.json', Path(sandbox)/'schema.json'
-            contract.write_text(json.dumps(schema()),encoding='utf-8')
+            contract.write_text(json.dumps(output_schema),encoding='utf-8')
             model = stage_b_model(self.root)
             args = [str(CODEX_EXE),'exec','--ignore-user-config','--cd',sandbox,'--sandbox','read-only',
                     '--ephemeral','--skip-git-repo-check','--json','--output-schema',str(contract),
@@ -88,8 +93,9 @@ class CodexOpportunityReviewer:
                 args += ['--disable',feature]
             args += ['-']
             self.invocations += 1
-            env = {k:v for k,v in os.environ.items() if k not in {'GH_TOKEN','GITHUB_TOKEN'}}
-            completed = subprocess.run(args,input=instructions+'\n'+_prompt(packet),text=True,env=env,
+            env = {k:v for k,v in os.environ.items() if k.upper() in {
+                'SYSTEMROOT','WINDIR','TEMP','TMP','PATH','USERPROFILE','APPDATA','LOCALAPPDATA','CODEX_HOME','HOME'}}
+            completed = subprocess.run(args,input=prompt,text=True,env=env,
                 encoding='utf-8',errors='replace',capture_output=True,timeout=300,check=False)
             if completed.returncode:
                 path = self.root/'state/opportunity-reviews'/('failure-'+uuid.uuid4().hex+'.json')

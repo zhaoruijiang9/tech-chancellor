@@ -49,6 +49,9 @@ class ExecutionAdapterTests(unittest.TestCase):
         self.addCleanup(patch.stopall)
         mock.return_value.run.return_value = result
         patch('pti.activation_worker.DockerWSL2Backend').start()
+        patch('pti.trial_semantics.compare_text',return_value={
+            'status':'COMPLETE','value':'USEFUL' if output=='KEEP\n' else 'NONE',
+            'material_loss':False,'packet_digest':'unit-test-only','gain':'Declared meaningful cleanup'}).start()
         return mock
 
     def test_worker_uses_existing_queue_phases_pin_and_rollback(self):
@@ -79,6 +82,26 @@ class ExecutionAdapterTests(unittest.TestCase):
             result = run_activation_worker(root, db, provider=FakeProvider(fixture_archive()))
             self.assertEqual(result[0]['reason'], 'NO_MEANINGFUL_DELTA')
             self.assertFalse((root/'managed_capabilities/repo-7/active.json').exists())
+
+    def test_resumed_compression_gain_without_semantic_proof_cannot_promote(self):
+        from pti.activation_worker import _advance,_contract,TerminalFailure
+        self.mock_backend()
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            db,_,_=fixture_candidate(root)
+            job=db.list_activation_queue()[0]
+            with db._connect() as connection:
+                connection.execute("UPDATE activation_queue SET status='PROCESSING'")
+            contract=_contract(db,7,job['id'],root)
+            for semantic in ({'status':'COMPLETE','value':'USEFUL','material_loss':True,'packet_digest':'fixture'},
+                             {'status':'UNKNOWN','value':'UNKNOWN','material_loss':False}, {}):
+                job=db.update_activation_job(job['id'],'EVALUATION_PASS',{
+                    'pin':'b'*40,'rollback':{'tested':True},'evaluation':{
+                        'outcome':'IMPROVED','metric':'UTF8_BYTES_WITH_REQUIRED_LITERAL_FACT_RETENTION',
+                        'semantic':semantic}},contract)
+                with self.assertRaises(TerminalFailure):
+                    _advance(root,db,job,FakeProvider(fixture_archive()))
+                self.assertFalse((root/'managed_capabilities/repo-7/active.json').exists())
 
     def test_missing_fact_or_failed_cleanup_is_not_functional_pass(self):
         for output, changes in [('lost', {}), ('KEEP', {'cleanup': 'FAILED'}),

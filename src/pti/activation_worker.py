@@ -326,6 +326,11 @@ def _advance(root: Path, db, job: dict, provider) -> dict:
     if phase == "EVALUATION_NO_DELTA":
         raise TerminalFailure("NO_MEANINGFUL_DELTA")
     if phase == "AVAILABLE":
+        if executable:
+            from .trial_semantics import adoption_allowed
+            if not adoption_allowed(evidence.get('evaluation',{})):
+                revoke_activation_availability(db.path,repository_id)
+                raise TerminalFailure('SEMANTIC_NET_GAIN_REQUIRED_BEFORE_PROMOTION')
         pointer = _active_pointer(root, repository_id)
         if not pointer.is_file() or json.loads(pointer.read_text(encoding="utf-8")).get("activation_job_id") != job_id:
             raise TerminalFailure("AVAILABLE_POINTER_MISSING")
@@ -475,6 +480,9 @@ def _advance(root: Path, db, job: dict, provider) -> dict:
         if not policy.eligible:
             raise HumanGate("AUTO_PROMOTION_NOT_ELIGIBLE")
         if executable:
+            from .trial_semantics import adoption_allowed
+            if not adoption_allowed(evidence['evaluation']):
+                raise TerminalFailure('SEMANTIC_NET_GAIN_REQUIRED_BEFORE_PROMOTION')
             DockerWSL2Backend(root).health()
             if evidence['functional'].get('cleanup') != 'CONTAINER_DESTROYED':
                 raise HumanGate('CLEANUP_REQUIRED_BEFORE_PROMOTION')
@@ -593,3 +601,81 @@ def run_activation_worker(root: str | Path, db, *, provider=None, limit: int = 3
     finally:
         lock.release()
     return results
+
+
+def activate_completed_trial(root,db,repository_id,review,receipt):
+    """Stage a qualified completed trial in existing phases, without rerunning it."""
+    from .protected_roots import check_target
+    from .capability_trial import _opportunity_context,trial_facts
+    from .autonomous_trial import automatic_admission
+    from .trial_semantics import adoption_allowed,comparison_packet
+    from .secure_execution import ExecutionContract
+    from .opportunity_intelligence import _digest
+    from .capability_intelligence import CapabilityStore
+    root=Path(root).absolute()
+    plan=load_execution_plan(root,repository_id)
+    if (not plan or review.get('prepared_by')!='BOUNDED_DECLARATIVE_PREPARER_V1'
+            or plan_digest(plan)!=review.get('plan_digest')
+            or not adoption_allowed(receipt.get('evaluation',{}))):
+        return {'status':'NOT_ADOPTED','reason':'VERIFIED_SEMANTIC_NET_GAIN_REQUIRED'}
+    spec=ExecutionContract.from_dict(plan['execution'])
+    if not automatic_admission(spec,review,trial_facts(db,repository_id))['trial_eligible']:
+        raise SandboxRejected('AUTOMATIC_ACTIVATION_PERMISSION_CHANGED')
+    _opportunity_context(root,db,repository_id,spec,review)
+    source=check_target(root,root/'state/activation_work'/str(review['run_id'])/'source')
+    hashes=_tree_hashes(source)
+    output=receipt.get('outputs',{}).get(spec.expected_outputs[0],'')
+    if (receipt.get('source_snapshot_digest')!=_digest(hashes) or _digest(hashes)!=review['source_snapshot_digest']
+            or receipt.get('execution_contract_digest')!=_digest(spec.to_dict())
+            or receipt.get('opportunity_digest')!=review['opportunity_digest']
+            or receipt.get('source_pin')!=spec.source_pin or receipt.get('candidate_execution') is not True
+            or receipt.get('status')!='SANDBOX_EVALUATED' or receipt.get('exit_code')!=0 or receipt.get('timed_out')
+            or receipt.get('cleanup')!='CONTAINER_DESTROYED' or receipt.get('artifact_cleanup') not in {'REMOVED','NOT_CREATED'}
+            or receipt.get('filesystem_input_unchanged') is not True
+            or receipt['evaluation']['semantic']['packet_digest']!=_digest(comparison_packet(plan['evaluation'],output))
+            or receipt['evaluation']['semantic']['output_sha256']!=hashlib.sha256(output.encode()).hexdigest()):
+        raise SandboxRejected('COMPLETED_TRIAL_ACTIVATION_BINDING_REQUIRED')
+    lock=CrashSafeLock(root/'state/activation-worker.lock','pti-activation-worker')
+    if lock.acquire()!=LockState.ACQUIRED:
+        return {'status':'ACTIVATION_PENDING','reason':'ACTIVATION_WORKER_ACTIVE'}
+    try:
+        record=db.get_repository(repository_id)
+        store=CapabilityStore(db.path)
+        source_id='github:'+str(repository_id); implementation='impl:'+record.canonical_owner_repo
+        store.upsert_source(source_id,'GITHUB_REPOSITORY',record.canonical_owner_repo,record.url,repository_id)
+        if not store.get_implementation(implementation):
+            store.upsert_implementation(implementation,source_id,record.canonical_owner_repo.rsplit('/',1)[-1],'TOOL_OR_WORKFLOW')
+        if not store.get_capability(plan['target_capability']):
+            store.upsert_capability(plan['target_capability'],'公开文档文本处理','隔离执行已验证的公开文本转换；单次试验范围内保留结构与限定语')
+        store.link_implementation_capability(implementation,plan['target_capability'],'COMPLEMENT',
+            'completed-trial:'+receipt['evaluation']['semantic']['packet_digest'])
+        job_id=db.enqueue_activation(repository_id,TIER_2,'AVAILABLE','Completed offline trial; semantic net gain with no material loss')
+        job=db.claim_activation(job_id)
+        contract=_contract(db,repository_id,job_id,root)
+        contract['fetch_strategy']='REUSE_VERIFIED_COMPLETED_TRIAL'
+        try:
+            version=check_target(root,_version_root(root,repository_id,spec.source_pin))
+            snapshot=check_target(root,root/'state/activation_work'/str(job_id)/'source')
+            for destination in (version/'source',snapshot):
+                check_target(root,destination)
+                if destination.exists():
+                    if _tree_hashes(destination)!=hashes: raise SandboxRejected('COMPLETED_TRIAL_STAGING_CONFLICT')
+                else:
+                    shutil.copytree(source,destination)
+            version.mkdir(parents=True,exist_ok=True)
+            (version/'README.md').write_text((source/'README.md').read_text(encoding='utf-8'),encoding='utf-8')
+            rollback=_rollback_test(check_target(root,_active_pointer(root,repository_id)),spec.source_pin)
+            static=analyze_tree(source,policy_root=root) | {'source_hashes':hashes,
+                'reviewed_surface':'bounded declared entrypoint, locked artifact, declarative recipe and trusted runner'}
+            _record(db,repository_id,TIER_2,'ISOLATED_TEST_PASS',pinned_version=spec.source_pin,
+                    static_analysis_status='PASS',isolated_test_status='PASS',rollback_status='READY',evidence_maturity='TESTED')
+            functional={k:v for k,v in receipt.items() if k not in {'outputs','comparison','evaluation'}}
+            db.update_activation_job(job_id,'FUNCTIONAL_TEST_PASS',{'pin':spec.source_pin,'static_review':static,
+                'rollback':rollback,'functional':functional,'evaluation':receipt['evaluation'],
+                'completed_trial_reused':True},contract)
+        except (OSError,ValueError):
+            db.complete_activation(job_id,'FAILED_TERMINAL','COMPLETED_TRIAL_STAGING_FAILED')
+            raise
+    finally:
+        lock.release()
+    return run_activation_worker(root,db,repository_id=repository_id,limit=1)[0]

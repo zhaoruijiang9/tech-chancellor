@@ -109,6 +109,13 @@ class AutoTrialTests(unittest.TestCase):
 
     def prepare(self):
         from pti.execution_adapter import plan_digest
+        from pti.opportunity_intelligence import OPPORTUNITY_FIELDS
+        # Low attention is a notification choice, not a trial eligibility gate.
+        from datetime import datetime,timedelta
+        later=(datetime.fromisoformat(self.op['observed_at'].replace('Z','+00:00'))+timedelta(seconds=1)).isoformat()
+        self.op=record_opportunity(self.root,{k:self.op[k] for k in OPPORTUNITY_FIELDS} | {
+            'attention':False,'observed_at':later})
+        self.review['opportunity_digest']=self.op['evidence_digest']
         self.plan = {'execution': self.spec.to_dict(), 'target_capability': 'WEB_TEXT_EXTRACTION',
                      'evaluation': {'kind': 'BOUNDED_EXACT_TEXT_TRANSFORM', 'input_text': 'public fixture',
                                     'expected_output': 'article facts', 'baseline_output': 'navigation article facts'}}
@@ -155,7 +162,7 @@ class AutoTrialTests(unittest.TestCase):
         self.assertEqual(execute.call_count,1)
         self.assertEqual(Path(self.db.path).read_bytes(),before)
         from pti.opportunity_intelligence import list_opportunities
-        self.assertEqual(list_opportunities(self.root)['items'][0]['next_action'],'ACTIVATION_RECOMMENDED')
+        self.assertEqual(list_opportunities(self.root,include_no_action=True)['items'][0]['next_action'],'ACTIVATION_RECOMMENDED')
         # A completed execution with failed fact retention is not adoptable.
         receipt=json.loads(next((self.root/'state/automatic-trials').glob('*.receipt.json')).read_text())
         self.assertEqual(receipt['admission']['activation_eligible'],False)
@@ -171,7 +178,7 @@ class AutoTrialTests(unittest.TestCase):
             run_auto_trial(self.root,self.db,'2026-10-07T05:00:00Z')
         self.assertEqual(first['items'][0]['status'],'RUNTIME_UNAVAILABLE')
         from pti.opportunity_intelligence import list_opportunities
-        self.assertEqual(list_opportunities(self.root)['items'][0]['next_action'],'RUNTIME_UNAVAILABLE')
+        self.assertEqual(list_opportunities(self.root,include_no_action=True)['items'][0]['next_action'],'RUNTIME_UNAVAILABLE')
         self.assertEqual(runtime.call_count,2)
         execute.assert_not_called()
         self.assertFalse((self.root/'state/opportunity-trials').exists())
