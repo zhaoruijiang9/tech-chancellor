@@ -15,6 +15,30 @@ class RuntimeUnavailable(SandboxRejected):
     """Execution preparation failed before candidate code was started."""
 
 
+def prepare_trial_runtime(root, spec):
+    """Reuse qualified Node or managed Python; never resolve a candidate runtime."""
+    from .tiered_execution import load_profile
+    try:
+        backend = DockerWSL2Backend(root)
+        backend.health()
+        if spec.contract_version == 2:
+            config, _ = load_profile(Path(root))
+            if spec.runtime_ecosystem != 'NPM' or spec.sandbox_image != config['node_image']:
+                raise RuntimeUnavailable('RUNTIME_UNAVAILABLE:qualified Node required')
+            code, _, _ = backend._call('image', 'inspect', spec.sandbox_image, check=False)
+            if code:
+                backend._call('pull', spec.sandbox_image, timeout=300, output_limit=2_000_000)
+        elif spec.runtime_type == 'PYTHON':
+            runtime = prepare_python(root, backend)
+            if spec.sandbox_image != runtime['image']:
+                raise RuntimeUnavailable('RUNTIME_UNAVAILABLE:managed Python pin changed')
+        elif spec.sandbox_image not in backend.config['approved_images']:
+            raise RuntimeUnavailable('RUNTIME_UNAVAILABLE:approved runtime required')
+        return backend
+    except (SandboxRejected, OSError, subprocess.TimeoutExpired) as error:
+        raise RuntimeUnavailable('RUNTIME_UNAVAILABLE:existing runtime preparation failed') from error
+
+
 def registered_python(root, backend_proof):
     path = Path(root) / 'state/python-runtime.local.json'
     if check_target(root, path) != path.absolute():

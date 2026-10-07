@@ -298,13 +298,18 @@ def run_cycle(root, limit=3, now=None):
                                                                              'signals_digest':job.get('signals_digest')}
                 job['accounted'] = True
         _save(root,checkpoint_path,checkpoint)
-        loop_status = ('PARTIAL_FAILURE' if collected['failures'] or frontier['failures'] or runner_exit_code(reviewed) else
-                       'SUCCESS' if collected_now or results or frontier['status'] in {'SUCCESS','NOT_MODIFIED'} else 'IDLE')
+        from .autonomous_trial import run_auto_trial
+        automatic_trial = run_auto_trial(root,db,now)
+        loop_status = ('PARTIAL_FAILURE' if collected['failures'] or frontier['failures'] or runner_exit_code(reviewed)
+                       or automatic_trial['status'] in {'RUNTIME_UNAVAILABLE','EXECUTION_INCOMPLETE'} else
+                       'SUCCESS' if collected_now or results or automatic_trial['trials_run']
+                       or frontier['status'] in {'SUCCESS','NOT_MODIFIED'} else 'IDLE')
         receipt = {'cycle_id':cycle,'started_at':now,'completed_at':utc_now(),'loop_status':loop_status,
                    'collection':collected,'frontier_collection':frontier,'review':reviewed,
                    'opportunities_created':sum(x['observation_created'] for x in results),
                    'renewals_created':sum(x['origin']=='RENEWAL' and x['observation_created'] for x in results),
-                   'trials_run':0,'attention_items':[x for x in results if x['attention']],
+                   'trials_run':automatic_trial['trials_run'],'automatic_trial':automatic_trial,
+                   'attention_items':[x for x in results if x['attention']],
                    'automatic_upgrade':False,'automatic_retirement':False}
         receipt['evidence_digest'] = _digest(receipt)
         _save(root,root/'state/autonomous-loop'/('cycle-'+cycle+'.json'),receipt)
@@ -313,7 +318,8 @@ def run_cycle(root, limit=3, now=None):
                 'cycle_id':cycle,'loop_status':loop_status,'collection':collected,
                 'frontier_collection':frontier,
                 'opportunities_created':receipt['opportunities_created'],'renewals_created':receipt['renewals_created'],
-                'trials_run':0,'attention_items':receipt['attention_items']}
+                'trials_run':receipt['trials_run'],'automatic_trial':automatic_trial,
+                'attention_items':receipt['attention_items']}
     except Exception as error:
         failure = {'cycle_id':cycle,'started_at':now,'completed_at':utc_now(),'loop_status':'PARTIAL_FAILURE',
                    'collection':{'queued':0,'signals_seen':0,'requests':0,

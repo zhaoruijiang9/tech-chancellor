@@ -195,11 +195,19 @@ def functional_execution(root: Path, job_id: int, contract: dict, review: dict) 
     backend = DockerWSL2Backend(root)
     workspace = backend.prepare(spec, source, plan['evaluation']['input_text'], job_id)
     result = backend.run(spec, workspace)
+    return evaluate_trial_result(plan, result)
+
+
+def evaluate_trial_result(plan, result):
+    """Apply the existing bounded evaluator to an already completed execution."""
+    plan = validate_plan(plan)
+    spec = ExecutionContract.from_dict(plan['execution'])
     if spec.contract_version == 2 and result.get('artifact_cleanup') not in {'REMOVED', 'NOT_CREATED'}:
         raise SandboxRejected('ARTIFACT_CLEANUP_REQUIRED')
     if (result.get('timed_out') or result.get('exit_code') != 0
             or result.get('cleanup') != 'CONTAINER_DESTROYED' or not result.get('filesystem_input_unchanged')):
         raise SandboxRejected('SANDBOX_FUNCTIONAL_EXECUTION_FAILED')
+    result = dict(result)
     output = result.pop('outputs')[spec.expected_outputs[0]]
     task = plan['evaluation']
     if task['kind'] == 'BOUNDED_EXACT_TEXT_TRANSFORM':
@@ -219,6 +227,6 @@ def functional_execution(root: Path, job_id: int, contract: dict, review: dict) 
                   'metric': 'UTF8_BYTES_WITH_REQUIRED_LITERAL_FACT_RETENTION', 'baseline_bytes': baseline,
                   'candidate_bytes': candidate, 'reduction_ratio': round(reduction, 6),
                   'required_facts_retained': len(task['required_facts']),
-                  'scope': 'single synthetic task only; no general semantic quality claim'}
+                  'scope': 'single declared public/synthetic task only; no general semantic quality claim'}
     result.update(output_sha256=hashlib.sha256(output.encode()).hexdigest(), upstream_code_executed=True)
     return result, evaluation

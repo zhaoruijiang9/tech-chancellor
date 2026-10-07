@@ -206,6 +206,21 @@ def list_opportunities(root, limit=3, include_no_action=False):
                   and item['recommendation'] == 'TRIAL_RECOMMENDED' else item['recommendation'])
         observation = next((t for t in trials['items'] if t.get('opportunity_id') == item['opportunity_id']
                             and t.get('source_pin') == item['source']['revision']), None)
+        from .autonomous_trial import automatic_trial_progress
+        progress = automatic_trial_progress(root,item)
+        if action == 'TRIAL_RECOMMENDED' and not observation and progress:
+            if progress.get('status') == 'RUNTIME_UNAVAILABLE':
+                action = 'RUNTIME_UNAVAILABLE'
+            elif progress.get('status') in {'STARTED','EXECUTION_INCOMPLETE','COMPLETED'}:
+                action = 'REVIEW_TRIAL_RESULT'
+        if (observation and observation.get('automatic_trial') is True
+                and item['recommendation'] == 'TRIAL_RECOMMENDED'):
+            if observation['outcome'] in {'USEFUL_DELTA','SIGNIFICANT_DELTA'}:
+                action = 'ACTIVATION_RECOMMENDED'
+            elif observation['outcome'] in {'NO_DELTA','NEGATIVE','MARGINAL'}:
+                action, archived = 'NO_ACTION', True
+            else:
+                action = 'WATCH' if watch and watch['active'] else 'REVIEW_TRIAL_RESULT'
         renewal_review = None
         if 'renewal' in item:
             from .capability_renewal import reassessment
@@ -214,7 +229,7 @@ def list_opportunities(root, limit=3, include_no_action=False):
                                           renewal['signals'], datetime.now(timezone.utc).isoformat())
         rows.append({**item, 'comparison_stale': stale, 'next_action': action,
                      'watch_condition': watch, 'history_only': archived or item['recommendation'] == 'NO_ACTION',
-                     'trial_observation':observation, 'renewal_reassessment':renewal_review})
+                     'trial_observation':observation, 'automatic_trial':progress, 'renewal_reassessment':renewal_review})
     rows.sort(key=lambda item: (item['next_action'] != 'TRIAL_RECOMMENDED',
                                item['recommendation'] == 'NO_ACTION', item['opportunity_id']))
     return {'status': 'PARTIAL' if errors else 'OK', 'items': rows[:max(0, min(int(limit), 20))],

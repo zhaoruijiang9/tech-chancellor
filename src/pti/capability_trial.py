@@ -69,9 +69,20 @@ def _opportunity_context(root, db, repository_id, spec, review, *, execution=Tru
             'execution_contract':spec.to_dict(), 'execution_contract_digest':_digest(spec.to_dict())}
 
 
-def run_trial(root, db, repository_id, gap_id, spec, review, source, input_text, run_id):
-    """Execute only the explicitly requested reviewed candidate, without a queue."""
+def trial_facts(db, repository_id):
     from .policy_facts import implementation_facts
+    with db._connect() as c:
+        facts = implementation_facts(c, repository_id)
+        rows = c.execute('''SELECT r.assessment_json FROM risk_assessments r
+            JOIN capability_implementations i USING(implementation_id)
+            JOIN capability_sources s USING(source_id) WHERE s.github_repository_id=?''', (repository_id,))
+        facts['human_gate'] |= any(json.loads(r[0]).get('assessment_basis') == 'EXPLICIT_REVIEW'
+                                  and json.loads(r[0]).get('risk_tier', 0) >= 3 for r in rows)
+    return facts
+
+
+def run_trial(root, db, repository_id, gap_id, spec, review, source, input_text, run_id):
+    """Execute one reviewed candidate without activation or usage writes."""
     from .protected_roots import check_writable
     from .secure_execution import DockerWSL2Backend, SandboxRejected
     from .tiered_execution import load_profile
@@ -103,21 +114,20 @@ def run_trial(root, db, repository_id, gap_id, spec, review, source, input_text,
                 WHERE a.repository_id=? AND a.gap_id=? AND g.status NOT IN ('OBSERVED','DEFERRED','FILLED')''',
                 (repository_id, gap_id)).fetchone():
             raise SandboxRejected('EXPLICIT_REVIEWED_OPEN_GAP_TRIAL_REQUIRED')
-        facts = implementation_facts(c, repository_id)
-        rows = c.execute('''SELECT r.assessment_json FROM risk_assessments r
-            JOIN capability_implementations i USING(implementation_id)
-            JOIN capability_sources s USING(source_id) WHERE s.github_repository_id=?''', (repository_id,))
-        facts['human_gate'] |= any(json.loads(r[0]).get('assessment_basis') == 'EXPLICIT_REVIEW'
-                                  and json.loads(r[0]).get('risk_tier', 0) >= 3 for r in rows)
+    facts = trial_facts(db, repository_id)
     backend = DockerWSL2Backend(root)
     backend.health()
-    load_profile(root)
+    if spec.contract_version == 2:
+        load_profile(root)
     admission = assess_trial(spec.to_dict(), review, facts,
                              {'backend': True, 'dependency_build': True, 'public_egress': True})
     if not admission['trial_eligible']:
         raise SandboxRejected('TRIAL_CONTROLS_REQUIRED:' + ';'.join(admission['missing_controls']))
     workspace = backend.prepare(spec, source, input_text, run_id)
-    return admission, {**backend.run(spec, workspace), **context}
+    result = backend.run(spec, workspace)
+    if spec.contract_version == 1:
+        result['artifact_cleanup'] = 'NOT_CREATED'
+    return admission, {**result, **context}
 
 
 def latest_trial(connection, repository_id, gap_id=None):

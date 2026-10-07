@@ -104,6 +104,100 @@ class ProactiveTrialTests(unittest.TestCase):
         self.assertIsNone(list_opportunities(self.root)['items'][0]['trial_observation'])
 
 
+class AutoTrialTests(unittest.TestCase):
+    setUp = ProactiveTrialTests.setUp
+
+    def prepare(self):
+        from pti.execution_adapter import plan_digest
+        self.plan = {'execution': self.spec.to_dict(), 'target_capability': 'WEB_TEXT_EXTRACTION',
+                     'evaluation': {'kind': 'BOUNDED_EXACT_TEXT_TRANSFORM', 'input_text': 'public fixture',
+                                    'expected_output': 'article facts', 'baseline_output': 'navigation article facts'}}
+        directory = self.root/'state/secure_execution/plans'
+        directory.mkdir(parents=True)
+        self.review.update(automatic_trial=True, input_scope='PUBLIC_SYNTHETIC', run_id=12,
+                           plan_digest=plan_digest(self.plan),
+                           comparison={'incumbent':'Direct extraction', 'challenger':'a/b',
+                                       'decision':'COEXIST', 'net_value':'Bounded article cleanup',
+                                       'migration_cost':'One optional adapter', 'rollback':'KEEP_INCUMBENT_UNCHANGED',
+                                       'evidence':'Frozen public fixture and observed outputs'})
+        (directory/'repo-7.json').write_text(json.dumps(self.plan))
+        (directory/'repo-7.trial.json').write_text(json.dumps(self.review))
+
+    def test_actual_permissions_and_resource_bounds_veto_auto_execution(self):
+        from pti.autonomous_trial import automatic_admission
+        self.prepare()
+        self.assertTrue(automatic_admission(self.spec, self.review, {})['trial_eligible'])
+        for changes in ({'credential_requirements':['DEEPSEEK_API_KEY']}, {'data_sensitivity':'SENSITIVE'},
+                        {'privilege':'ADMIN'}, {'host_access':'SENSITIVE_HOST_ACCESS'},
+                        {'execution_mode':'PERSISTENT_SERVICE'}, {'lifecycle_policy':'REVIEWED_BUILD_ONLY'},
+                        {'build_command':['node','unrestricted-network-build.js']},
+                        {'network_policy':'PUBLIC_EGRESS','network_purpose':'Unbounded public requests'},
+                        {'memory_mb':1024}, {'cpus':2}):
+            with self.subTest(changes=changes):
+                self.assertFalse(automatic_admission(contract(**changes),self.review,{})['trial_eligible'])
+        self.assertFalse(automatic_admission(self.spec,self.review,{'human_gate':True})['trial_eligible'])
+
+    def test_cycle_trial_and_replay_are_one_shot_with_no_adoption_or_usage_writes(self):
+        from pti.autonomous_trial import run_auto_trial
+        self.prepare()
+        before = Path(self.db.path).read_bytes()
+        result = {'trial_origin':'OPPORTUNITY', 'opportunity_digest':self.op['evidence_digest'],
+                  'execution_contract':self.spec.to_dict(), 'execution_contract_digest':_digest(self.spec.to_dict()),
+                  'cleanup':'CONTAINER_DESTROYED','artifact_cleanup':'REMOVED',
+                  'filesystem_input_unchanged':True,'exit_code':0,'outputs':{'result.txt':'article facts'}}
+        with patch('pti.autonomous_trial.prepare_trial_runtime'), patch('pti.autonomous_trial.run_trial',
+                  return_value=({'trial_eligible':True},result)) as execute:
+            first = run_auto_trial(self.root,self.db,'2026-10-07T00:00:00Z')
+            repeat = run_auto_trial(self.root,self.db,'2026-10-07T01:00:00Z')
+        self.assertEqual(first['trials_run'],1)
+        self.assertEqual(first['items'][0]['outcome'],'USEFUL_DELTA')
+        self.assertEqual(repeat['trials_run'],0)
+        self.assertEqual(execute.call_count,1)
+        self.assertEqual(Path(self.db.path).read_bytes(),before)
+        from pti.opportunity_intelligence import list_opportunities
+        self.assertEqual(list_opportunities(self.root)['items'][0]['next_action'],'ACTIVATION_RECOMMENDED')
+        # A completed execution with failed fact retention is not adoptable.
+        receipt=json.loads(next((self.root/'state/automatic-trials').glob('*.receipt.json')).read_text())
+        self.assertEqual(receipt['admission']['activation_eligible'],False)
+
+    def test_runtime_failure_retries_after_backoff_without_candidate_failure(self):
+        from pti.autonomous_trial import run_auto_trial
+        from pti.common_runtime import RuntimeUnavailable
+        self.prepare()
+        with patch('pti.autonomous_trial.prepare_trial_runtime',side_effect=RuntimeUnavailable('offline')) as runtime, \
+             patch('pti.autonomous_trial.run_trial') as execute:
+            first=run_auto_trial(self.root,self.db,'2026-10-07T00:00:00Z')
+            run_auto_trial(self.root,self.db,'2026-10-07T01:00:00Z')
+            run_auto_trial(self.root,self.db,'2026-10-07T05:00:00Z')
+        self.assertEqual(first['items'][0]['status'],'RUNTIME_UNAVAILABLE')
+        from pti.opportunity_intelligence import list_opportunities
+        self.assertEqual(list_opportunities(self.root)['items'][0]['next_action'],'RUNTIME_UNAVAILABLE')
+        self.assertEqual(runtime.call_count,2)
+        execute.assert_not_called()
+        self.assertFalse((self.root/'state/opportunity-trials').exists())
+        with patch('pti.autonomous_trial.prepare_trial_runtime'), patch('pti.autonomous_trial.run_trial',
+                   return_value=({}, {'phase':'BUILD','timed_out':True})):
+            build=run_auto_trial(self.root,self.db,'2026-10-07T10:00:00Z')
+        self.assertEqual(build['trials_run'],0)
+        self.assertEqual(build['items'][0]['status'],'RUNTIME_UNAVAILABLE')
+        self.assertFalse((self.root/'state/opportunity-trials').exists())
+
+    def test_stale_or_changed_plan_and_independent_gate_never_reach_runtime(self):
+        from pti.autonomous_trial import run_auto_trial
+        from pti.policy_facts import set_policy_facts
+        self.prepare()
+        with patch('pti.autonomous_trial.prepare_trial_runtime') as runtime:
+            set_policy_facts(self.db,7,{'credential_requirements':['DEEPSEEK_API_KEY']},'independent-review')
+            self.assertEqual(run_auto_trial(self.root,self.db)['trials_run'],0)
+            runtime.assert_not_called()
+        # A reviewed plan is required even if an advisory opportunity says low risk.
+        (self.root/'state/secure_execution/plans/repo-7.json').write_text(json.dumps(self.plan | {
+            'evaluation':self.plan['evaluation'] | {'input_text':'changed input'}}))
+        with patch('pti.autonomous_trial.run_trial') as execute:
+            self.assertEqual(run_auto_trial(self.root,self.db)['trials_run'],0)
+            execute.assert_not_called()
+
+
 class RenewalTests(unittest.TestCase):
     def test_failed_trial_cannot_justify_replacement_or_retirement(self):
         from pti.capability_renewal import validate_comparison

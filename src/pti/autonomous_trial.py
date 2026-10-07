@@ -1,0 +1,193 @@
+"""One bounded offline trial per cycle; local reviewed plans are execution authority."""
+import json
+from pathlib import Path
+import re
+import subprocess
+
+from .capability_trial import assess_trial, run_trial, record_trial, trial_facts, _opportunity_context
+from .common_runtime import prepare_trial_runtime, RuntimeUnavailable
+from .execution_adapter import load_execution_plan, plan_digest, evaluate_trial_result
+from .models import utc_now
+from .opportunity_intelligence import list_opportunities, _digest
+from .protected_roots import check_target
+from .secure_execution import ExecutionContract, SandboxRejected, _tree_hashes
+
+
+def automatic_admission(spec, review, facts):
+    admission = assess_trial(spec.to_dict(), review, facts,
+                            {'backend':True, 'dependency_build':True, 'public_egress':True})
+    missing = admission['missing_controls'][:]
+    if review.get('automatic_trial') is not True or review.get('input_scope') != 'PUBLIC_SYNTHETIC':
+        missing.append('REVIEWED_PUBLIC_AUTOMATIC_PLAN_REQUIRED')
+    # Initial route is offline. Build egress is only locked npm acquisition with
+    # lifecycle disabled; no runtime HTTP, credentials or paid calls are admitted.
+    if (spec.network_policy != 'NONE' or spec.credential_requirements
+            or spec.execution_mode != 'ONE_SHOT' or spec.privilege != 'UNPRIVILEGED'
+            or spec.host_access not in {'NO_HOST_ACCESS','EXPLICIT_READ_ONLY_INPUT'}
+            or spec.data_sensitivity != 'PUBLIC' or spec.lifecycle_policy != 'DISABLED'
+            or spec.dependency_mode not in {'NONE','LOCKED'} or spec.build_command):
+        missing.append('OFFLINE_PUBLIC_ONE_SHOT_REQUIRED')
+    if spec.memory_mb > 512 or spec.cpus > 1 or spec.pids_limit > 64:
+        missing.append('LOW_RESOURCE_TRIAL_REQUIRED')
+    return {**admission, 'policy':'AUTONOMOUS_OFFLINE_TRIAL_V1',
+            'trial_eligible':not missing, 'missing_controls':missing}
+
+
+def _read(root, path, limit=100_000):
+    if check_target(root,path) != path.absolute() or not path.is_file() or path.stat().st_size > limit:
+        raise ValueError('AUTOMATIC_TRIAL_FILE_PATH_OR_SIZE')
+    value = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(value,dict):
+        raise ValueError('AUTOMATIC_TRIAL_OBJECT_REQUIRED')
+    return value
+
+
+def _write(root, path, value):
+    from .autonomous_intelligence import _save
+    _save(root,path,value)
+
+
+def _prepared_review(root, op):
+    plans = root/'state/secure_execution/plans'
+    if check_target(root,plans) != plans:
+        raise ValueError('AUTOMATIC_TRIAL_PLAN_DIRECTORY_LINK')
+    for path in sorted(plans.glob('repo-*.trial.json')) if plans.exists() else []:
+        try:
+            match = re.fullmatch(r'repo-(\d+)\.trial\.json',path.name)
+            review = _read(root,path)
+            if match and (review.get('opportunity_digest') == op['evidence_digest']
+                          or review.get('opportunity_id') == op['opportunity_id']):
+                return int(match[1]), {**review,'opportunity_digest':op['evidence_digest']}
+        except (OSError,ValueError):
+            continue
+    return None, None
+
+
+def automatic_trial_progress(root, op):
+    """A mutable attempt explains waiting; it never proves value or adoption."""
+    root = Path(root).absolute()
+    try:
+        repository_id, review = _prepared_review(root,op)
+        if review is None:
+            return None
+        plan = load_execution_plan(root,repository_id)
+        if (plan is None or plan_digest(plan) != review.get('plan_digest')
+                or plan['execution']['source_pin'] != op['source']['revision']):
+            return None
+        key = _digest([repository_id,review['plan_digest'],review['source_snapshot_digest']])
+        path = root/'state/automatic-trials'/(key+'.json')
+        return _read(root,path) if path.exists() else None
+    except (ValueError,OSError,KeyError,TypeError):
+        return None
+
+
+def run_auto_trial(root, db, now=None):
+    """Called under the autonomous-cycle lock. No adoption or usage projection."""
+    from .autonomous_intelligence import due
+    root, now = Path(root).absolute(), now or utc_now()
+    report = {'status':'IDLE','trials_run':0,'items':[],'skipped':[]}
+    opportunities = list_opportunities(root,20)['items']
+    for op in opportunities:
+        if op['next_action'] not in {'TRIAL_RECOMMENDED','RUNTIME_UNAVAILABLE'} or op['risk']['tier'] >= 3:
+            continue
+        # Public observations cannot supply executable commands or authorize
+        # installation. Only a prepared local plan and its bound review can.
+        repository_id, review = _prepared_review(root,op)
+        if review is None:
+            report['skipped'].append({'opportunity_id':op['opportunity_id'],'reason':'PREPARED_PLAN_REQUIRED'})
+            continue
+        try:
+            plan = load_execution_plan(root,repository_id)
+            if plan is None or plan_digest(plan) != review.get('plan_digest'):
+                raise ValueError('REVIEWED_PLAN_CHANGED')
+            spec = ExecutionContract.from_dict(plan['execution'])
+            context = _opportunity_context(root,db,repository_id,spec,review)
+            run_id = review.get('run_id')
+            if type(run_id) is not int or run_id < 1:
+                raise ValueError('REVIEWED_SOURCE_RUN_REQUIRED')
+            source = root/'state/activation_work'/str(run_id)/'source'
+            if check_target(root,source) != source or _digest(_tree_hashes(source)) != review.get('source_snapshot_digest'):
+                raise ValueError('REVIEWED_SOURCE_CHANGED')
+            admission = automatic_admission(spec,review,trial_facts(db,repository_id))
+            if not admission['trial_eligible']:
+                raise ValueError(';'.join(admission['missing_controls']))
+            key = _digest([repository_id,review['plan_digest'],review['source_snapshot_digest']])
+            claim = root/'state/automatic-trials'/(key+'.json')
+            prior = _read(root,claim) if claim.exists() else {}
+            if prior and (prior.get('status') != 'RUNTIME_UNAVAILABLE' or not due(prior.get('at'),1/6,now)):
+                report['skipped'].append({'opportunity_id':op['opportunity_id'],
+                                          'reason':'ONE_SHOT_ALREADY_CLAIMED','status':prior.get('status')})
+                continue
+            try:
+                prepare_trial_runtime(root,spec)
+            except RuntimeUnavailable:
+                _write(root,claim,{'status':'RUNTIME_UNAVAILABLE','at':now,'opportunity_id':op['opportunity_id']})
+                report['status']='RUNTIME_UNAVAILABLE'
+                report['items'].append({'opportunity_id':op['opportunity_id'],'status':'RUNTIME_UNAVAILABLE',
+                                        'candidate_execution':False,'outcome':'UNKNOWN'})
+                return report
+            if prior:
+                # Only preparation failures may retry. Once candidate execution
+                # is claimed, crashes require reconciliation rather than rerun.
+                check_target(root,claim).unlink()
+            check_target(root,claim)
+            claim.parent.mkdir(parents=True,exist_ok=True)
+            with claim.open('x',encoding='utf-8') as handle:
+                json.dump({'status':'STARTED','at':now,'opportunity_id':op['opportunity_id']},handle)
+            receipt_path = claim.with_suffix('.receipt.json')
+            report['status']='COMPLETED'
+            try:
+                _, result = run_trial(root,db,repository_id,None,spec,review,source,plan['evaluation']['input_text'],run_id)
+                candidate_execution = result.get('phase') != 'BUILD'
+                if not candidate_execution:
+                    failed = {'status':'RUNTIME_UNAVAILABLE','at':now,'outcome':'UNKNOWN',
+                              'opportunity_id':op['opportunity_id'],'candidate_execution':False,
+                              'reason':'DEPENDENCY_PREPARATION_INCOMPLETE'}
+                    _write(root,claim,failed)
+                    report['status']='RUNTIME_UNAVAILABLE'
+                    report['items'].append(failed)
+                    return report
+                report['trials_run'] = int(candidate_execution)
+                outputs = result.get('outputs',{})
+                comparison = dict(review['comparison'])
+                valid = (not result.get('timed_out') and result.get('exit_code') == 0
+                         and result.get('cleanup') == 'CONTAINER_DESTROYED'
+                         and result.get('artifact_cleanup') in {'REMOVED','NOT_CREATED'}
+                         and result.get('filesystem_input_unchanged') is True)
+                if valid:
+                    try:
+                        result, evaluation = evaluate_trial_result(plan,result)
+                        outcome = 'USEFUL_DELTA' if evaluation['outcome']=='IMPROVED' else 'NO_DELTA'
+                    except SandboxRejected as error:
+                        evaluation, outcome = {'outcome':'FAILED','reason':str(error)}, 'NEGATIVE'
+                    status = 'SANDBOX_EVALUATED'
+                else:
+                    evaluation, outcome, status = {'outcome':'INCOMPLETE'}, 'UNKNOWN', 'TRIAL_FAILED'
+                if outcome != 'USEFUL_DELTA':
+                    comparison.update(decision='KEEP_CURRENT',net_value='No verified net gain; '+outcome)
+                receipt = {**context,**result,'observed_at':now,'status':status,'outcome':outcome,
+                           'candidate_execution':candidate_execution,'outputs':outputs,'evaluation':evaluation,
+                           'comparison':comparison,'automatic_trial':True,'admission':admission}
+                _write(root,receipt_path,receipt)
+                record_trial(root,db,repository_id,None,spec.source_pin,receipt_path.relative_to(root))
+                _write(root,claim,{'status':'COMPLETED','at':now,'receipt':str(receipt_path.relative_to(root)),
+                                  'opportunity_id':op['opportunity_id'],'outcome':outcome})
+                report['items'].append({'opportunity_id':op['opportunity_id'],'status':status,'outcome':outcome,
+                                       'receipt':str(receipt_path.relative_to(root))})
+            except (SandboxRejected,OSError,ValueError,KeyError,subprocess.TimeoutExpired) as error:
+                # The executor always tears down. Without a returned execution
+                # receipt, value is UNKNOWN; dependency/provider glue is not a
+                # negative candidate value judgment. Do not silently rerun.
+                preparation_failed = str(error).startswith('BUILD_FAILED:')
+                if str(error).startswith('RUNTIME_FAILED:'):
+                    report['trials_run'] = 1
+                failed = {'status':'RUNTIME_UNAVAILABLE' if preparation_failed else 'EXECUTION_INCOMPLETE',
+                          'at':now,'outcome':'UNKNOWN',
+                          'opportunity_id':op['opportunity_id'],'reason':type(error).__name__}
+                _write(root,claim,failed)
+                report['status']=failed['status']
+                report['items'].append(failed)
+            return report
+        except (OSError,ValueError,KeyError,TypeError) as error:
+            report['skipped'].append({'opportunity_id':op['opportunity_id'],'reason':str(error)[:200]})
+    return report

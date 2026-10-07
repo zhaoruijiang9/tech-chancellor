@@ -104,12 +104,25 @@ class AutonomousTests(unittest.TestCase):
     def test_cadence_and_fingerprint_skip_same_cycle_without_network_or_llm(self):
         from pti.autonomous_intelligence import run_cycle
         clock='2026-10-05T00:00:00Z'
-        with patch('pti.autonomous_intelligence.collect',return_value={'queued':0,'signals_seen':0,'requests':0,'failures':[]}) as collect:
+        with patch('pti.autonomous_intelligence.collect',return_value={'queued':0,'signals_seen':0,'requests':0,'failures':[]}) as collect, \
+             patch('pti.autonomous_trial.run_auto_trial',side_effect=[
+                 {'status':'COMPLETED','trials_run':1,'items':[],'skipped':[]},
+                 {'status':'IDLE','trials_run':0,'items':[],'skipped':[]},
+                 {'status':'COMPLETED','trials_run':1,'items':[],'skipped':[]},
+                 {'status':'RUNTIME_UNAVAILABLE','trials_run':0,'items':[],'skipped':[]}]) as trial:
             first=run_cycle(self.root,limit=1,now=clock)
             second=run_cycle(self.root,limit=1,now=clock)
+            third=run_cycle(self.root,limit=1,now=clock)
+            unavailable=run_cycle(self.root,limit=1,now=clock)
             self.assertEqual(first['loop_status'],'SUCCESS')
             self.assertEqual(second['loop_status'],'IDLE')
             self.assertEqual(collect.call_count,1)
+            self.assertEqual(first['trials_run'],1)
+            self.assertEqual(second['trials_run'],0)
+            self.assertEqual(third['loop_status'],'SUCCESS')
+            self.assertEqual(unavailable['loop_status'],'PARTIAL_FAILURE')
+            self.assertEqual(unavailable['trials_run'],0)
+            self.assertEqual(trial.call_count,4)
 
     def test_independent_facts_force_human_gate_and_low_delta_stays_in_quiet_history(self):
         from pti.opportunity_review import review_packet
