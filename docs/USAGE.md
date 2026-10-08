@@ -68,6 +68,21 @@ Review retries are persisted in `stage_b_packet_state`: at most three attempts p
 
 Health separates `background_processing_health`, automatable pending/stalled work, human waiting and explained terminal business outcomes. Normal backlog or an existing human gate is not a process failure. Historical duplicate decisions remain visible as history-only warnings; they are not removed to improve health.
 
+Scheduled program success and natural validation are separate. Health reads the
+Windows TaskScheduler Operational log: a timer event 107 must link to the same
+instance's ordered start/action/completion events 100/200/201/102, with action
+result 0. Manual/API launch event 110 cannot pass natural validation. A missed
+schedule or logged-out refusal remains `NATURAL_VALIDATION_FAILED`, even after a
+successful manual run. An applied, verified local repair can show
+`NATURAL_REVALIDATION_PENDING` while keeping the historical failure visible;
+only a later complete natural chain passes. An unreadable log is not a pass.
+
+For a laptop's overnight task, `StartWhenAvailable` permits a missed scheduled
+run to catch up when conditions permit. It does not power on a shut-down machine
+or remove the task's account and battery conditions. The current Chancellor
+repair retains InteractiveToken (a logged-in session; locking is allowed) and
+AC power requirements. It changes neither global power policy nor credentials.
+
 ## Upgrade
 
 Before updating from v0.1.0, stop your own background runs and copy `state/`, `managed_capabilities/`, `user_artifacts/` and ignored/local config to a backup directory **outside the checkout**. Some old releases tracked installation manifests; Git may remove them when advancing to v0.2.0. Restore those specific local files from your backup after updating. Do not overwrite newer user data or delete the database.

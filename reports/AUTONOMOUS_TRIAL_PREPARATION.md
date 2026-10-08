@@ -81,7 +81,8 @@ not a new state machine, runtime, package manager or evaluator platform.
 Radar natural PASS remains its timer event 107 and matched completion on
 2026-10-06 20:30 CST. Chancellor has only missed-schedule event 153 (record 65161,
 2026-10-07 11:58:22 CST), result `0x800710E0`:
-**NATURAL_VALIDATION_PENDING**. Development cycles and wrapper checks are not
+**NATURAL_VALIDATION_FAILED** (label corrected on 2026-10-08: the recorded
+missed schedule was already a failure, not an unobserved run). Development cycles and wrapper checks are not
 natural scheduler proof. No scheduler change or manual scheduled-task trigger.
 
 Focused checks protect admission/secret boundaries, declarative fixed plans,

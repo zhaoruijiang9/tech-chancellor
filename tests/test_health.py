@@ -5,12 +5,71 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from pti.health import health_report
+from pti.health import health_report, _natural_validation
 from pti.capability_intelligence import CapabilityStore
 from pti.storage import Database
 
 
 class HealthReportTests(unittest.TestCase):
+    @staticmethod
+    def scheduler_snapshot():
+        return {"name": r"\PersonalTechIntelligence\PTI-Chancellor", "event_status": "READABLE",
+                "start_when_available": True,
+                "events": [{"id": 153, "record_id": 10, "at": "2026-10-07T03:58:22Z"}]}
+
+    @staticmethod
+    def scheduler_chain(origin=107, result="0"):
+        return [{"id": event_id, "record_id": 20 + index, "at": "2026-10-09T00:00:00Z",
+                 "instance_id": "one-instance", "result_code": result if event_id == 201 else None}
+                for index, event_id in enumerate([origin, 100, 200, 201, 102])]
+
+    def test_only_complete_successful_timer_chain_revalidates_natural_failure(self):
+        snapshot = self.scheduler_snapshot()
+        for chain in (self.scheduler_chain(origin=110), self.scheduler_chain()[:-1],
+                      self.scheduler_chain(result="1")):
+            with self.subTest(chain=chain):
+                snapshot["events"] = self.scheduler_snapshot()["events"] + chain
+                self.assertEqual(_natural_validation(snapshot)["status"], "NATURAL_VALIDATION_FAILED")
+        # A completion from another instance cannot complete this timer run.
+        mixed = self.scheduler_chain()
+        mixed[-1]["instance_id"] = "other-instance"
+        snapshot["events"] = self.scheduler_snapshot()["events"] + mixed
+        self.assertEqual(_natural_validation(snapshot)["status"], "NATURAL_VALIDATION_FAILED")
+        snapshot["events"] = self.scheduler_snapshot()["events"] + self.scheduler_chain()
+        result = _natural_validation(snapshot)
+        self.assertEqual(result["status"], "NATURAL_VALIDATION_PASS")
+        self.assertEqual(result["last_failure"]["record_id"], 10)
+        snapshot["event_status"] = "UNAVAILABLE"
+        self.assertEqual(_natural_validation(snapshot)["status"], "NOT_EVALUATED")
+
+    def test_health_preserves_failure_through_fix_and_manual_success_until_natural_completion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            Database(root / "state/intelligence.db").initialize()
+            snapshot = self.scheduler_snapshot()
+            fix = {"task_name": snapshot["name"], "applied_at": "2026-10-08T11:00:00Z",
+                   "changed_setting": "StartWhenAvailable", "after": True, "definition_delta_verified": True}
+            def task(name):
+                return {"name": name, "action": str(root), "last_result": "0", "status": "Ready"}
+            with patch("pti.health._task", side_effect=task), patch("pti.health._scheduler_evidence",
+                    return_value={snapshot["name"]: snapshot}):
+                report = health_report(root)
+                self.assertIn("SCHEDULER_NATURAL_VALIDATION_FAILED", report["issues"])
+                (root / "state/scheduler-repair.json").write_text(json.dumps(fix), encoding="utf-8")
+                snapshot["events"] += self.scheduler_chain(origin=110)
+                report = health_report(root)
+                self.assertIn("SCHEDULER_NATURAL_REVALIDATION_PENDING", report["issues"])
+                self.assertEqual(report["tasks"][1]["natural_validation"]["last_failure"]["record_id"], 10)
+                snapshot["start_when_available"] = False
+                self.assertIn("SCHEDULER_NATURAL_VALIDATION_FAILED", health_report(root)["issues"])
+                snapshot["start_when_available"] = True
+                snapshot["events"] = self.scheduler_snapshot()["events"] + self.scheduler_chain()
+                report = health_report(root)
+                self.assertEqual(report["tasks"][1]["natural_validation"]["status"], "NATURAL_VALIDATION_PASS")
+                self.assertNotIn("SCHEDULER_NATURAL_REVALIDATION_PENDING", report["issues"])
+                snapshot["events"].append({"id": 332, "record_id": 30, "at": "2026-10-09T01:00:00Z"})
+                self.assertIn("SCHEDULER_NATURAL_VALIDATION_FAILED", health_report(root)["issues"])
+
     def test_upstream_failure_is_visible_without_reclassifying_radar(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

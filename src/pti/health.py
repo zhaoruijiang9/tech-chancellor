@@ -4,6 +4,8 @@ import subprocess
 import time
 import os
 import shutil
+import base64
+from datetime import datetime
 from pathlib import Path
 
 from .packet_lifecycle import active_pending_count
@@ -37,6 +39,86 @@ def _task_belongs_to_root(task: dict, root: Path) -> bool:
     if not action or action == "unknown":
         return False
     return str(root).lower().replace("/", "\\") in action.replace("/", "\\")
+
+
+def _scheduler_evidence(names: list[str]) -> dict:
+    # Named event data avoids dependence on Windows' display language. Read only;
+    # neither querying health nor updating the dashboard can trigger a task.
+    script = r"""$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$rows = foreach ($name in TASK_NAMES) {
+    $task = Get-ScheduledTask -TaskPath '\PersonalTechIntelligence\' -TaskName ($name.Split('\')[-1])
+    $eventStatus = 'READABLE'
+    $events = @()
+    try {
+        $events = @(Get-WinEvent -LogName 'Microsoft-Windows-TaskScheduler/Operational' -FilterXPath "*[EventData[Data[@Name='TaskName']='$name']]" -MaxEvents 100)
+    } catch {
+        if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { $eventStatus = 'UNAVAILABLE' }
+    }
+    $records = @($events | ForEach-Object {
+        [xml]$xml = $_.ToXml()
+        $data = @{}
+        foreach ($v in $xml.Event.EventData.Data) { $data[[string]$v.Name] = [string]$v.'#text' }
+        [pscustomobject]@{id=$_.Id;record_id=$_.RecordId;at=[string]$xml.Event.System.TimeCreated.SystemTime;
+            instance_id=$(if ($data.InstanceId) {$data.InstanceId} else {$data.TaskInstanceId});result_code=$data.ResultCode}
+    })
+    [pscustomobject]@{name=$name;start_when_available=$task.Settings.StartWhenAvailable;event_status=$eventStatus;events=$records}
+}
+ConvertTo-Json -InputObject @($rows) -Depth 5 -Compress
+""".replace("TASK_NAMES", "@(" + ",".join("'" + name.replace("'", "''") + "'" for name in names) + ")")
+    try:
+        completed = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+                                    base64.b64encode(script.encode("utf-16-le")).decode("ascii")],
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
+        if completed.returncode == 0:
+            return {item["name"]: item for item in json.loads(completed.stdout)}
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        pass
+    return {}
+
+
+def _natural_validation(snapshot: dict, fix: dict | None = None) -> dict:
+    events = sorted(snapshot.get("events", []), key=lambda event: event["record_id"])
+    failures = [event for event in events if event["id"] in {153, 332}]
+    last_failure = failures[-1] if failures else None
+    timers = [event for event in events if event["id"] == 107 and event.get("instance_id")]
+    result = {"status": "NATURAL_VALIDATION_PENDING", "last_failure": last_failure}
+    if snapshot.get("event_status") != "READABLE":
+        result["status"] = "NOT_EVALUATED"
+        return result
+    if timers:
+        timer = timers[-1]
+        chain = [event for event in events if event.get("instance_id") == timer["instance_id"]
+                 and event["record_id"] >= timer["record_id"]]
+        # A timer-originated instance needs the complete, ordered OS chain.
+        # Event 110 (manual/API launch) is never natural validation.
+        ordered = []
+        for event in chain:
+            if event["id"] in {107, 100, 200, 201, 102}:
+                ordered.append(event["id"])
+            if event["id"] in {101, 103, 203} or (event["id"] == 201 and str(event.get("result_code")) != "0"):
+                if not last_failure or event["record_id"] > last_failure["record_id"]:
+                    last_failure = event
+                    result["last_failure"] = event
+        if (ordered == [107, 100, 200, 201, 102]
+                and not any(event["id"] == 110 for event in chain)
+                and (not last_failure or timer["record_id"] > last_failure["record_id"])):
+            result.update(status="NATURAL_VALIDATION_PASS", completed_at=chain[-1]["at"],
+                          instance_id=timer["instance_id"])
+    if result["status"] != "NATURAL_VALIDATION_PASS" and last_failure:
+        result["status"] = "NATURAL_VALIDATION_FAILED"
+    if (fix and fix.get("task_name") == snapshot.get("name") and fix.get("definition_delta_verified") is True
+            and fix.get("changed_setting") == "StartWhenAvailable" and fix.get("after") is True
+            and snapshot.get("start_when_available") is True):
+        try:
+            applied = datetime.fromisoformat(fix["applied_at"].replace("Z", "+00:00"))
+            observed = datetime.fromisoformat((result.get("completed_at") or (last_failure or {}).get("at")
+                                              or "1970-01-01T00:00:00Z").replace("Z", "+00:00"))
+            if applied.tzinfo is not None and observed.tzinfo is not None and applied > observed:
+                result.update(status="NATURAL_REVALIDATION_PENDING", fix_applied_at=fix["applied_at"])
+        except (KeyError, TypeError, ValueError):
+            pass
+    return result
 
 
 def health_report(root: str | Path) -> dict:
@@ -102,12 +184,30 @@ def health_report(root: str | Path) -> dict:
     tasks = [task if _task_belongs_to_root(task, root) else
              {"name": task["name"], "status": "NOT_INSTALLED", "last_result": "UNKNOWN"}
              for task in tasks]
+    names = [task["name"] for task in tasks if _task_belongs_to_root(task, root)
+             and task["name"].startswith("\\PersonalTechIntelligence\\PTI-")]
+    if names:
+        snapshots = _scheduler_evidence(names)
+        try:
+            fix = json.loads((state / "scheduler-repair.json").read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            fix = None
+        for task in tasks:
+            if task["name"] in names:
+                task["natural_validation"] = _natural_validation(snapshots.get(task["name"], {}), fix)
     task_failures = [task["name"] for task in tasks
                      if _task_belongs_to_root(task, root) and task.get("last_result") not in {"0", "UNKNOWN"}
                      and not (task.get('status') == 'Running' and task.get('last_result') == '267009')]
     active = active_pending_count(root / "chancellor_pending")
     status = "HEALTHY"
     issues = []
+    natural_states = {task.get("natural_validation", {}).get("status") for task in tasks}
+    if "NATURAL_VALIDATION_FAILED" in natural_states:
+        status = "DEGRADED"
+        issues.append("SCHEDULER_NATURAL_VALIDATION_FAILED")
+    elif "NATURAL_REVALIDATION_PENDING" in natural_states:
+        status = "DEGRADED"
+        issues.append("SCHEDULER_NATURAL_REVALIDATION_PENDING")
     from .candidate_pipeline import stalled_candidates
     stalled = stalled_candidates(root)
     if stalled:
