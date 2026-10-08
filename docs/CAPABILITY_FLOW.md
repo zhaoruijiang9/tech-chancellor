@@ -104,8 +104,10 @@ python run.py extract-code powershell --evidence-file docs/USAGE.md
 
 The command requires an already qualified installation. It reads one explicit
 Markdown file inside the current project and returns a text artifact and receipt
-in `reports/code-blocks/`. It never executes extracted code. A nonempty successful
-task records actual use through the existing activation/usage projection.
+in `reports/code-blocks/`. It never executes extracted code. Output generation
+does not record USED. [Task routing and real use](CAPABILITY_ROUTING.md) binds
+the output to a separate actual delivery before updating the existing usage
+projection.
 
 ## Test diet
 

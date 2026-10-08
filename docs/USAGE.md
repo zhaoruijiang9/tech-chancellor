@@ -122,6 +122,15 @@ while activation retains the existing ceilings and human gates.
 See [Gap model, evidence intake, lifecycle and APIs](GAPS.md) for contracts and
 examples. Availability alone cannot mark a gap FILLED.
 
+## Task routing and real use
+
+For existing-capability task routing, bounded calls and honest downstream-use
+recording, see [Capability routing and real use](CAPABILITY_ROUTING.md).
+`search-capabilities` includes a read-only `task_route`; it never invokes tools.
+`transform-text` and `extract-code` produce outputs only. Supply real downstream
+consumption through `record-use` to update USED, rather than treating an output
+or a project label as use.
+
 ## Development Checks
 
 During ordinary edits, run the focused modules for the affected user journey.

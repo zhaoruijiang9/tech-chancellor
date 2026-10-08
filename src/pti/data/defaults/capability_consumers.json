@@ -28,6 +28,40 @@
       "max_normalized_candidates": 5,
       "max_metadata_lookups": 3,
       "max_new_candidates": 2
+    },
+    {
+      "capability_id": "DOCUMENT_TEXT_PROCESSING",
+      "implementation_id": "impl:mixmark-io/turndown",
+      "consumer": "PROJECT_DOCUMENT_PROCESSING",
+      "adapter_type": "BOUNDED_TEXT_TRANSFORM",
+      "invoke_entrypoint": "pti.execution_adapter.transform_text",
+      "accepted_inputs": [
+        "PUBLIC_HTML_FILE"
+      ],
+      "structured_outputs": [
+        "MARKDOWN_DOCUMENT"
+      ],
+      "when_to_use": "Convert a selected structured public HTML document into reusable Markdown, preserving links, lists and code.",
+      "when_not_to_use": "A factual lookup, trivial reformatting, model-native processing is sufficient, or the input is not staged public HTML.",
+      "side_effects": "One existing offline disposable runtime; bounded local text output; no credential or paid call.",
+      "usage_evidence_policy": "Execution is not USED; a distinct project delivery must contain the bound output and demonstrate net benefit."
+    },
+    {
+      "capability_id": "CODE_BLOCK_EXTRACTION",
+      "implementation_id": "impl:earldouglas/codedown",
+      "consumer": "PROJECT_DOCUMENT_PROCESSING",
+      "adapter_type": "BOUNDED_CODE_EXTRACTION",
+      "invoke_entrypoint": "pti.execution_adapter.extract_code",
+      "accepted_inputs": [
+        "PROJECT_MARKDOWN_FILE"
+      ],
+      "structured_outputs": [
+        "CODE_TEXT"
+      ],
+      "when_to_use": "Extract exact language-selected code from project Markdown for a real downstream deliverable; never execute extracted code.",
+      "when_not_to_use": "An ordinary explanation, simple snippet copy, missing language, or model-native processing is sufficient.",
+      "side_effects": "One existing offline disposable runtime; bounded local text output; extracted code is never executed.",
+      "usage_evidence_policy": "Execution is not USED; a distinct project delivery must contain the bound output and demonstrate net benefit."
     }
   ]
 }

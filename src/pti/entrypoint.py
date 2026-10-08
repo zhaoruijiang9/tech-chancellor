@@ -26,7 +26,7 @@ from pti import __version__
 def main(project_root: Path | None = None) -> int:
     parser = argparse.ArgumentParser(description="TechChancellor local technical intelligence")
     parser.add_argument("--version", action="version", version=__version__)
-    parser.add_argument("action", nargs="?", choices=["prepare-runtime", "transform-text", "extract-code", "method-use", "autonomous-cycle", "opportunities", "opportunity-record", "personal-profile", "gap-detect", "gap-list", "gap-observe", "gap-confirm", "gap-intent", "gap-discover", "gap-select", "gap-activate", "init", "scan", "stage-b", "repair-stranded-candidates", "activation-run", "activation-status", "activation-search", "activation-readiness", "risk-readiness", "feedback", "pending-count", "health", "build-library", "my-capabilities", "search-capabilities", "dashboard", "install-shortcut", "migrate-capabilities", "check-upstream", "review-upstream", "review-delta"], default="scan")
+    parser.add_argument("action", nargs="?", choices=["route-task", "use-task", "record-use", "prepare-runtime", "transform-text", "extract-code", "method-use", "autonomous-cycle", "opportunities", "opportunity-record", "personal-profile", "gap-detect", "gap-list", "gap-observe", "gap-confirm", "gap-intent", "gap-discover", "gap-select", "gap-activate", "init", "scan", "stage-b", "repair-stranded-candidates", "activation-run", "activation-status", "activation-search", "activation-readiness", "risk-readiness", "feedback", "pending-count", "health", "build-library", "my-capabilities", "search-capabilities", "dashboard", "install-shortcut", "migrate-capabilities", "check-upstream", "review-upstream", "review-delta"], default="scan")
     parser.add_argument("repo", nargs="?")
     parser.add_argument("label", nargs="?")
     parser.add_argument("note", nargs="?", default="")
@@ -60,6 +60,18 @@ def main(project_root: Path | None = None) -> int:
     guard = validate_output_root(root)
     if not guard.allowed:
         parser.error(guard.reason)
+    if args.action in {'route-task','use-task','record-use'}:
+        from pti.capability_routing import read_task, route_task, execute_task, record_consumption
+        if not args.evidence_file:
+            if args.action != 'route-task' or not args.problem:
+                parser.error('task use requires a bounded --evidence-file; route-task also accepts --problem')
+            task = {'problem':args.problem}
+        elif args.action != 'record-use':
+            task = read_task(root,args.evidence_file)
+        result = (record_consumption(root,args.evidence_file) if args.action == 'record-use' else
+                  execute_task(root,task) if args.action == 'use-task' else route_task(root,task))
+        print(json.dumps(result,ensure_ascii=False,indent=2))
+        return 0
     if args.action == 'prepare-runtime':
         from pti.common_runtime import prepare_python
         if args.repo != 'python':
@@ -242,6 +254,13 @@ def main(project_root: Path | None = None) -> int:
                                      task_context=args.task_context, project_context=args.project_context,
                                      current_capabilities=args.current_capability, constraints=args.constraint,
                                      limit=args.limit, project_label=args.project_label)
+        from pti.capability_routing import route_task
+        if args.evidence_file:
+            from pti.capability_routing import read_task
+            task = read_task(root,args.evidence_file)
+        else:
+            task = {'problem':args.problem+' '+args.task_context}
+        result['task_route'] = route_task(root,task)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     if args.action == "stage-b":

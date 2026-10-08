@@ -28,5 +28,23 @@
   "volcengine/MineContext": {"human_summary": "桌面上下文采集与检索的研究参考。"},
   "TauricResearch/TradingAgents": {"human_summary": "金融多 agent 研究框架，不代表交易授权或盈利能力。"},
   "coleam00/archon": {"human_summary": "Agent workflow 编排和验证门的研究参考。"},
-  "nieledran/backtesting-engine": {"human_summary": "公开或合成数据上的量化回测研究参考；采用授权必须来自当前用户的决策。"}
+  "nieledran/backtesting-engine": {"human_summary": "公开或合成数据上的量化回测研究参考；采用授权必须来自当前用户的决策。"},
+  "mixmark-io/turndown": {
+    "human_summary": "把选定的结构化公开 HTML 转为可复用的 Markdown，保留链接、列表和代码。",
+    "when_to_use": [
+      "真实交付需要 HTML → Markdown，且普通模型直接处理不能稳定满足结构保留需求"
+    ],
+    "how_to_ask_codex": [
+      "把这份公开 HTML 整理成 Markdown；先按当前任务路由已有能力，普通模型足够时直接处理。"
+    ],
+    "expected_outputs": [
+      "Markdown 文本",
+      "输入、输出和固定来源绑定的回执"
+    ],
+    "user_entrypoint": "告诉 Codex 真实转换任务与选定的公开输入路径；系统先判断是否值得调用已有能力，普通模型足够时直接处理。",
+    "automatic_use_policy": "仅本项目 state/public-inputs 内的选定公开 HTML；离线隔离执行；调用不等于 USED。",
+    "main_limitations": [
+      "不处理动态网页、私密输入或凭据；小规模转换可能不抵偿 runtime 启动成本。"
+    ]
+  }
 }

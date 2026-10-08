@@ -64,12 +64,10 @@ def transform_text(root,repository_id,input_path,*,project='',workflow=''):
         'output_path':str(destination),'output_sha256':hashlib.sha256(output.encode()).hexdigest()}
     receipt_path=destination.with_suffix('.json')
     receipt_path.write_text(json.dumps(receipt,ensure_ascii=False,indent=2),encoding='utf-8')
-    real_use=bool(output.strip() and project.strip() and workflow.strip())
-    if real_use:
-        db.record_real_use(repository_id,project,workflow,'USED_SUCCESSFULLY',
-                           str(receipt_path.relative_to(root)),real_task_evidence=True)
+    # A caller label and an output are not downstream consumption. Promotion
+    # goes through record_consumption after a separate real delivery exists.
     return {'status':'TEXT_TRANSFORMED','output_path':str(destination),'receipt_path':str(receipt_path),
-            'usage_recorded':real_use}
+            'usage_recorded':False}
 
 
 def extract_code(root, language, input_path):
@@ -131,11 +129,8 @@ def extract_code(root, language, input_path):
                'output_sha256': hashlib.sha256(output.encode()).hexdigest(), 'extracted_code_executed': False}
     receipt_path = destination.with_suffix('.json')
     receipt_path.write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding='utf-8')
-    if output.strip():
-        db.record_real_use(repository_id, 'TechChancellor', 'documentation-code-extraction', 'USED_SUCCESSFULLY',
-                           str(receipt_path.relative_to(root)), real_task_evidence=True)
     return {'status': 'CODE_EXTRACTED' if output.strip() else 'NO_CODE_BLOCKS', 'output_path': str(destination),
-            'receipt_path': str(receipt_path), 'extracted_code_executed': False}
+            'receipt_path': str(receipt_path), 'extracted_code_executed': False, 'usage_recorded':False}
 
 
 def load_execution_plan(root: Path, repository_id: int) -> dict | None:
