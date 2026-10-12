@@ -1,0 +1,13 @@
+{
+  "name": "\\PersonalTechIntelligence\\PTI-Chancellor",
+  "start_when_available": true,
+  "event_status": "READABLE",
+  "events": [
+    {"id": 332, "record_id": 68987, "at": "2026-10-08T07:28:28.7113585Z", "instance_id": null},
+    {"id": 114, "record_id": 80811, "at": "2026-10-12T02:12:11.5043664Z", "instance_id": "{f3e77876-ffd4-494d-8359-6c6605c4e578}"},
+    {"id": 100, "record_id": 80854, "at": "2026-10-12T02:12:11.5118070Z", "instance_id": "{f3e77876-ffd4-494d-8359-6c6605c4e578}"},
+    {"id": 200, "record_id": 80855, "at": "2026-10-12T02:12:11.5118088Z", "instance_id": "{f3e77876-ffd4-494d-8359-6c6605c4e578}"},
+    {"id": 201, "record_id": 81036, "at": "2026-10-12T02:14:20.2734438Z", "instance_id": "{f3e77876-ffd4-494d-8359-6c6605c4e578}", "result_code": "0"},
+    {"id": 102, "record_id": 81037, "at": "2026-10-12T02:14:20.2736905Z", "instance_id": "{f3e77876-ffd4-494d-8359-6c6605c4e578}"}
+  ]
+}

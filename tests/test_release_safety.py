@@ -80,10 +80,15 @@ class ReleaseSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {}, clear=True):
             root = Path(temp)
             Database(root / "state/intelligence.db").initialize()
-            with patch("pti.health.shutil.which", return_value=None), patch("pti.health._task", side_effect=lambda name: {"name": name, "status": "QUERY_FAILED"}):
+            with patch("pti.health.shutil.which", return_value=None), patch("pti.health._task", side_effect=lambda name: {"name": name, "status": "NOT_INSTALLED"}):
                 result = health_report(root)
             self.assertEqual(result["status"], "HEALTHY")
             self.assertEqual(result["optional_components"], {"codex": "NOT_CONFIGURED", "github": "PUBLIC_ANONYMOUS", "scheduler": "NOT_INSTALLED"})
+            with patch("pti.health._task", side_effect=lambda name: {"name": name, "status": "QUERY_FAILED"}):
+                report = health_report(root)
+            self.assertEqual(report["status"], "NOT_EVALUATED")
+            self.assertEqual(report["optional_components"]["scheduler"], "NOT_EVALUATED")
+            self.assertEqual(report["background_processing_health"], "DEGRADED")
 
     def test_no_codex_keeps_pending_packet_and_releases_lock(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -194,6 +194,7 @@ def initialize_capability_schema(connection: sqlite3.Connection) -> None:
             reviewed_release_tag TEXT,
             reviewed_readme_sha TEXT,
             last_upstream_check TEXT,
+            last_upstream_attempt TEXT,
             last_upstream_change TEXT,
             last_review TEXT,
             upstream_freshness TEXT NOT NULL DEFAULT 'UNKNOWN',
@@ -250,6 +251,12 @@ def initialize_capability_schema(connection: sqlite3.Connection) -> None:
     }.items():
         if column not in columns:
             connection.execute(f"ALTER TABLE delta_review_queue ADD COLUMN {column} {definition}")
+    if 'last_upstream_attempt' not in {row[1] for row in connection.execute("PRAGMA table_info(source_freshness)")}:
+        connection.execute("ALTER TABLE source_freshness ADD COLUMN last_upstream_attempt TEXT")
+        # Legacy failure timestamps describe attempts, not successful evidence.
+        # The previous success time is unknown; fingerprints/history are retained.
+        connection.execute("UPDATE source_freshness SET last_upstream_attempt=last_upstream_check")
+        connection.execute("UPDATE source_freshness SET last_upstream_check=NULL WHERE last_check_status='CHECK_FAILED'")
 
 
 @dataclass
@@ -602,14 +609,19 @@ class CapabilityStore:
             ).fetchone()
             return dict(row) if row else None
 
+    def list_source_failures(self) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            return [dict(row) for row in connection.execute(
+                "SELECT * FROM source_freshness WHERE last_check_status='CHECK_FAILED'")]
+
     def record_source_baseline(self, source_id: str, fingerprint: Any, checked_at: str) -> None:
         with self._connect() as connection:
             connection.execute("""
                 INSERT INTO source_freshness(
                     source_id,current_head_sha,current_release_tag,current_release_published_at,
                     current_readme_sha,current_repository_updated_at,current_repository_pushed_at,
-                    last_upstream_check,upstream_freshness,review_freshness,last_check_status)
-                VALUES(?,?,?,?,?,?,?,?,'BASELINE_CAPTURED','UNKNOWN','BASELINE_CAPTURED')
+                    last_upstream_check,last_upstream_attempt,upstream_freshness,review_freshness,last_check_status)
+                VALUES(?,?,?,?,?,?,?,?,?,'BASELINE_CAPTURED','UNKNOWN','BASELINE_CAPTURED')
                 ON CONFLICT(source_id) DO UPDATE SET
                     current_head_sha=excluded.current_head_sha,
                     current_release_tag=excluded.current_release_tag,
@@ -618,6 +630,7 @@ class CapabilityStore:
                     current_repository_updated_at=excluded.current_repository_updated_at,
                     current_repository_pushed_at=excluded.current_repository_pushed_at,
                     last_upstream_check=excluded.last_upstream_check,
+                    last_upstream_attempt=excluded.last_upstream_attempt,
                     upstream_freshness='BASELINE_CAPTURED',
                     review_freshness='UNKNOWN',
                     last_check_status='BASELINE_CAPTURED',
@@ -627,7 +640,7 @@ class CapabilityStore:
                 source_id, fingerprint.head_sha, fingerprint.release_tag,
                 fingerprint.release_published_at, fingerprint.readme_sha,
                 fingerprint.repository_updated_at, fingerprint.repository_pushed_at,
-                checked_at,
+                checked_at, checked_at,
             ))
 
     def record_source_check(
@@ -647,7 +660,7 @@ class CapabilityStore:
                 UPDATE source_freshness SET
                     current_head_sha=?,current_release_tag=?,current_release_published_at=?,
                     current_readme_sha=?,current_repository_updated_at=?,current_repository_pushed_at=?,
-                    last_upstream_check=?,last_upstream_change=CASE WHEN ? THEN ? ELSE last_upstream_change END,
+                    last_upstream_check=?,last_upstream_attempt=?,last_upstream_change=CASE WHEN ? THEN ? ELSE last_upstream_change END,
                     upstream_freshness=?,review_freshness=?,last_check_status=?,
                     last_error_class=NULL,last_error_code=NULL
                 WHERE source_id=?
@@ -655,7 +668,7 @@ class CapabilityStore:
                 fingerprint.head_sha, fingerprint.release_tag,
                 fingerprint.release_published_at, fingerprint.readme_sha,
                 fingerprint.repository_updated_at, fingerprint.repository_pushed_at,
-                checked_at, int(changed), checked_at,
+                checked_at, checked_at, int(changed), checked_at,
                 "CHANGED" if changed or previously_stale else "UNCHANGED",
                 "STALE" if review_stale else old["review_freshness"],
                 "CHANGE_DETECTED" if changed else "NO_CHANGE",
@@ -691,10 +704,10 @@ class CapabilityStore:
         with self._connect() as connection:
             connection.execute("""
                 INSERT INTO source_freshness(
-                    source_id,last_upstream_check,last_check_status,last_error_class,last_error_code)
+                    source_id,last_upstream_attempt,last_check_status,last_error_class,last_error_code)
                 VALUES(?,?,'CHECK_FAILED',?,?)
                 ON CONFLICT(source_id) DO UPDATE SET
-                    last_upstream_check=excluded.last_upstream_check,
+                    last_upstream_attempt=excluded.last_upstream_attempt,
                     last_check_status=excluded.last_check_status,
                     last_error_class=excluded.last_error_class,
                     last_error_code=excluded.last_error_code

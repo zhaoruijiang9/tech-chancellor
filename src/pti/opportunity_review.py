@@ -96,7 +96,8 @@ class CodexOpportunityReviewer:
             env = {k:v for k,v in os.environ.items() if k.upper() in {
                 'SYSTEMROOT','WINDIR','TEMP','TMP','PATH','USERPROFILE','APPDATA','LOCALAPPDATA','CODEX_HOME','HOME'}}
             completed = subprocess.run(args,input=prompt,text=True,env=env,
-                encoding='utf-8',errors='replace',capture_output=True,timeout=300,check=False)
+                encoding='utf-8',errors='replace',capture_output=True,timeout=300,check=False,
+                creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
             if completed.returncode:
                 path = self.root/'state/opportunity-reviews'/('failure-'+uuid.uuid4().hex+'.json')
                 if check_target(self.root,path) != path.absolute():

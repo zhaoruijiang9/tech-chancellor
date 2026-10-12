@@ -21,7 +21,7 @@ function Protect-ErrorText([string]$Text) {
 try {
     $stage = 'STAGE_B'
     $psi = [Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = if (Test-Path (Join-Path $root '.venv\Scripts\python.exe')) { Join-Path $root '.venv\Scripts\python.exe' } elseif (Get-Command python -ErrorAction SilentlyContinue) { (Get-Command python).Source } else { throw 'PYTHON_NOT_CONFIGURED' }
+    $psi.FileName = if (Test-Path (Join-Path $root '.venv\Scripts\pythonw.exe')) { Join-Path $root '.venv\Scripts\pythonw.exe' } elseif (Get-Command pythonw -ErrorAction SilentlyContinue) { (Get-Command pythonw).Source } else { throw 'PYTHON_NOT_CONFIGURED' }
     $psi.WorkingDirectory = $root
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true

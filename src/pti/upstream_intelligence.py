@@ -92,15 +92,34 @@ def classify_change(old: Fingerprint, new: Fingerprint, state: str) -> dict[str,
     }
 
 
-def _is_due(last_check: str | None, state: str, now: str) -> bool:
+def _is_due(last_check: str | None, state: str, now: str, *, failed: bool = False) -> bool:
     if not last_check:
         return True
     try:
         last = datetime.fromisoformat(last_check.replace("Z", "+00:00"))
         current = datetime.fromisoformat(now.replace("Z", "+00:00"))
-        return (current - last).total_seconds() >= CADENCE_DAYS.get(state, 14) * 86400
+        interval = 6 * 3600 if failed else CADENCE_DAYS.get(state, 14) * 86400
+        return (current - last).total_seconds() >= interval
     except ValueError:
         return True
+
+
+def source_due(freshness: dict | None, state: str, now: str) -> bool:
+    freshness = freshness or {}
+    failed = freshness.get("last_check_status") == "CHECK_FAILED"
+    return _is_due(freshness.get("last_upstream_attempt" if failed else "last_upstream_check"),
+                   state, now, failed=failed)
+
+
+def due_sources(store: CapabilityStore, now: str) -> list[dict]:
+    rows = [(source, store.get_source_freshness(source['source_id']) or {})
+            for source in store.list_monitor_sources()]
+    rows = [(source, freshness) for source, freshness in rows
+            if source_due(freshness, source['monitoring_state'], now)]
+    # Resolve outstanding failures before spending the bounded check slots on normal freshness.
+    rows.sort(key=lambda pair: (pair[1].get('last_check_status') != 'CHECK_FAILED',
+                               pair[1].get('last_upstream_attempt') or pair[1].get('last_upstream_check') or ''))
+    return [source for source, _ in rows]
 
 
 def check_upstream(
@@ -127,9 +146,7 @@ def check_upstream(
     }
     for source in store.list_monitor_sources():
         old_row = store.get_source_freshness(source["source_id"])
-        if not force and old_row and old_row["last_check_status"] != "CHECK_FAILED" and not _is_due(
-            old_row["last_upstream_check"], source["monitoring_state"], now
-        ):
+        if not force and not source_due(old_row, source["monitoring_state"], now):
             result["skipped_not_due"] += 1
             continue
         old = Fingerprint.from_row(old_row) if old_row and old_row.get("current_head_sha") else None
@@ -163,11 +180,14 @@ def check_upstream(
             result["failure_class"] = "SYSTEM"
             store.record_source_failure(source["source_id"], now, "SYSTEM", type(error).__name__)
     result["request_count"] = int(getattr(provider, "request_count", 0))
+    result["unresolved_failures"] = len(store.list_source_failures())
     result["status"] = (
         "FAILED" if result["failures"] and not result["checked"]
         else "PARTIAL_FAILURE" if result["failures"]
         else "CHANGE_DETECTED" if result["changes_detected"]
         else "BASELINE_CAPTURED" if result["baseline_captured"]
+        else "NOT_EVALUATED" if result["unresolved_failures"] and not result["checked"]
+        else "NOT_DUE" if not result["checked"]
         else "NO_CHANGE"
     )
     result["completed_at"] = datetime.now(timezone.utc).isoformat()

@@ -154,6 +154,7 @@ def run_stage_b(root: str | Path, limit: int = 5, repository: str | None = None)
                     completed = subprocess.run(
                         [str(CODEX_EXE), "exec", *model_args, "--cd", str(root), "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check", "--output-schema", str(review_schema), "--output-last-message", str(raw_path), "-"],
                         input=_prompt(packet), text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=300, check=False,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     )
                     if completed.returncode != 0:
                         detail = (completed.stderr or completed.stdout or '').lower()

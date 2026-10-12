@@ -260,8 +260,9 @@ class BackgroundRecoveryTests(unittest.TestCase):
                 ('CHANCELLOR_NOT_EVALUATED', 1, 1), ('INVALID', 0, 1)]:
             (self.root / 'run.py').write_text(f'import json\nprint(json.dumps({{"status": {status!r}, "run_id": "fixture"}}))\nraise SystemExit({code})\n')
             result = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-File', str(self.root / wrapper.name), '-Limit', '1'],
-                                    cwd=self.root, capture_output=True, timeout=30)
-            self.assertEqual(result.returncode, expected, result.stderr)
+                                    cwd=self.root, capture_output=True, timeout=30,
+                                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            self.assertEqual(result.returncode, expected, f'{status}: {result.stderr!r}')
         records = [json.loads(line.lstrip('\ufeff')) for line in (self.root / 'state/background-runner.jsonl').read_text(encoding='utf-8').splitlines()]
         self.assertTrue(any(row['reason_code'] == 'RUNNER_COMPLETE' and row['process_exit'] == 0 for row in records))
         self.assertTrue(any(row['reason_code'] == 'STAGE_B_PROCESS_FAILURE' and row['process_exit'] == 1 for row in records))

@@ -129,7 +129,7 @@ def collect(root, db, checkpoint, now, cycle):
     from .github_api import GitHubClient, RequestBudget
     from .discovery import run_discovery
     from .capability_intelligence import CapabilityStore
-    from .upstream_intelligence import check_upstream, GitHubFingerprintProvider, _is_due
+    from .upstream_intelligence import check_upstream, GitHubFingerprintProvider, due_sources
     client = GitHubClient(budget=RequestBudget(20))
     snapshot = personal_snapshot(root)
     config_path = root/'config/discovery.json'
@@ -213,9 +213,7 @@ def collect(root, db, checkpoint, now, cycle):
                                           'signals_digest':external_digest,
                                           'assessment':result['renewal_search_assessment']}
         store = CapabilityStore(db.path)
-        sources = store.list_monitor_sources()
-        sources = [s for s in sources if _is_due((store.get_source_freshness(s['source_id']) or {}).get('last_upstream_check'),s['monitoring_state'],now)]
-        sources.sort(key=lambda s:(store.get_source_freshness(s['source_id']) or {}).get('last_upstream_check') or '')
+        sources = due_sources(store, now)
         monitor = check_upstream(_BoundedMonitor(store,sources[:2]),GitHubFingerprintProvider(budget=10),now=now)
         result['known_source_check'] = monitor
         if monitor['failures']:

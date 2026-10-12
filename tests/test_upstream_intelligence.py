@@ -1,4 +1,6 @@
 import tempfile
+import sqlite3
+from contextlib import closing
 import unittest
 from pathlib import Path
 
@@ -133,14 +135,30 @@ class UpstreamIntelligenceTests(unittest.TestCase):
             now="2026-09-29T00:00:00Z",
         )
         self.assertEqual(failed["failures"], 1)
+        blocked = check_upstream(self.store, StaticProvider(self.base), now="2026-09-29T00:01:00Z")
+        self.assertEqual(blocked["status"], "NOT_EVALUATED")
+        self.assertEqual(blocked["checked"], 0)
+        self.assertEqual(blocked["request_count"], 0)
+        self.assertEqual(blocked["unresolved_failures"], 1)
+        self.assertIsNone(self.store.get_source_freshness("github:1")["last_upstream_check"])
+        from pti.upstream_intelligence import due_sources
+        self.assertEqual(len(due_sources(self.store, "2026-09-29T06:00:00Z")), 1)
         recovered = check_upstream(
-            self.store, StaticProvider(self.base), now="2026-09-29T00:01:00Z"
+            self.store, StaticProvider(self.base), now="2026-09-29T06:00:00Z"
         )
         freshness = self.store.get_source_freshness("github:1")
         self.assertEqual(recovered["baseline_captured"], 1)
         self.assertEqual(freshness["current_head_sha"], self.base.head_sha)
         self.assertEqual(freshness["last_check_status"], "BASELINE_CAPTURED")
         self.assertIsNone(freshness["last_error_class"])
+        self.assertEqual(freshness["last_upstream_check"], "2026-09-29T06:00:00Z")
+        self.assertEqual(freshness["last_upstream_attempt"], freshness["last_upstream_check"])
+        check_upstream(self.store, StaticProvider(failure=MonitorFailure("NETWORK", "offline")),
+                       now="2026-09-30T00:00:00Z", force=True)
+        self.assertEqual(self.store.get_source_freshness("github:1")["last_upstream_check"], freshness["last_upstream_check"])
+        self.assertEqual(len(due_sources(self.store, "2026-09-30T06:00:00Z")), 1)
+        check_upstream(self.store, StaticProvider(self.base), now="2026-09-30T06:00:00Z")
+        self.assertEqual(due_sources(self.store, "2026-10-01T06:00:00Z"), [])
 
     def test_unchanged_source_is_skipped_until_state_based_cadence(self):
         check_upstream(self.store, StaticProvider(self.base), now="2026-09-29T00:00:00Z", force=True)
@@ -148,6 +166,20 @@ class UpstreamIntelligenceTests(unittest.TestCase):
         result = check_upstream(self.store, provider, now="2026-09-30T00:00:00Z")
         self.assertEqual(result["skipped_not_due"], 1)
         self.assertEqual(provider.calls, [])
+        self.assertEqual(result["status"], "NOT_DUE")
+
+    def test_legacy_failed_attempt_migrates_without_fabricating_success_or_losing_fingerprint(self):
+        check_upstream(self.store, StaticProvider(self.base), now="2026-09-29T00:00:00Z", force=True)
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("ALTER TABLE source_freshness DROP COLUMN last_upstream_attempt")
+            connection.execute("UPDATE source_freshness SET last_upstream_check='2026-09-30T00:00:00Z', "
+                               "last_check_status='CHECK_FAILED',last_error_class='NETWORK',last_error_code='NETWORK_ERROR'")
+        row = self.store.get_source_freshness("github:1")
+        self.assertEqual(row["current_head_sha"], self.base.head_sha)
+        self.assertIsNone(row["last_upstream_check"])
+        self.assertEqual(row["last_upstream_attempt"], "2026-09-30T00:00:00Z")
+        self.assertEqual(row["last_error_code"], "NETWORK_ERROR")
+        self.assertEqual(self.store.get_source_freshness("github:1"), row)
 
     def test_change_classification_requires_relevant_failed_project_evidence(self):
         only_version = Fingerprint(

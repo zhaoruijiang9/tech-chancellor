@@ -12,21 +12,46 @@ from .packet_lifecycle import active_pending_count
 
 
 def _task(name: str) -> dict:
+    if os.name != "nt":
+        return {"name": name, "status": "NOT_INSTALLED", "last_result": "UNKNOWN"}
+    # Scheduler COM properties have stable names and numeric state/result codes.
+    # Display labels from schtasks vary with the Windows UI language.
+    script = r"""$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$name = TASK_NAME
+try {
+    $service = New-Object -ComObject Schedule.Service
+    $service.Connect()
+    $split = $name.LastIndexOf('\')
+    $folder = $service.GetFolder($name.Substring(0, $split))
+    $task = $folder.GetTask($name.Substring($split + 1))
+    $states = @('Unknown','Disabled','Queued','Ready','Running')
+    $actions = @($task.Definition.Actions | ForEach-Object { $_.Path + ' ' + $_.Arguments })
+    [pscustomobject]@{name=$name;status=$states[[int]$task.State];last_result=[string]$task.LastTaskResult;
+        last_run=$task.LastRunTime.ToString('o');next_run=$task.NextRunTime.ToString('o');action=($actions -join '; ')} |
+        ConvertTo-Json -Compress
+} catch {
+    $exception = $_.Exception
+    while ($exception.InnerException) { $exception = $exception.InnerException }
+    $status = if ($exception.HResult -in @(-2147024894,-2147024893)) { 'NOT_INSTALLED' } else { 'QUERY_FAILED' }
+    [pscustomobject]@{name=$name;status=$status;last_result='UNKNOWN';error_code=$exception.HResult} |
+        ConvertTo-Json -Compress
+}
+""".replace("TASK_NAME", "'" + name.replace("'", "''") + "'")
     try:
-        completed = subprocess.run(["schtasks", "/query", "/tn", name, "/fo", "LIST", "/v"],
-                                   capture_output=True, text=True, encoding="oem", errors="replace", timeout=10)
-    except (OSError, subprocess.SubprocessError) as error:
-        return {"name": name, "status": "QUERY_FAILED", "error": str(error)}
-    values = {}
-    for line in completed.stdout.splitlines():
-        if ":" in line:
-            key, value = line.split(":", 1)
-            values[key.strip()] = value.strip()
-    return {"name": name, "status": values.get("Status", "UNKNOWN"),
-            "last_result": values.get("Last Result", "UNKNOWN"),
-            "last_run": values.get("Last Run Time", "UNKNOWN"),
-            "next_run": values.get("Next Run Time", "UNKNOWN"),
-            "action": values.get("Task To Run", "UNKNOWN"), "query_exit": completed.returncode}
+        completed = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+                                    base64.b64encode(script.encode("utf-16-le")).decode("ascii")],
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if completed.returncode == 0:
+            value = json.loads(completed.stdout)
+            if isinstance(value, dict) and value.get("name") == name and value.get("status"):
+                if value.get("last_result") != "UNKNOWN":
+                    value["last_result"] = str(int(value["last_result"]) & 0xffffffff)
+                return value
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return {"name": name, "status": "QUERY_FAILED", "last_result": "UNKNOWN"}
 
 
 def _latest(connection, table: str) -> dict | None:
@@ -69,7 +94,8 @@ ConvertTo-Json -InputObject @($rows) -Depth 5 -Compress
     try:
         completed = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand",
                                     base64.b64encode(script.encode("utf-16-le")).decode("ascii")],
-                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if completed.returncode == 0:
             return {item["name"]: item for item in json.loads(completed.stdout)}
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
@@ -79,9 +105,14 @@ ConvertTo-Json -InputObject @($rows) -Depth 5 -Compress
 
 def _natural_validation(snapshot: dict, fix: dict | None = None) -> dict:
     events = sorted(snapshot.get("events", []), key=lambda event: event["record_id"])
-    failures = [event for event in events if event["id"] in {153, 332}]
+    timers = [event for event in events if event["id"] in {107, 114} and event.get("instance_id")]
+    natural_instances = {event['instance_id'] for event in timers}
+    manual_instances = {event.get('instance_id') for event in events if event['id'] == 110}
+    failures = [event for event in events if event["id"] in {153, 332} or (
+        event.get('instance_id') in natural_instances - manual_instances and (
+            event['id'] in {101, 103, 203} or
+            (event['id'] == 201 and str(event.get('result_code')) != '0')))]
     last_failure = failures[-1] if failures else None
-    timers = [event for event in events if event["id"] == 107 and event.get("instance_id")]
     result = {"status": "NATURAL_VALIDATION_PENDING", "last_failure": last_failure}
     if snapshot.get("event_status") != "READABLE":
         result["status"] = "NOT_EVALUATED"
@@ -90,21 +121,21 @@ def _natural_validation(snapshot: dict, fix: dict | None = None) -> dict:
         timer = timers[-1]
         chain = [event for event in events if event.get("instance_id") == timer["instance_id"]
                  and event["record_id"] >= timer["record_id"]]
-        # A timer-originated instance needs the complete, ordered OS chain.
+        # A timer or OS missed-schedule catch-up needs the complete ordered chain.
         # Event 110 (manual/API launch) is never natural validation.
         ordered = []
         for event in chain:
-            if event["id"] in {107, 100, 200, 201, 102}:
+            if event["id"] in {107, 114, 100, 200, 201, 102}:
                 ordered.append(event["id"])
             if event["id"] in {101, 103, 203} or (event["id"] == 201 and str(event.get("result_code")) != "0"):
                 if not last_failure or event["record_id"] > last_failure["record_id"]:
                     last_failure = event
                     result["last_failure"] = event
-        if (ordered == [107, 100, 200, 201, 102]
+        if (ordered == [timer["id"], 100, 200, 201, 102]
                 and not any(event["id"] == 110 for event in chain)
                 and (not last_failure or timer["record_id"] > last_failure["record_id"])):
             result.update(status="NATURAL_VALIDATION_PASS", completed_at=chain[-1]["at"],
-                          instance_id=timer["instance_id"])
+                          instance_id=timer["instance_id"], origin_event=timer["id"])
     if result["status"] != "NATURAL_VALIDATION_PASS" and last_failure:
         result["status"] = "NATURAL_VALIDATION_FAILED"
     if (fix and fix.get("task_name") == snapshot.get("name") and fix.get("definition_delta_verified") is True
@@ -158,6 +189,9 @@ def health_report(root: str | Path) -> dict:
         from .background_queue import inventory
         queue_inventory = inventory(root, connection)
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        unresolved_sources = [dict(row) for row in connection.execute(
+            "SELECT source_id,last_error_class,last_error_code FROM source_freshness WHERE last_check_status='CHECK_FAILED'"
+        )] if 'source_freshness' in tables else []
         human_waiting = connection.execute("SELECT count(*) FROM activation_records WHERE activation_state='BLOCKED_HUMAN'").fetchone()[0] if 'activation_records' in tables else 0
         terminal_explained = sum(json.loads(row[0]).get('ACTION') in {'IGNORE', 'ARCHIVE'} for row in
             connection.execute('SELECT decision_json FROM chancellor_decisions')) if 'chancellor_decisions' in tables else 0
@@ -181,7 +215,7 @@ def health_report(root: str | Path) -> dict:
             stale_locks.append(name)
     tasks = [_task(r"\PersonalTechIntelligence\PTI-Radar-Scan"),
              _task(r"\PersonalTechIntelligence\PTI-Chancellor")]
-    tasks = [task if _task_belongs_to_root(task, root) else
+    tasks = [task if _task_belongs_to_root(task, root) or task.get("status") == "QUERY_FAILED" else
              {"name": task["name"], "status": "NOT_INSTALLED", "last_result": "UNKNOWN"}
              for task in tasks]
     names = [task["name"] for task in tasks if _task_belongs_to_root(task, root)
@@ -194,13 +228,20 @@ def health_report(root: str | Path) -> dict:
             fix = None
         for task in tasks:
             if task["name"] in names:
-                task["natural_validation"] = _natural_validation(snapshots.get(task["name"], {}), fix)
+                try:
+                    task_fix = json.loads((state / "scheduler-repairs" / (task["name"].split("\\")[-1] + ".json")).read_text(encoding="utf-8-sig"))
+                except (OSError, ValueError):
+                    task_fix = fix
+                task["natural_validation"] = _natural_validation(snapshots.get(task["name"], {}), task_fix)
     task_failures = [task["name"] for task in tasks
                      if _task_belongs_to_root(task, root) and task.get("last_result") not in {"0", "UNKNOWN"}
                      and not (task.get('status') == 'Running' and task.get('last_result') == '267009')]
     active = active_pending_count(root / "chancellor_pending")
     status = "HEALTHY"
     issues = []
+    if any(task.get("status") == "QUERY_FAILED" for task in tasks):
+        status = "NOT_EVALUATED"
+        issues.append("SCHEDULER_QUERY_FAILED")
     natural_states = {task.get("natural_validation", {}).get("status") for task in tasks}
     if "NATURAL_VALIDATION_FAILED" in natural_states:
         status = "DEGRADED"
@@ -208,6 +249,9 @@ def health_report(root: str | Path) -> dict:
     elif "NATURAL_REVALIDATION_PENDING" in natural_states:
         status = "DEGRADED"
         issues.append("SCHEDULER_NATURAL_REVALIDATION_PENDING")
+    if "NOT_EVALUATED" in natural_states:
+        status = "NOT_EVALUATED"
+        issues.append("SCHEDULER_EVENTS_UNAVAILABLE")
     from .candidate_pipeline import stalled_candidates
     stalled = stalled_candidates(root)
     if stalled:
@@ -232,7 +276,7 @@ def health_report(root: str | Path) -> dict:
         status = 'DEGRADED'
         issues.append('STAGE_B_PROCESS_FAILURE')
     if task_failures:
-        status = "NOT_EVALUATED"
+        status = "DEGRADED"
         issues.append("TASK_LAST_RESULT_NONZERO")
     if history_count > unique_history and status == "HEALTHY":
         status = "DEGRADED_HISTORY_ONLY"
@@ -245,10 +289,14 @@ def health_report(root: str | Path) -> dict:
         issues.append("UPSTREAM_REVIEW_NEEDS_ATTENTION")
         if status in {"HEALTHY", "DEGRADED_HISTORY_ONLY"}:
             status = "DEGRADED"
+    if unresolved_sources:
+        issues.append("UPSTREAM_UNRESOLVED_FAILURE")
+        if status in {"HEALTHY", "DEGRADED_HISTORY_ONLY"}:
+            status = "DEGRADED"
     codex = os.environ.get("PTI_CODEX_EXE") or shutil.which("codex")
     codex_available = bool(codex and (Path(codex).is_file() or shutil.which(codex)))
     automatable_pending = sum(item['classification'] in {'VALID_WAITING', 'RETRYABLE_FAILURE'} for item in queue_inventory)
-    background_issues = [issue for issue in issues if issue not in {'LEGACY_DUPLICATE_HISTORY_PRESERVED'} and not issue.startswith('UPSTREAM_')]
+    background_issues = [issue for issue in issues if issue != 'LEGACY_DUPLICATE_HISTORY_PRESERVED']
     autonomous = {'status':'NOT_RUN','last_cycle':None}
     loop_path = state/'autonomous-loop/latest.json'
     if loop_path.exists():
@@ -285,8 +333,10 @@ def health_report(root: str | Path) -> dict:
             'queue_inventory': queue_inventory,
             "optional_components": {"codex": "AVAILABLE_AUTH_NOT_CHECKED" if codex_available else "NOT_CONFIGURED",
                                     "github": "ENV_AUTH_CONFIGURED" if os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") else "PUBLIC_ANONYMOUS",
-                                    "scheduler": "INSTALLED" if any(task["status"] != "NOT_INSTALLED" for task in tasks) else "NOT_INSTALLED"},
+                                    "scheduler": "NOT_EVALUATED" if any(task["status"] == "QUERY_FAILED" for task in tasks)
+                                        else "INSTALLED" if any(task["status"] != "NOT_INSTALLED" for task in tasks) else "NOT_INSTALLED"},
             "latest_scan_run": scan, "latest_stage_b_run": stage_b,
             "latest_upstream_run": upstream,
+            "unresolved_upstream_sources": unresolved_sources,
             "decision_history_count": history_count, "unique_decision_repositories": unique_history,
             "issues": issues}

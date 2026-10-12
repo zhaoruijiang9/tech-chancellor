@@ -77,7 +77,8 @@ def select_for_gap(root, gap_id):
     model_args = ['--model', model] if model else []
     completed = subprocess.run([str(CODEX_EXE), 'exec', *model_args, '--cd', str(root), '--sandbox', 'read-only',
         '--ephemeral', '--skip-git-repo-check', '--output-schema', str(schema), '--output-last-message', str(output), '-'],
-        input=prompt, text=True, encoding='utf-8', errors='replace', capture_output=True, timeout=300, check=False)
+        input=prompt, text=True, encoding='utf-8', errors='replace', capture_output=True, timeout=300, check=False,
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     if completed.returncode != 0:
         raise ValueError('FORMAL_GAP_COMPARISON_FAILED_' + str(completed.returncode))
     result = json.loads(output.read_text(encoding='utf-8'))

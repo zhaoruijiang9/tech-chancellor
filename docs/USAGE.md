@@ -58,7 +58,9 @@ Readiness is read from the current SQLite `activation_readiness` state. `python 
 
 ## Scheduling
 
-Windows Scheduler is optional. The scheduled scripts do not register tasks themselves. To opt in, create a Windows Task Scheduler task explicitly, set its working directory to your checkout and point its action at the chosen `run_scheduled_*.ps1` or `.cmd` script. Choose your own schedule and account. Disable or delete that task to revoke scheduling.
+Windows Scheduler is optional. The scheduled scripts do not register tasks themselves. To opt in, create a Windows Task Scheduler task explicitly and set its working directory to your checkout. For a windowless action use `%SystemRoot%\System32\wscript.exe` with arguments `//B //NoLogo "<checkout>\scripts\run_hidden.vbs" run_scheduled_scan.ps1` (or `run_scheduled_chancellor.ps1`, `run_scheduled_activation.ps1`, `run_scheduled_upstream.ps1`). This tracked launcher derives the checkout root, permits only those four entrypoints and preserves their exit codes. The wrappers use local `.venv\Scripts\pythonw.exe` or `pythonw` from PATH, with redirected logs and hidden child processes. Choose your own schedule and account. Disable or delete that task to revoke scheduling.
+
+Keep exported task definitions as local configuration outside Git. The versioned launcher/wrappers plus those definitions and the configured Python runtime reproduce the installed action; no author machine path or schedule is a product default. Neither restoring a definition nor checking health runs a task.
 
 Review script side effects first: a scheduled scan may trigger the separately installed Chancellor task, and Chancellor may invoke the bounded activation worker. Do not create tasks on first install merely to make health appear green. Missing tasks are `NOT_INSTALLED`, not a base-product failure.
 
@@ -69,7 +71,7 @@ Review retries are persisted in `stage_b_packet_state`: at most three attempts p
 Health separates `background_processing_health`, automatable pending/stalled work, human waiting and explained terminal business outcomes. Normal backlog or an existing human gate is not a process failure. Historical duplicate decisions remain visible as history-only warnings; they are not removed to improve health.
 
 Scheduled program success and natural validation are separate. Health reads the
-Windows TaskScheduler Operational log: a timer event 107 must link to the same
+Windows TaskScheduler Operational log: a timer event 107 or OS catch-up event 114 must link to the same
 instance's ordered start/action/completion events 100/200/201/102, with action
 result 0. Manual/API launch event 110 cannot pass natural validation. A missed
 schedule or logged-out refusal remains `NATURAL_VALIDATION_FAILED`, even after a
@@ -82,6 +84,19 @@ run to catch up when conditions permit. It does not power on a shut-down machine
 or remove the task's account and battery conditions. The current Chancellor
 repair retains InteractiveToken (a logged-in session; locking is allowed) and
 AC power requirements. It changes neither global power policy nor credentials.
+
+The Radar laptop repair likewise enables `StartWhenAvailable`, retaining its
+existing trigger, account and power conditions. Per-task repair receipts live
+in ignored `state/scheduler-repairs/`; the older Chancellor receipt is retained.
+Radar remains pending until its own complete natural chain occurs.
+
+Upstream freshness separates `last_upstream_attempt` from `last_upstream_check`
+(the last successful evidence). Failed sources retry after six hours, ahead of
+normal 3/7-day checks within the existing request/slot limits. Legacy failed
+timestamps migrate to attempts; their previous success time is unknown, not
+invented. Fingerprints and run history are retained. With zero checks the result
+is `NOT_DUE`, or `NOT_EVALUATED` while failures remain, never `NO_CHANGE`.
+Health includes unresolved source failures even if a later run does no work.
 
 ## Upgrade
 

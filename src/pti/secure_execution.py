@@ -236,7 +236,8 @@ class DockerWSL2Backend:
                 stdin.seek(0)
             process = subprocess.Popen([str(self.executable), '--host', ENDPOINT, *args],
                                        env=self.env, stdout=stdout, stderr=stderr,
-                                       stdin=stdin if input_bytes is not None else subprocess.DEVNULL)
+                                       stdin=stdin if input_bytes is not None else subprocess.DEVNULL,
+                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             deadline = time.monotonic() + timeout
             try:
                 while process.poll() is None:

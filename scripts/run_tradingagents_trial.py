@@ -105,7 +105,8 @@ def main(dry=False, resume=False, repair_input=False):
                 child_env.update(PYTHONPATH=str(ROOT / 'src'), DEEPSEEK_API_KEY=key)
                 provider = subprocess.Popen([sys.executable, '-X', 'utf8', '-u', '-m', 'pti.tradingagents_budget'],
                     env=child_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                    text=True, encoding='utf-8', bufsize=1)
+                    text=True, encoding='utf-8', bufsize=1,
+                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
                 del key
                 child_env.clear()
                 def provider_reader():
@@ -126,7 +127,8 @@ def main(dry=False, resume=False, repair_input=False):
                 '/usr/bin/env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'HOME=/tmp', 'LANG=C.UTF-8',
                 'PYTHONDONTWRITEBYTECODE=1', 'python3', '/candidate/trial.py'] + (['--dry'] if dry else []) + (['--resume'] if resume else [])
             candidate = subprocess.Popen(command, env=backend.env, stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE, stderr=candidate_errors, text=True, encoding='utf-8', bufsize=1)
+                stdout=subprocess.PIPE, stderr=candidate_errors, text=True, encoding='utf-8', bufsize=1,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             packets = queue.Queue()
 
             def reader():

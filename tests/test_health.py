@@ -2,15 +2,38 @@ import json
 import sqlite3
 import tempfile
 import unittest
+import base64
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import patch
 
-from pti.health import health_report, _natural_validation
+from pti.health import health_report, _natural_validation, _task
 from pti.capability_intelligence import CapabilityStore
 from pti.storage import Database
 
 
 class HealthReportTests(unittest.TestCase):
+    def test_scheduler_detection_uses_structured_facts_instead_of_localized_labels(self):
+        name = r"\PersonalTechIntelligence\PTI-Radar-Scan"
+        facts = {"name": name, "status": "Ready", "last_result": "2147946720",
+                 "action": r'wscript.exe "D:\personal-tech-intelligence\scripts\run_hidden.vbs"'}
+        with patch("pti.health.os.name", "nt"), patch("pti.health.subprocess.run", return_value=SimpleNamespace(
+                returncode=0, stdout=json.dumps({**facts, "last_result": "-2147020576"}))) as query:
+            self.assertEqual(_task(name), facts)
+        script = base64.b64decode(query.call_args.args[0][-1]).decode("utf-16-le")
+        self.assertIn("Schedule.Service", script)
+        self.assertNotIn("schtasks", script)
+
+    def test_real_catchup_chain_passes_and_manual_origin_still_cannot_pass(self):
+        snapshot = json.loads((Path(__file__).parent / "fixtures/chancellor-catchup-20261012.json").read_text())
+        result = _natural_validation(snapshot)
+        self.assertEqual(result["status"], "NATURAL_VALIDATION_PASS")
+        self.assertEqual(result["instance_id"], "{f3e77876-ffd4-494d-8359-6c6605c4e578}")
+        self.assertEqual(result["last_failure"]["id"], 332)
+        snapshot["events"].append({"id": 110, "record_id": 80812,
+                                  "instance_id": result["instance_id"], "at": "2026-10-12T02:12:11Z"})
+        self.assertEqual(_natural_validation(snapshot)["status"], "NATURAL_VALIDATION_FAILED")
+
     @staticmethod
     def scheduler_snapshot():
         return {"name": r"\PersonalTechIntelligence\PTI-Chancellor", "event_status": "READABLE",
@@ -77,6 +100,8 @@ class HealthReportTests(unittest.TestCase):
             path = root / "state" / "intelligence.db"
             Database(path).initialize()
             store = CapabilityStore(path)
+            store.upsert_source("github:1", "GITHUB_REPOSITORY", "owner/tool", "https://github.com/owner/tool", 1)
+            store.record_source_failure("github:1", "2026-09-29T01:00:00Z", "NETWORK", "NETWORK_ERROR")
             store.record_upstream_run({
                 "run_id": "upstream-1",
                 "started_at": "2026-09-29T01:00:00Z",
@@ -95,6 +120,15 @@ class HealthReportTests(unittest.TestCase):
             self.assertEqual(report["status"], "DEGRADED")
             self.assertIn("UPSTREAM_CHECK_NETWORK_FAILED", report["issues"])
             self.assertEqual(report["latest_upstream_run"]["status"], "FAILED")
+            store.record_upstream_run({"run_id": "idle", "started_at": "2026-09-30T00:00:00Z",
+                                      "completed_at": "2026-09-30T00:00:00Z", "status": "NO_CHANGE",
+                                      "checked": 0, "request_count": 0, "baseline_captured": 0,
+                                      "no_change": 0, "changes_detected": 0, "failures": 0,
+                                      "failure_class": None})
+            with patch("pti.health._task", return_value={"name": "task", "last_result": "0"}):
+                report = health_report(root)
+            self.assertEqual(report["background_processing_health"], "DEGRADED")
+            self.assertIn("UPSTREAM_UNRESOLVED_FAILURE", report["issues"])
 
     def test_health_report_separates_legacy_history_from_runtime_health(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -49,6 +49,7 @@ class GitHubSourceProvider:
             ["git", "-c", "credential.helper=", "-c", "core.askPass=", "ls-remote",
              f"https://github.com/{owner_repo}.git", "HEAD"],
             capture_output=True, text=True, timeout=30, check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "Never"},
         )
         if completed.returncode != 0:

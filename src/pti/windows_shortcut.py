@@ -21,6 +21,7 @@ def install_desktop_shortcut(root: str | Path) -> dict[str, str]:
             str(project_root),
         ],
         check=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         capture_output=True,
         text=True,
         encoding="utf-8",

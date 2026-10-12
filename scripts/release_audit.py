@@ -69,7 +69,8 @@ def config_leaks(path, text):
 
 
 def git(root, *args):
-    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True).stdout
+    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
 
 
 def audit(root, history_base="v0.1.0", revision=None):

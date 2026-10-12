@@ -150,6 +150,7 @@ class CodexDeltaReviewer:
                  "--skip-git-repo-check", "--output-schema", str(schema), "--output-last-message", str(output), "-"],
                 input=prompt, text=True, encoding="utf-8", errors="replace", capture_output=True,
                 timeout=300, check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if completed.returncode != 0:
                 raise ReviewFailure(f"CODEX_EXEC_FAILED_{completed.returncode}")

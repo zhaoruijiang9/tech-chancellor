@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '.')).Path
 $state = Join-Path $root 'state'
-$python = if (Test-Path (Join-Path $root '.venv\Scripts\python.exe')) { Join-Path $root '.venv\Scripts\python.exe' } elseif (Get-Command python -ErrorAction SilentlyContinue) { (Get-Command python).Source } else { throw 'Python 3 is required.' }
+$python = if (Test-Path (Join-Path $root '.venv\Scripts\pythonw.exe')) { Join-Path $root '.venv\Scripts\pythonw.exe' } elseif (Get-Command pythonw -ErrorAction SilentlyContinue) { (Get-Command pythonw).Source } else { throw 'Windowless Python 3 is required.' }
 $env:PYTHONUTF8 = '1'
 
 function Invoke-UpstreamAction([string]$action, [string]$stdout, [string]$stderr, [string]$token) {
@@ -29,8 +29,18 @@ try {
     $token = $null
     $gh = Get-Command gh -ErrorAction SilentlyContinue
     if ($gh) {
-        $token = & $gh.Source auth token 2>$null
-        if ($LASTEXITCODE -ne 0) { $token = $null }
+        $psi = [Diagnostics.ProcessStartInfo]::new()
+        $psi.FileName = $gh.Source
+        $psi.Arguments = 'auth token'
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $process = [Diagnostics.Process]::Start($psi)
+        $out = $process.StandardOutput.ReadToEndAsync()
+        $err = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        if ($process.ExitCode -eq 0) { $token = $out.Result.Trim() }
     }
     $checkExit = Invoke-UpstreamAction 'check-upstream' 'upstream-check.log' 'upstream-check.error.log' $token
     if ($checkExit -ne 0) { exit $checkExit }

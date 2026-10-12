@@ -24,7 +24,8 @@ def _process_info(pid: int) -> dict | None:
                "| ConvertTo-Json -Compress}")
     try:
         completed = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
-                                   capture_output=True, text=True, encoding="utf-8", timeout=3, check=False)
+                                   capture_output=True, text=True, encoding="utf-8", timeout=3, check=False,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if completed.returncode != 0 or not completed.stdout.strip():
             return None
         value = json.loads(completed.stdout)

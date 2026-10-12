@@ -146,7 +146,8 @@ def load_deepseek_key(root):
         raise ValueError('SECRET_CHANNEL_LINK_REJECTED')
     ignored = subprocess.run(['git', '-C', str(root), 'check-ignore', '--quiet', '--', 'state/secrets.local.env'],
                              env={k: os.environ[k] for k in ('SystemRoot', 'WINDIR', 'PATH') if k in os.environ},
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     if ignored.returncode != 0:
         raise ValueError('SECRET_CHANNEL_MUST_BE_GIT_IGNORED')
     if not path.is_file():
