@@ -29,6 +29,43 @@ class QueryClient:
 
 
 class DiscoveryFairnessTests(unittest.TestCase):
+    def test_exploration_preserves_new_entities_and_source_evidence_under_known_star_dominance(self):
+        from pti.discovery_surfaces import parse_surface
+        from unittest.mock import patch
+        trending = '<article><h2><a href="/new/tool">new / tool</a></h2><span>123 stars this week</span></article>'
+        skills = '<a href="/new/tool/workflow">workflow</a><a href="/site/example.com/skill">not a repo</a>'
+        surfaces = parse_surface('GITHUB_WEEKLY_TRENDING', trending) + parse_surface('SKILLS_WEEKLY_TRENDING', skills)
+        self.assertEqual(len(surfaces),2)
+        with self.assertRaisesRegex(ValueError,'SOURCE_SHAPE_CHANGED'):
+            parse_surface('GITHUB_WEEKLY_TRENDING','<html>layout changed</html>')
+        with tempfile.TemporaryDirectory() as directory:
+            db = Database(Path(directory) / 'state.db'); db.initialize()
+            known = repo(1, 'known/framework', 1000000)
+            db.upsert_repository(known)
+            fresh = repo(2, 'new/tool', 50)
+            fresh.description = 'MCP workflow tool'
+            class Client(QueryClient):
+                def get_repository(self, owner, name):
+                    self.calls.append('metadata:'+owner+'/'+name)
+                    return ApiResult(items=[fresh])
+            client = Client({'query':[known, repo(3,'new/unreviewed',1)]})
+            with patch('pti.discovery_surfaces.fetch_surfaces', return_value=(surfaces, [])):
+                result = run_discovery({'query_groups':[{'domain':'AI_AGENT','queries':['query']}],
+                    'total_candidate_cap':1, 'enrichment_candidate_cap':0,
+                    'exploration':{'new_entity_reserve':1,'community_sources':['GITHUB_WEEKLY_TRENDING','SKILLS_WEEKLY_TRENDING'],
+                                   'community_metadata_cap':1}}, client, db, {}, 'explore', capability_root=directory)
+            self.assertEqual([x.candidate.name for x in result.decisions], ['new/tool'])
+            self.assertEqual(client.calls, ['query','metadata:new/tool'])
+            self.assertEqual({p['source_id'] for p in result.decisions[0].source_provenance},
+                             {'GITHUB_WEEKLY_TRENDING','SKILLS_WEEKLY_TRENDING'})
+            self.assertTrue(all(p['authority']=='COMMUNITY_DISCOVERY_SIGNAL' for p in result.decisions[0].source_provenance))
+            self.assertEqual(result.exploration['raw_unique_entities'], 3)
+            self.assertEqual(result.exploration['new_entities_selected'], 1)
+            self.assertIsNotNone(db.get_repository(3))
+            self.assertIsNone(db.get_repository(3).previous_decision)
+            with db._connect() as c:
+                self.assertEqual(c.execute('SELECT count(*) FROM activation_records').fetchone()[0], 0)
+
     def test_task_intent_survives_discovery_and_formal_packet_without_changing_rank(self):
         from pti.candidate_pipeline import build_stage_b_packet
         intent = {'target_capability': 'BOUNDED_CODE_OR_DOCUMENT_PROCESSING',

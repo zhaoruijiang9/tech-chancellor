@@ -25,6 +25,42 @@ def interpretation():
 
 
 class AutonomousTests(unittest.TestCase):
+    def test_new_discovery_gets_review_slots_ahead_of_known_filename_order_without_adoption(self):
+        import copy
+        (self.root/'chancellor_pending/000-known.json').write_text(json.dumps(self.packet))
+        for identity in (8,9):
+            self.db.upsert_repository(RepositoryRecord(identity,f'new/tool-{identity}',f'https://github.com/new/tool-{identity}'))
+            packet=copy.deepcopy(self.packet)
+            packet['repository_identity']={'github_repository_id':identity,'canonical_owner_repo':f'new/tool-{identity}',
+                                           'url':f'https://github.com/new/tool-{identity}'}
+            packet['autonomous_opportunity']['new_entity']=True
+            (self.root/f'chancellor_pending/999-new-{identity}.json').write_text(json.dumps(packet))
+        with patch('pti.opportunity_review.CodexOpportunityReviewer.__call__',return_value=interpretation()) as reviewer:
+            result=run_stage_b(self.root,limit=2)
+        self.assertEqual(result['processed'],2)
+        self.assertEqual({call.args[0]['repository_identity']['github_repository_id'] for call in reviewer.call_args_list},{8,9})
+        self.assertTrue((self.root/'chancellor_pending/000-known.json').exists())
+        self.assertEqual(personal_snapshot(self.root)['capabilities']['capabilities'],[])
+
+    def test_exploration_rotates_multiple_queries_with_independent_failure_watermarks(self):
+        from pti.autonomous_intelligence import collect
+        (self.root/'config/discovery.json').write_text(json.dumps({'query_groups':[
+            {'domain':'AI_EXPERIENCE','queries':['skills','topic:mcp','context']}],
+            'exploration':{'queries_per_cycle':2}}))
+        radar=SimpleNamespace(decisions=[], failures=[{'code':'DISCOVERY_NOT_EVALUATED','query':'skills pushed:>=2026-08-29'}],
+                              exploration={})
+        client=SimpleNamespace(budget=SimpleNamespace(used=2))
+        checkpoint={}
+        with patch('pti.github_api.GitHubClient',return_value=client), \
+             patch('pti.discovery.run_discovery',return_value=radar) as discovery, \
+             patch('pti.autonomous_intelligence.renewal_subjects',return_value=[]):
+            collect(self.root,self.db,checkpoint,'2026-10-13T00:00:00Z','explore')
+        self.assertEqual(len(discovery.call_args.args[0]['query_groups']),2)
+        self.assertNotIn('skills',checkpoint['query_watermarks'])
+        self.assertEqual(checkpoint['query_watermarks']['topic:mcp'],'2026-10-13T00:00:00Z')
+        self.assertEqual(checkpoint['query_cursor'],2)
+        self.assertEqual(discovery.call_args.kwargs['capability_root'],self.root)
+
     def setUp(self):
         preparation=patch('pti.trial_preparation.prepare_opportunity',return_value={
             'status':'NOT_AUTO_PREPARABLE','reason':'Synthetic discovery fixture has no executable package'})
@@ -80,6 +116,16 @@ class AutonomousTests(unittest.TestCase):
 
     def test_profile_change_rejects_before_model_and_projection_retry_reuses_interpretation(self):
         from pti.opportunity_review import review_packet
+        import copy
+        raw={'capabilities':[{'implementations':[{'usage_evidence':[]}]}]}
+        with patch('pti.opportunity_intelligence.gap_projection',side_effect=lambda root:{'profile':copy.deepcopy(raw)}):
+            initial=personal_snapshot(self.root)
+            usage=raw['capabilities'][0]['implementations'][0]['usage_evidence']
+            usage.append({'id':1,'consumer':'RADAR_DISCOVERY','material_use':False,'success':True})
+            self.assertEqual(personal_snapshot(self.root),initial)
+            usage.append({'id':2,'consumer':'RADAR_DISCOVERY','material_use':True,'success':True})
+            self.assertNotEqual(personal_snapshot(self.root),initial)
+            self.assertEqual(len(usage),2)  # observational logs are retained
         original=self.packet['autonomous_opportunity']['profile_digest']
         self.packet['autonomous_opportunity']['profile_digest']='0'*64
         with patch('pti.opportunity_review.CodexOpportunityReviewer.__call__') as reviewer:
@@ -105,7 +151,9 @@ class AutonomousTests(unittest.TestCase):
         self.assertIn('architecture',challenger_query(subjects[0]).lower())
 
     def test_cadence_and_fingerprint_skip_same_cycle_without_network_or_llm(self):
-        from pti.autonomous_intelligence import run_cycle
+        from pti.autonomous_intelligence import run_cycle, collection_day_due
+        self.assertTrue(collection_day_due('2026-10-12T02:12:13Z','2026-10-13T01:39:56Z'))
+        self.assertFalse(collection_day_due('2026-10-12T02:12:13Z','2026-10-12T03:00:00Z'))
         clock='2026-10-05T00:00:00Z'
         with patch('pti.autonomous_intelligence.collect',return_value={'queued':0,'signals_seen':0,'requests':0,'failures':[]}) as collect, \
              patch('pti.autonomous_trial.run_auto_trial',side_effect=[

@@ -27,6 +27,12 @@ def personal_snapshot(root):
     if check_target(root, root / 'state/intelligence.db') != root / 'state/intelligence.db':
         raise ValueError('OPPORTUNITY_PROFILE_LINK_REJECTED')
     profile = gap_projection(root)['profile']
+    # Pure index observation is telemetry, not changed incumbent capability.
+    # Keep the original logs/profile intact and retain actual material use.
+    for capability in profile.get('capabilities', []):
+        for implementation in capability.get('implementations', []):
+            implementation['usage_evidence'] = [entry for entry in implementation.get('usage_evidence', [])
+                if entry.get('consumer') != 'RADAR_DISCOVERY' or entry.get('material_use')]
     methods = []
     db = root / 'state/intelligence.db'
     if db.is_file():

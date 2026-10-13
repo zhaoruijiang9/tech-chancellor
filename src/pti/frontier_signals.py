@@ -218,7 +218,7 @@ def _priority(signal,snapshot,root):
 
 
 def collect_frontier(root,checkpoint,now,cycle):
-    from .autonomous_intelligence import due,_save
+    from .autonomous_intelligence import due,collection_day_due,_save
     from .storage import Database
     root=Path(root);config_path=root/'config/frontier_sources.json'
     result={'status':'DISABLED','family':FAMILY,'requests':0,'signals_seen':0,'unchanged':0,'queued':0,'failures':[]}
@@ -238,7 +238,7 @@ def collect_frontier(root,checkpoint,now,cycle):
         if item.get('packet') in completed:
             item['last_reviewed_revision']=item['queued_revision'];item['last_reviewed_profile']=item['queued_profile']
             item['last_reviewed_at']=completed[item['packet']]
-    if not due(state.get('last_collection'),1,now) or not due(state.get('last_attempt'),1/6,now):
+    if not collection_day_due(state.get('last_collection'),now) or not due(state.get('last_attempt'),1/6,now):
         result['status']='RETRY_BACKOFF' if state.get('last_failure') else 'IDLE'
         result['failures']=state.get('last_failure',[])
         return result

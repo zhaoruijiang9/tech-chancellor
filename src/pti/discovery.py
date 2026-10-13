@@ -18,6 +18,7 @@ class DiscoveryRun:
     failures: list[dict[str, str]] = field(default_factory=list)
     request_count: int = 0
     capability_invocations: list[dict[str, Any]] = field(default_factory=list)
+    exploration: dict[str, Any] = field(default_factory=dict)
 
 
 def _discovery_intent(config: dict) -> dict:
@@ -107,7 +108,9 @@ def run_discovery(config: dict[str, Any], client: Any, db: Database, capability_
     for group in query_groups:
         domain = group.get("domain", "GENERAL")
         for query in group.get("queries", []):
-            api_result: ApiResult = client.search_repositories(query, page=1, per_page=per_query_cap)
+            sort = group.get('sort', 'stars')
+            options = {'sort':sort} if sort != 'stars' else {}
+            api_result: ApiResult = client.search_repositories(query, page=1, per_page=per_query_cap, **options)
             result.request_count += 1
             if api_result.failure:
                 result.failures.append({"code": "DISCOVERY_NOT_EVALUATED", "message": api_result.failure.message, "query": query})
@@ -117,6 +120,15 @@ def run_discovery(config: dict[str, Any], client: Any, db: Database, capability_
                 hit["hits"].append((domain, query))
                 hit["provenance"].append({"source_type": "GITHUB_RADAR", "source_id": "GITHUB_RADAR",
                                           "scan_id": run_id, "source_query": query})
+
+    exploration = config.get('exploration', {})
+    if capability_root and exploration.get('community_sources'):
+        from .discovery_surfaces import resolve_surfaces
+        rows, failures, lookups = resolve_surfaces(exploration, client, db, hits, run_id)
+        result.exploration['community_signals'] = rows
+        result.exploration['community_requests'] = len(exploration['community_sources'])
+        result.request_count += lookups
+        result.failures.extend(failures)
 
     invoked: list[dict[str, Any]] = []
     if run_id and capability_root is not None and consumer_bindings:
@@ -180,12 +192,24 @@ def run_discovery(config: dict[str, Any], client: Any, db: Database, capability_
             invoked.append({"binding": binding, "summary": summary, "new_ids": new_ids,
                             "failure_code": failure_code, "intent": intent})
 
+    result.exploration['observed_entities'] = [
+        {'repository_id':key, 'name':hit['record'].canonical_owner_repo,
+         'new_entity':db.get_repository(key) is None, 'provenance':hit['provenance']} for key,hit in hits.items()]
+    raw_names = {hit['record'].canonical_owner_repo.lower() for hit in hits.values()}
+    raw_names.update(row.get('canonical_owner_repo', row['owner_repo']).lower()
+                     for row in result.exploration.get('community_signals', []))
+    result.exploration['raw_unique_entities'] = len(raw_names)
+    result.exploration['raw_new_entities'] = sum(db.get_repository_by_name(name) is None for name in raw_names)
     prepared: list[dict[str, Any]] = []
     for hit in hits.values():
         record = hit["record"]
         domain, query = hit["hits"][0]
         historical = db.get_repository(record.github_repository_id)
         if historical and not discovery_intent.get('gap_id') and historical.previous_decision in {"IGNORE", "ARCHIVE"} and historical.pushed_at == record.pushed_at and historical.release_state == record.release_state:
+            if run_id:
+                for hit_domain, hit_query in hit['hits']:
+                    db.record_candidate_observation(run_id, record, hit_domain, hit_query,
+                        historical.previous_score or 0, historical.previous_decision, 'ARCHIVE', None, [])
             continue
         evaluation = decide_candidate(score_candidate(_candidate(record, domain, historical), capability_profile))
         projection = material_evidence_projection(record)
@@ -214,10 +238,22 @@ def run_discovery(config: dict[str, Any], client: Any, db: Database, capability_
 
     prepared.sort(key=lambda item: (not item['evaluation'].intent_relevant, -item["evaluation"].total, -item["record"].stars,
                                     item["record"].canonical_owner_repo, item["record"].github_repository_id))
-    rank = lambda item: (not item.intent_relevant, -item.total, -item.candidate.stars, item.candidate.name, item.candidate.github_repository_id)
-    selected_evaluations = select_source_diverse([item["evaluation"] for item in prepared], total_cap, rank)
+    # Community momentum breaks discovery ties, without changing value/risk or
+    # adoption scores. It remains an attributed source claim in the packet.
+    rank = lambda item: (not item.intent_relevant, -item.total,
+        -max((p.get('weekly_stars_claim') or 0 for p in item.source_provenance), default=0),
+        -item.candidate.stars, item.candidate.name, item.candidate.github_repository_id)
+    reserve = max(0, min(int(exploration.get('new_entity_reserve', 0)), total_cap))
+    fresh = [item['evaluation'] for item in prepared if item['historical'] is None and item['evaluation'].intent_relevant]
+    selected_evaluations = select_source_diverse(fresh, reserve, rank)
+    broad = sorted([item for item in fresh if item.primary_route == 'GENERAL'], key=rank)
+    if broad and selected_evaluations and broad[0] not in selected_evaluations:
+        selected_evaluations[-1] = broad[0]
+    selected_evaluations += select_source_diverse([item['evaluation'] for item in prepared
+        if item['evaluation'] not in selected_evaluations], total_cap-len(selected_evaluations), rank)
     selected = [item for evaluation in selected_evaluations for item in prepared if item["evaluation"] is evaluation]
     selected_ids = {item["record"].github_repository_id for item in selected}
+    result.exploration['new_entities_selected'] = sum(item['historical'] is None for item in selected)
     enrich_eligible = [item for item in selected if item['evaluation'].intent_relevant
                        and item["evaluation"].priority in {"HIGH_PRIORITY", "SECONDARY"}]
     enrich_ids = {item.candidate.github_repository_id for item in
@@ -260,6 +296,11 @@ def run_discovery(config: dict[str, Any], client: Any, db: Database, capability_
         result.decisions.append(evaluation)
 
     if run_id:
+        # Remember newly observed identities even when review capacity is full.
+        # Observation does not create a decision, ownership, or adoption.
+        for item in prepared:
+            if item['historical'] is None and item['record'].github_repository_id not in selected_ids:
+                db.upsert_repository(item['record'])
         # Keep every source-query hit as auditable observation evidence, while
         # the scan's candidate_count remains bounded by the selected result set.
         for item in prepared:
@@ -298,5 +339,12 @@ def run_discovery(config: dict[str, Any], client: Any, db: Database, capability_
                 "implementation_id": binding["implementation_id"], "consumer": "RADAR_DISCOVERY",
                 "material_use": material, "failure_code": invocation["failure_code"], **invocation["summary"]})
     if hasattr(client, "budget") and hasattr(client.budget, "used"):
-        result.request_count = client.budget.used
+        result.request_count = client.budget.used + result.exploration.get('community_requests',0)
+    if run_id and capability_root and exploration:
+        from pathlib import Path
+        from .autonomous_intelligence import _save
+        if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', run_id):
+            raise ValueError('BOUNDED_DISCOVERY_RUN_ID_REQUIRED')
+        root = Path(capability_root).absolute()
+        _save(root, root/'state/discovery-observations'/(run_id+'.json'), result.exploration)
     return result

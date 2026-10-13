@@ -108,6 +108,15 @@ def run_stage_b(root: str | Path, limit: int = 5, repository: str | None = None)
                                  'retryable': False, 'next_action': 'MANUAL_DIAGNOSIS_REQUIRED'})
         active_packets = [path for path in active_packets if queue.get(path.name, {}).get('eligible_now')
                           or queue.get(path.name, {}).get('classification') == 'STALE_DUPLICATE']
+        # Reserve two existing review slots for newly discovered entities;
+        # filename/old-repository order must not crowd exploration out.
+        fresh = []
+        for path in active_packets:
+            context = json.loads(path.read_text(encoding='utf-8')).get('autonomous_opportunity',{})
+            if context.get('origin') == 'DISCOVERY' and context.get('new_entity') is True:
+                fresh.append(path)
+        reserved = fresh[:min(2,max(0,limit))]
+        active_packets = reserved + [path for path in active_packets if path not in reserved]
         model = stage_b_model(root)
         model_args = ["--model", model] if model else []
         for active_path in active_packets[:limit]:

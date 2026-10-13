@@ -22,6 +22,21 @@ def due(last, days, now):
         return True
 
 
+def collection_day_due(last, now):
+    """One public collection per local calendar day, with separate retry backoff.
+
+    A daily wake-up before yesterday's catch-up time must not skip the whole day.
+    """
+    if not last:
+        return True
+    try:
+        current = datetime.fromisoformat(now.replace('Z','+00:00')).astimezone().date()
+        previous = datetime.fromisoformat(last.replace('Z','+00:00')).astimezone().date()
+        return current > previous
+    except (ValueError,TypeError):
+        return True
+
+
 def _save(root, path, value):
     if check_target(root,path) != path.absolute():
         raise ValueError('AUTONOMOUS_STATE_LINK_REJECTED')
@@ -59,7 +74,8 @@ def challenger_query(subject):
     return ' '.join(subject['name'].split()[:5])[:150]
 
 
-def _queue(root, db, record, evidence, snapshot, cycle, origin, workflow, checkpoint, *, subject=None, delta=None):
+def _queue(root, db, record, evidence, snapshot, cycle, origin, workflow, checkpoint, *, subject=None, delta=None,
+           discovery_provenance=None, new_entity=False):
     commit = evidence.latest_commit or {}
     pin = commit.get('sha')
     if not isinstance(pin,str) or not re.fullmatch('[0-9a-f]{40}',pin):
@@ -73,10 +89,17 @@ def _queue(root, db, record, evidence, snapshot, cycle, origin, workflow, checkp
         if release_url and release_url.startswith(record.url+'/releases/'):
             source_evidence.append({'url':release_url,'kind':'OFFICIAL_RELEASE',
                                     'claim':str(evidence.release.get('tag_name'))+' '+str(evidence.release.get('published_at'))})
+    for source in discovery_provenance or []:
+        if source.get('authority') == 'COMMUNITY_DISCOVERY_SIGNAL':
+            source_evidence.append({'url':source['source_url'], 'kind':'COMMUNITY_DISCOVERY_SIGNAL',
+                'claim':source['source_id']+' rank '+str(source['source_rank'])+'; '+source['signal']+
+                        '; publisher/community momentum, not independent safety or local value proof'})
     incumbent = {k:subject[k] for k in ('kind','id','name','evidence')} if subject else None
     context = {'origin':origin,'source_pin':pin,'profile_digest':_digest(snapshot),
                'workflow':workflow,'incumbent':incumbent,'pace':subject['pace'] if subject else 'FAST',
                'evidence':source_evidence,'delta_review_id':delta}
+    if discovery_provenance:
+        context.update(discovery_provenance=discovery_provenance, new_entity=new_entity)
     known = list_opportunities(root,20,include_no_action=True)['items']
     external = [{k:x[k] for k in ('source','observed_at','what_is_new','evidence','recommendation')}
                 for x in known if x['source']['type'].upper() in {'MODEL','PLATFORM','RESEARCH','PAPER','PRODUCT','METHOD'}][:3]
@@ -130,33 +153,54 @@ def collect(root, db, checkpoint, now, cycle):
     from .discovery import run_discovery
     from .capability_intelligence import CapabilityStore
     from .upstream_intelligence import check_upstream, GitHubFingerprintProvider, due_sources
-    client = GitHubClient(budget=RequestBudget(20))
     snapshot = personal_snapshot(root)
     config_path = root/'config/discovery.json'
     if check_target(root,config_path) != config_path:
         raise ValueError('AUTONOMOUS_CONFIG_LINK_REJECTED')
     config = json.loads(config_path.read_text(encoding='utf-8'))
-    queries = [(g.get('domain','GENERAL'),q) for g in config.get('query_groups',[]) for q in g.get('queries',[])]
+    exploration = config.get('exploration', {})
+    client = GitHubClient(budget=RequestBudget(max(1,min(int(config.get('request_budget',20)),60))))
+    queries = [(g.get('domain','GENERAL'),q,g.get('sort','stars')) for g in config.get('query_groups',[]) for q in g.get('queries',[])]
     if not queries:
         raise ValueError('AUTONOMOUS_DISCOVERY_QUERY_REQUIRED')
     cursor = int(checkpoint.get('query_cursor',0)) % len(queries)
-    domain, query = queries[cursor]
     watermarks = checkpoint.setdefault('query_watermarks',{})
-    previous_query = watermarks.get(queries[cursor][1])
-    since = ((datetime.fromisoformat(previous_query.replace('Z','+00:00'))-timedelta(days=1))
-             if previous_query else datetime.fromisoformat(now.replace('Z','+00:00'))-
-             timedelta(days=max(7,min(int(config.get('lookback_days',45)),90)))).date().isoformat()
-    query = query + ' pushed:>='+since
-    result = {'queued':0,'signals_seen':0,'requests':0,'failures':[], 'discovery_query':query,
+    selected_queries = [queries[(cursor+i)%len(queries)] for i in
+                        range(min(len(queries),max(1,min(int(exploration.get('queries_per_cycle',1)),4))))]
+    groups = []
+    for domain, original, sort in selected_queries:
+        previous_query = watermarks.get(original)
+        since = ((datetime.fromisoformat(previous_query.replace('Z','+00:00'))-timedelta(days=1))
+                 if previous_query else datetime.fromisoformat(now.replace('Z','+00:00'))-
+                 timedelta(days=max(7,min(int(config.get('lookback_days',45)),90)))).date().isoformat()
+        groups.append({'domain':domain,'queries':[original+' pushed:>='+since],'sort':sort})
+    bindings_path = root/'config/capability_consumers.json'
+    if check_target(root,bindings_path) != bindings_path:
+        raise ValueError('AUTONOMOUS_CONSUMER_CONFIG_LINK_REJECTED')
+    bindings = json.loads(bindings_path.read_text(encoding='utf-8')).get('bindings',[]) if bindings_path.exists() else []
+    result = {'queued':0,'signals_seen':0,'requests':0,'failures':[], 'discovery_query':groups[0]['queries'][0],
+              'discovery_queries':[g['queries'][0] for g in groups],
               'renewal_query':None,'renewal_subject':None,'duplicate_signals':0,'known_source_check':None}
     db.start_scan_run(cycle,now)
     try:
-        radar = run_discovery({**config,'query_groups':[{'domain':domain,'queries':[query]}],
-                'total_candidate_cap':3,'per_query_cap':3,'enrichment_candidate_cap':0},client,db,{},cycle)
-        result['signals_seen'] += len(radar.decisions)
+        radar = run_discovery({**config,'query_groups':groups,
+                'total_candidate_cap':min(int(config.get('total_candidate_cap',3)),12),
+                'per_query_cap':min(int(config.get('per_query_cap',3)),10),'enrichment_candidate_cap':0},client,db,{},cycle,
+                capability_root=root,consumer_bindings=bindings)
+        result['exploration'] = getattr(radar,'exploration',{})
+        result['capability_invocations'] = getattr(radar,'capability_invocations',[])
+        snapshot = personal_snapshot(root)
+        result['signals_seen'] += result['exploration'].get('raw_unique_entities',len(radar.decisions))
         result['failures'] += [{'stage':'RADAR','code':x['code']} for x in radar.failures]
         seen = checkpoint.setdefault('source_fingerprints',{})
-        for candidate in sorted(radar.decisions,key=lambda x:str(x.candidate.github_repository_id) in seen):
+        ordered = sorted(radar.decisions,key=lambda x:str(x.candidate.github_repository_id) in seen)
+        # Preserve one broad frontier inspection alongside AI/tool discovery.
+        general = next((x for x in ordered if getattr(x,'primary_route',None)=='GENERAL'
+                        and str(x.candidate.github_repository_id) not in seen),None)
+        if general and ordered and general is not ordered[0]:
+            ordered.remove(general); ordered.insert(1,general)
+        discovery_queued = 0
+        for candidate in ordered:
             record = db.get_repository(candidate.candidate.github_repository_id)
             light = _digest([record.description,record.topics,record.pushed_at,_digest(snapshot)])
             key = str(record.github_repository_id)
@@ -169,10 +213,14 @@ def collect(root, db, checkpoint, now, cycle):
                 result['failures'].append({'stage':'SOURCE','code':'SOURCE_EVIDENCE_UNAVAILABLE'})
                 continue
             if _queue(root,db,record,evidence,snapshot,cycle,'DISCOVERY',
-                      '技术机会：'+record.canonical_owner_repo,checkpoint):
+                      '技术机会：'+record.canonical_owner_repo,checkpoint,
+                      discovery_provenance=getattr(candidate,'source_provenance',[]),
+                      new_entity='historical_identity_match=true' not in getattr(candidate,'evidence',[])):
                 result['queued'] += 1
+                discovery_queued += 1
             seen[key] = light
-            break  # one external opportunity review per cycle
+            if discovery_queued >= max(1,min(int(exploration.get('review_candidate_cap',1)),2)):
+                break
         subjects = renewal_subjects(snapshot)
         last = checkpoint.setdefault('renewal_reviews',{})
         external_digest = _digest([{k:x[k] for k in ('source','what_is_new','evidence')}
@@ -229,12 +277,16 @@ def collect(root, db, checkpoint, now, cycle):
             if evidence.readme and evidence.latest_commit and evidence.latest_commit.get('sha') == delta['new_head_sha']:
                 result['queued'] += int(_queue(root,db,record,evidence,snapshot,cycle,'SOURCE_DELTA',
                                               '已知来源变化：'+record.canonical_owner_repo,checkpoint,delta=delta['id']))
-        result['requests'] = client.budget.used + monitor['request_count']
-        if not any(x['stage'] in {'RADAR','SOURCE'} for x in result['failures']):
-            checkpoint['query_cursor'] = cursor+1
-            watermarks[queries[cursor][1]] = now
+        result['requests'] = client.budget.used + monitor['request_count'] + result['exploration'].get('community_requests',0)
+        # A failing query/feed must not pin every later domain behind it.
+        checkpoint['query_cursor'] = cursor+len(selected_queries)
+        failed_queries = {x.get('query') for x in radar.failures}
+        for (_,original,_),group in zip(selected_queries,groups):
+            if group['queries'][0] not in failed_queries:
+                watermarks[original] = now
         db.finish_scan_run(cycle,'SCAN_NOT_EVALUATED' if result['failures'] else 'SCAN_SUCCESS',
-                           client.budget.used,len(result['failures']),utc_now(),len(radar.decisions))
+                           client.budget.used+result['exploration'].get('community_requests',0),
+                           len(result['failures']),utc_now(),len(radar.decisions))
         return result
     except Exception:
         db.finish_scan_run(cycle,'SCAN_NOT_EVALUATED',client.budget.used,1,utc_now(),0)
@@ -273,7 +325,7 @@ def run_cycle(root, limit=3, now=None):
                                                                              'signals_digest':job.get('signals_digest')}
                 job['accounted'] = True
         collected = {'queued':0,'signals_seen':0,'requests':0,'failures':[]}
-        collected_now = due(checkpoint.get('last_collection'),1,now) and due(checkpoint.get('last_attempt'),1/6,now)
+        collected_now = collection_day_due(checkpoint.get('last_collection'),now) and due(checkpoint.get('last_attempt'),1/6,now)
         if collected_now:
             checkpoint['last_attempt'] = now
             # Persist the attempt before network I/O so an exception retains backoff.

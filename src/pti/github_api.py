@@ -125,9 +125,11 @@ class GitHubClient:
         except Exception as error:
             return None, {}, ApiFailure("CLIENT_ERROR", str(error))
 
-    def search_repositories(self, query: str, page: int = 1, per_page: int = 10) -> ApiResult:
+    def search_repositories(self, query: str, page: int = 1, per_page: int = 10, *, sort: str = 'stars') -> ApiResult:
+        if sort not in {'stars', 'updated', 'forks'}:
+            raise ValueError('SUPPORTED_REPOSITORY_SEARCH_SORT_REQUIRED')
         data, headers, failure = self._request(
-            "/search/repositories", {"q": query, "sort": "stars", "order": "desc", "page": page, "per_page": per_page}
+            "/search/repositories", {"q": query, "sort": sort, "order": "desc", "page": page, "per_page": per_page}
         )
         if failure:
             return ApiResult(failure=failure, rate_headers=headers)

@@ -8,11 +8,13 @@ event bus, database table or trial engine is introduced.
 
 ## Incremental work
 
-The cycle rotates one configured Radar query per day. A new query uses the
+The cycle rotates three configured Radar queries per day. A new query uses the
 configured lookback (bounded to 7–90 days); later runs use its successful watermark
-with one-day overlap. Each search reads at most three hits. Existing Radar scoring
-is a prefilter. The controller enriches at most one unseen/changed external
-candidate and queues a fixed-source review. Description, topics, pushed timestamp
+with one-day overlap. Each search reads at most ten hits, sorted by recent update
+with a small maturity floor, without a language restriction. A failed query does
+not hold the rotation or other successful query watermarks hostage. Existing
+Radar scoring is a prefilter. The controller enriches up to two unseen/changed
+external candidates and queues fixed-source reviews. Description, topics, pushed timestamp
 and personal profile digest suppress unchanged re-enrichment; stars alone do not
 change that fingerprint. Completed packet identity also suppresses replay.
 
@@ -31,9 +33,12 @@ model/platform/research/method signals can also request reassessment. The adviso
 freshness helper's ninety-day default is separate from worker cadence. No age
 rule replaces or retires anything.
 
-Collection permits twenty GitHub requests plus a ten-request known-source check,
-and at most three Stage-B reviews per invocation. Failed collection backs off
-four hours; ordinary collection waits a day. Packet failures reuse the existing
+Collection permits forty-six GitHub requests plus a ten-request known-source check,
+two public community pages, and the existing one official feed request. There
+are still at most three Stage-B reviews per invocation; two slots are reserved
+for newly discovered entities. Failed collection backs off
+four hours; ordinary collection runs once per local calendar day. A wake-up
+earlier than yesterday's catch-up does not skip today's discovery. Packet failures reuse the existing
 three-attempt, 60/120-second retry ledger. Successful renewal dates are recorded
 once, so idle replay cannot postpone the next review forever.
 
@@ -69,11 +74,39 @@ supported contract and meaningful evaluator through the existing contained path.
 No credential, private host data, financial project or privileged service access
 is granted. Automatic execution, upgrade and retirement remain disabled.
 
-Automatic coverage is GitHub discovery/known sources and one fixed official
+Automatic coverage is GitHub discovery/known sources, two fixed public community
+surfaces, and one fixed official
 model/platform release feed. [Frontier Signals](FRONTIER_SIGNALS.md) describes its
 bounded incremental intake, native source identity and evidence boundaries.
 Other cited MODEL/RESEARCH/PAPER/PRODUCT/METHOD journal signals can inform renewal;
 their intake remains explicit. This is not a universal vendor/research monitor.
+
+## New-entity exploration
+
+GitHub's all-language weekly Trending board exposes emerging projects including
+general technology. Skills.sh's weekly board exposes coding-agent practices and
+skills repositories. Each page is a credential-free public GET capped at 1 MiB,
+20 seconds, and forty distinct repositories. Only fixed page URLs are fetched;
+page scripts and linked artifacts are never executed. Source shape/access failure
+is explicit, not a successful empty discovery result.
+
+The existing GitHub client resolves at most twelve community links, alternating
+between boards. Duplicate identities merge their provenance; the existing pinned
+skill index also participates in autonomous intake. Pure nonmaterial Radar index
+invocations remain in logs but do not redefine the review's incumbent snapshot;
+actual material use still does. The packet uses the post-intake snapshot so a
+genuine use change cannot immediately invalidate its own review. At most twelve candidates are
+selected, with eight places reserved for new entities and room for a general
+technology lead. At equal relevance/score, attributed weekly star momentum breaks
+discovery ties before lifetime stars. Ranking/weekly star claims decide what to inspect, not what
+to adopt. Official repository evidence and community discovery claims remain
+distinct in the existing review packet.
+
+`state/discovery-observations/<scan>.json` preserves raw community leads, metadata
+budget deferrals, observed identities and provenance. Search observations still
+use the existing database table, including unchanged archived hits. Unresolved or
+unreviewed budget deferrals are not counted as noise or no-value decisions. The
+Opportunity journal, adoption and real-use semantics are unchanged.
 
 ## Runtime and observed case
 
