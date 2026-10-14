@@ -8,10 +8,14 @@ event bus, database table or trial engine is introduced.
 
 ## Incremental work
 
-The cycle rotates three configured Radar queries per day. A new query uses the
+The cycle rotates three configured Radar queries per day across mature/community
+and frontier exploration. When both query pools exist, each cycle includes both;
+the spare query alternates between them. A new query uses the
 configured lookback (bounded to 7–90 days); later runs use its successful watermark
 with one-day overlap. Each search reads at most ten hits, sorted by recent update
-with a small maturity floor, without a language restriction. A failed query does
+without a language restriction. The mature lane keeps `stars:>100`; the frontier
+lane has no star floor or ceiling, using recent creation or update instead.
+An absent lane consumes no capacity. A failed query does
 not hold the rotation or other successful query watermarks hostage. Existing
 Radar scoring is a prefilter. The controller enriches up to two unseen/changed
 external candidates and queues fixed-source reviews. Description, topics, pushed timestamp
@@ -97,10 +101,22 @@ invocations remain in logs but do not redefine the review's incumbent snapshot;
 actual material use still does. The packet uses the post-intake snapshot so a
 genuine use change cannot immediately invalidate its own review. At most twelve candidates are
 selected, with eight places reserved for new entities and room for a general
-technology lead. At equal relevance/score, attributed weekly star momentum breaks
-discovery ties before lifetime stars. Ranking/weekly star claims decide what to inspect, not what
-to adopt. Official repository evidence and community discovery claims remain
+technology lead without displacing frontier representation. Candidate selection,
+enrichment and discovery packet preparation mix frontier and mature samples when
+both are present, then fill the remaining shared capacity. The two new-entity
+Stage-B slots also retain that mix regardless of filename order. Frontier samples
+retain recent-query order after relevance; they are not re-sorted by stars.
+Mature samples can use attributed momentum/lifetime stars as soft tie breakers.
+Low stars do not establish novelty; novelty remains UNKNOWN until the actual
+capability mechanism is compared with the personal profile. Stars do not grant
+review eligibility, adoption or use. Official repository evidence and community discovery claims remain
 distinct in the existing review packet.
+
+Paper implementation/research workflow repositories have the same star-free
+frontier path, and formal review separates research claims from community
+adoption. Independent papers and non-repository methods still enter through the
+existing explicit cited signal intake; this change does not add a paper crawler
+or pretend to provide autonomous research coverage beyond those boundaries.
 
 `state/discovery-observations/<scan>.json` preserves raw community leads, metadata
 budget deferrals, observed identities and provenance. Search observations still

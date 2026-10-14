@@ -128,6 +128,7 @@ def resolve_surfaces(config, client, db, hits, run_id):
                                           record.description+' '+' '.join(record.topics), re.I):
             domain = 'AI_EXPERIENCE'
         provenance = {'source_type':'COMMUNITY', 'source_id':row['source_id'], 'scan_id':run_id,
+                      'discovery_lane':'MATURE',
                       'source_query':row['source_url'], 'source_url':row['source_url'],
                       'authority':'COMMUNITY_DISCOVERY_SIGNAL', 'source_rank':row['source_rank'],
                       'signal':row['signal'], 'weekly_stars_claim':row['weekly_stars_claim']}

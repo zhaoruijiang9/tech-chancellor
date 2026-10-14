@@ -68,6 +68,10 @@ class RiskActivationIntegrationTests(unittest.TestCase):
         backend.return_value.run.return_value = result
         patch('pti.activation_worker.DockerWSL2Backend').start()
         patch('pti.activation_worker.load_profile', return_value=({}, {})).start()
+        # This suite tests permission/provenance boundaries, not live LLM value.
+        patch('pti.trial_semantics.compare_text',return_value={
+            'status':'COMPLETE','value':'USEFUL','material_loss':False,
+            'packet_digest':'unit-test-only','gain':'Declared synthetic cleanup'}).start()
         self.addCleanup(patch.stopall)
         return backend
 

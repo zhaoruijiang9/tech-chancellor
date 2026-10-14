@@ -28,7 +28,8 @@
         "topic:agent-skills stars:>100 fork:false archived:false",
         "topic:mcp stars:>100 fork:false archived:false",
         "context memory agent stars:>100 fork:false archived:false"
-      ]
+      ],
+      "lane": "MATURE"
     },
     {
       "domain": "AI_AGENT",
@@ -36,27 +37,97 @@
       "queries": [
         "coding agent stars:>100 fork:false archived:false",
         "topic:research-agent stars:>100 fork:false archived:false"
-      ]
+      ],
+      "lane": "MATURE"
     },
     {
       "domain": "RESEARCH_LEARNING",
       "sort": "updated",
       "queries": [
         "research workflow stars:>100 fork:false archived:false"
-      ]
+      ],
+      "lane": "MATURE"
     },
     {
       "domain": "QUANT_DATA",
       "sort": "updated",
       "queries": [
         "quant research data stars:>100 fork:false archived:false"
-      ]
+      ],
+      "lane": "MATURE"
     },
     {
       "domain": "PRODUCTIVITY",
       "sort": "updated",
       "queries": [
         "developer workflow stars:>100 fork:false archived:false"
+      ],
+      "lane": "MATURE"
+    },
+    {
+      "domain": "AI_EXPERIENCE",
+      "lane": "FRONTIER",
+      "sort": "updated",
+      "recency": "created",
+      "queries": [
+        "topic:mcp fork:false archived:false",
+        "topic:agent-skills fork:false archived:false"
+      ]
+    },
+    {
+      "domain": "AI_EXPERIENCE",
+      "lane": "FRONTIER",
+      "sort": "updated",
+      "recency": "pushed",
+      "queries": [
+        "context memory agent fork:false archived:false"
+      ]
+    },
+    {
+      "domain": "AI_AGENT",
+      "lane": "FRONTIER",
+      "sort": "updated",
+      "recency": "created",
+      "queries": [
+        "coding agent fork:false archived:false",
+        "topic:research-agent fork:false archived:false"
+      ]
+    },
+    {
+      "domain": "RESEARCH_LEARNING",
+      "lane": "FRONTIER",
+      "sort": "updated",
+      "recency": "pushed",
+      "queries": [
+        "topic:paper-implementation fork:false archived:false",
+        "research workflow fork:false archived:false"
+      ]
+    },
+    {
+      "domain": "QUANT_DATA",
+      "lane": "FRONTIER",
+      "sort": "updated",
+      "recency": "created",
+      "queries": [
+        "quant research data fork:false archived:false"
+      ]
+    },
+    {
+      "domain": "GENERAL",
+      "lane": "FRONTIER",
+      "sort": "updated",
+      "recency": "created",
+      "queries": [
+        "topic:reverse-engineering fork:false archived:false"
+      ]
+    },
+    {
+      "domain": "PRODUCTIVITY",
+      "lane": "FRONTIER",
+      "sort": "updated",
+      "recency": "created",
+      "queries": [
+        "developer workflow fork:false archived:false"
       ]
     }
   ]

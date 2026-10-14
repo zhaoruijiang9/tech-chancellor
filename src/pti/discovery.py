@@ -8,7 +8,8 @@ from .models import RepositoryRecord
 from .policy import Candidate, Evaluation, decide_candidate, score_candidate
 from .chancellor import LocalSemanticChancellor, build_review_packet
 from .storage import Database
-from .review_queue import fingerprint, material_evidence_projection, review_eligibility, select_source_diverse
+from .review_queue import (fingerprint, material_evidence_projection, review_eligibility,
+                          discovery_rank, select_discovery_samples)
 from .capability_invocation import active_bindings, invoke_index, relevant_to_intent
 
 
@@ -115,11 +116,13 @@ def run_discovery(config: dict[str, Any], client: Any, db: Database, capability_
             if api_result.failure:
                 result.failures.append({"code": "DISCOVERY_NOT_EVALUATED", "message": api_result.failure.message, "query": query})
                 continue
-            for record in api_result.items:
+            for source_rank, record in enumerate(api_result.items, 1):
                 hit = hits.setdefault(record.github_repository_id, {"record": record, "hits": [], "provenance": []})
                 hit["hits"].append((domain, query))
                 hit["provenance"].append({"source_type": "GITHUB_RADAR", "source_id": "GITHUB_RADAR",
-                                          "scan_id": run_id, "source_query": query})
+                                          "scan_id": run_id, "source_query": query,
+                                          "discovery_lane":group.get('lane','UNSPECIFIED'),
+                                          "source_rank":source_rank, "search_sort":sort})
 
     exploration = config.get('exploration', {})
     if capability_root and exploration.get('community_sources'):
@@ -236,28 +239,27 @@ def run_discovery(config: dict[str, Any], client: Any, db: Database, capability_
                          "eligibility": eligibility, "hits": hit["hits"],
                          "enrichment_level": None, "enrichment_failures": []})
 
-    prepared.sort(key=lambda item: (not item['evaluation'].intent_relevant, -item["evaluation"].total, -item["record"].stars,
-                                    item["record"].canonical_owner_repo, item["record"].github_repository_id))
-    # Community momentum breaks discovery ties, without changing value/risk or
-    # adoption scores. It remains an attributed source claim in the packet.
-    rank = lambda item: (not item.intent_relevant, -item.total,
-        -max((p.get('weekly_stars_claim') or 0 for p in item.source_provenance), default=0),
-        -item.candidate.stars, item.candidate.name, item.candidate.github_repository_id)
+    rank = discovery_rank
     reserve = max(0, min(int(exploration.get('new_entity_reserve', 0)), total_cap))
     fresh = [item['evaluation'] for item in prepared if item['historical'] is None and item['evaluation'].intent_relevant]
-    selected_evaluations = select_source_diverse(fresh, reserve, rank)
+    selected_evaluations = select_discovery_samples(fresh, reserve)
     broad = sorted([item for item in fresh if item.primary_route == 'GENERAL'], key=rank)
     if broad and selected_evaluations and broad[0] not in selected_evaluations:
-        selected_evaluations[-1] = broad[0]
-    selected_evaluations += select_source_diverse([item['evaluation'] for item in prepared
-        if item['evaluation'] not in selected_evaluations], total_cap-len(selected_evaluations), rank)
+        # Preserve frontier representation when making room for general tech.
+        from .review_queue import discovery_lane
+        replace = next((i for i in range(len(selected_evaluations)-1,-1,-1)
+                        if discovery_lane(selected_evaluations[i]) != 'FRONTIER'), None)
+        if replace is not None:
+            selected_evaluations[replace] = broad[0]
+    selected_evaluations += select_discovery_samples([item['evaluation'] for item in prepared
+        if item['evaluation'] not in selected_evaluations], total_cap-len(selected_evaluations))
     selected = [item for evaluation in selected_evaluations for item in prepared if item["evaluation"] is evaluation]
     selected_ids = {item["record"].github_repository_id for item in selected}
     result.exploration['new_entities_selected'] = sum(item['historical'] is None for item in selected)
     enrich_eligible = [item for item in selected if item['evaluation'].intent_relevant
                        and item["evaluation"].priority in {"HIGH_PRIORITY", "SECONDARY"}]
     enrich_ids = {item.candidate.github_repository_id for item in
-                  select_source_diverse([item["evaluation"] for item in enrich_eligible], enrichment_cap, rank)}
+                  select_discovery_samples([item["evaluation"] for item in enrich_eligible], enrichment_cap)}
     for item in selected:
         record = item["record"]
         evaluation = item["evaluation"]

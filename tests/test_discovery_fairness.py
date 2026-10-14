@@ -29,6 +29,28 @@ class QueryClient:
 
 
 class DiscoveryFairnessTests(unittest.TestCase):
+    def test_frontier_sample_survives_popular_pool_without_using_stars_as_novelty(self):
+        popular = [repo(i, f'mature/framework-{i}', 100000) for i in range(1, 9)]
+        frontier = repo(9, 'frontier/narrow-tool', 8)
+        frontier.description = 'Reverse engineering binary evidence through MCP'
+        with tempfile.TemporaryDirectory() as directory:
+            db = Database(Path(directory)/'state.db'); db.initialize()
+            result = run_discovery({'query_groups':[
+                {'domain':'AI_EXPERIENCE','queries':['popular'],'lane':'MATURE'},
+                {'domain':'AI_EXPERIENCE','queries':['recent'],'lane':'FRONTIER'}],
+                'total_candidate_cap':2, 'enrichment_candidate_cap':0,
+                'exploration':{'new_entity_reserve':2}},
+                QueryClient({'popular':popular, 'recent':[frontier]}), db, {})
+            self.assertIn(frontier.canonical_owner_repo, [x.candidate.name for x in result.decisions])
+            self.assertEqual(len(result.decisions), 2)
+            self.assertEqual({p['discovery_lane'] for x in result.decisions for p in x.source_provenance},
+                             {'FRONTIER','MATURE'})
+            from pti.policy import score_candidate, Candidate
+            low = Candidate('small','same capability',['AI_AGENT'],8,0,4,4,1)
+            high = Candidate('large','same capability',['AI_AGENT'],100000,0,4,4,1)
+            self.assertEqual(score_candidate(low,{}).score_components['NOVELTY'],
+                             score_candidate(high,{}).score_components['NOVELTY'])
+
     def test_exploration_preserves_new_entities_and_source_evidence_under_known_star_dominance(self):
         from pti.discovery_surfaces import parse_surface
         from unittest.mock import patch

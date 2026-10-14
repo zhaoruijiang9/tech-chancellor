@@ -58,6 +58,9 @@ def _prompt(packet: dict[str, Any]) -> str:
                 "WATCHLIST, CHANGE_SIGNAL, GENERAL. ACTION is separate from BEST_ROUTE. "
                 "PACKET:\n" + json.dumps(packet, ensure_ascii=False))
     renewal = ("Compare CURRENT BEST KNOWN WAY with the CHALLENGER. OVERLAP does not mean NO VALUE: "
+               "Popularity is not a prerequisite for inspection or review. Low stars establish neither novelty nor poor value. "
+               "Compare the actual capability mechanism with the supplied personal baseline, including niche tools and research methods. "
+               "Treat stars/forks/community mentions as soft confidence or maintenance clues; research quality requires its own evidence. "
                "consider better quality, reliability, cost, permissions, compatibility and simpler workflows. "
                "Account for migration, integration, maintenance and regression costs without a fake numeric score. "
                "Newer or more popular is not necessarily better. Existing methods and skills may be subsumed by "
@@ -115,7 +118,12 @@ def run_stage_b(root: str | Path, limit: int = 5, repository: str | None = None)
             context = json.loads(path.read_text(encoding='utf-8')).get('autonomous_opportunity',{})
             if context.get('origin') == 'DISCOVERY' and context.get('new_entity') is True:
                 fresh.append(path)
-        reserved = fresh[:min(2,max(0,limit))]
+        frontier = next((path for path in fresh if json.loads(path.read_text(encoding='utf-8'))
+                         .get('autonomous_opportunity',{}).get('discovery_lane') == 'FRONTIER'), None)
+        mature = next((path for path in fresh if json.loads(path.read_text(encoding='utf-8'))
+                       .get('autonomous_opportunity',{}).get('discovery_lane') == 'MATURE'), None)
+        reserved = [p for p in (frontier,mature) if p][:min(2,max(0,limit))]
+        reserved += [p for p in fresh if p not in reserved][:max(0,min(2,limit)-len(reserved))]
         active_packets = reserved + [path for path in active_packets if path not in reserved]
         model = stage_b_model(root)
         model_args = ["--model", model] if model else []

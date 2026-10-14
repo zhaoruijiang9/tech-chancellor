@@ -94,7 +94,7 @@ def _relevance(candidate: Candidate) -> int:
 
 def score_candidate(candidate: Candidate, capability_profile: dict[str, Any]) -> Evaluation:
     maturity = 5 if candidate.stars >= 10000 else 3 if candidate.stars >= 1000 else 2
-    novelty = 5 if candidate.stars < 1000 else 3
+    novelty = 3  # UNKNOWN until source evidence is compared with actual coverage.
     interest = 5 if any(domain in {"AI_AGENT", "AI_EXPERIENCE", "QUANT_DATA", "BUSINESS_MONEY"} for domain in candidate.domains) else 3
     components = {
         "RELEVANCE": _relevance(candidate),
@@ -118,10 +118,12 @@ def score_candidate(candidate: Candidate, capability_profile: dict[str, Any]) ->
     addition = candidate.description[:240] or "UNKNOWN"
     provenance = {key: {"kind": "HEURISTIC_DEFAULT", "basis": "ranking heuristic; not verified project quality"}
                   for key in components}
-    for key in ("MATURITY", "NOVELTY"):
+    for key in ("MATURITY",):
         provenance[key] = {"kind": "DERIVED_SIGNAL", "observed_input": {"stars": candidate.stars},
                            "input_kind": "OBSERVED_SIGNAL",
                            "basis": "star-count proxy only; not evidence of maturity or novelty"}
+    provenance['NOVELTY'] = {'kind':'HEURISTIC_DEFAULT', 'evidence_status':'UNKNOWN',
+                            'basis':'Neither low nor high stars establish capability novelty; formal review required'}
     for key in ("RELEVANCE", "USER_INTEREST"):
         provenance[key] = {"kind": "DERIVED_SIGNAL", "input": candidate.domains,
                            "basis": "domain classification and configured interest heuristic"}

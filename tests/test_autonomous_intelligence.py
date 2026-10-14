@@ -28,25 +28,31 @@ class AutonomousTests(unittest.TestCase):
     def test_new_discovery_gets_review_slots_ahead_of_known_filename_order_without_adoption(self):
         import copy
         (self.root/'chancellor_pending/000-known.json').write_text(json.dumps(self.packet))
-        for identity in (8,9):
+        legacy = copy.deepcopy(self.packet)
+        legacy['autonomous_opportunity']['new_entity'] = True
+        (self.root/'chancellor_pending/001-legacy-new.json').write_text(json.dumps(legacy))
+        for identity in (8,9,10):
             self.db.upsert_repository(RepositoryRecord(identity,f'new/tool-{identity}',f'https://github.com/new/tool-{identity}'))
             packet=copy.deepcopy(self.packet)
             packet['repository_identity']={'github_repository_id':identity,'canonical_owner_repo':f'new/tool-{identity}',
                                            'url':f'https://github.com/new/tool-{identity}'}
             packet['autonomous_opportunity']['new_entity']=True
+            packet['autonomous_opportunity']['discovery_lane']='FRONTIER' if identity == 10 else 'MATURE'
             (self.root/f'chancellor_pending/999-new-{identity}.json').write_text(json.dumps(packet))
         with patch('pti.opportunity_review.CodexOpportunityReviewer.__call__',return_value=interpretation()) as reviewer:
             result=run_stage_b(self.root,limit=2)
         self.assertEqual(result['processed'],2)
-        self.assertEqual({call.args[0]['repository_identity']['github_repository_id'] for call in reviewer.call_args_list},{8,9})
+        self.assertEqual({call.args[0]['repository_identity']['github_repository_id'] for call in reviewer.call_args_list},{8,10})
         self.assertTrue((self.root/'chancellor_pending/000-known.json').exists())
         self.assertEqual(personal_snapshot(self.root)['capabilities']['capabilities'],[])
 
     def test_exploration_rotates_multiple_queries_with_independent_failure_watermarks(self):
         from pti.autonomous_intelligence import collect
         (self.root/'config/discovery.json').write_text(json.dumps({'query_groups':[
-            {'domain':'AI_EXPERIENCE','queries':['skills','topic:mcp','context']}],
-            'exploration':{'queries_per_cycle':2}}))
+            {'domain':'AI_EXPERIENCE','lane':'MATURE','queries':['skills','context']},
+            {'domain':'AI_EXPERIENCE','lane':'FRONTIER','recency':'created','sort':'updated',
+             'queries':['topic:mcp','topic:agent-skills']}],
+            'exploration':{'queries_per_cycle':3}}))
         radar=SimpleNamespace(decisions=[], failures=[{'code':'DISCOVERY_NOT_EVALUATED','query':'skills pushed:>=2026-08-29'}],
                               exploration={})
         client=SimpleNamespace(budget=SimpleNamespace(used=2))
@@ -55,11 +61,25 @@ class AutonomousTests(unittest.TestCase):
              patch('pti.discovery.run_discovery',return_value=radar) as discovery, \
              patch('pti.autonomous_intelligence.renewal_subjects',return_value=[]):
             collect(self.root,self.db,checkpoint,'2026-10-13T00:00:00Z','explore')
-        self.assertEqual(len(discovery.call_args.args[0]['query_groups']),2)
+        self.assertEqual(len(discovery.call_args.args[0]['query_groups']),3)
         self.assertNotIn('skills',checkpoint['query_watermarks'])
         self.assertEqual(checkpoint['query_watermarks']['topic:mcp'],'2026-10-13T00:00:00Z')
-        self.assertEqual(checkpoint['query_cursor'],2)
+        self.assertEqual(checkpoint['query_cursor'],3)
+        self.assertEqual(checkpoint['frontier_query_cursor'],1)
+        groups = discovery.call_args.args[0]['query_groups']
+        self.assertEqual(groups[0]['queries'],['topic:mcp created:>=2026-08-29'])
+        self.assertEqual({g['lane'] for g in groups},{'FRONTIER','MATURE'})
         self.assertEqual(discovery.call_args.kwargs['capability_root'],self.root)
+        with patch('pti.github_api.GitHubClient',return_value=client), \
+             patch('pti.discovery.run_discovery',return_value=radar) as discovery, \
+             patch('pti.autonomous_intelligence.renewal_subjects',return_value=[]):
+            counts=[]
+            for day in (14,15):
+                collect(self.root,self.db,checkpoint,f'2026-10-{day}T00:00:00Z',f'explore-{day}')
+                batch=discovery.call_args.args[0]['query_groups']
+                counts.append(sum(g['lane']=='FRONTIER' for g in batch))
+                self.assertEqual(len({g['queries'][0] for g in batch}),3)
+            self.assertEqual(counts,[2,1])
 
     def setUp(self):
         preparation=patch('pti.trial_preparation.prepare_opportunity',return_value={
@@ -198,7 +218,10 @@ class AutonomousTests(unittest.TestCase):
                                                  latest_commit={'sha':'a'*40})
         (self.root/'config/discovery.json').write_text(json.dumps({'query_groups':[{'domain':'AI_AGENT','queries':['agent']}]}))
         checkpoint={}
-        radar=SimpleNamespace(decisions=[SimpleNamespace(candidate=SimpleNamespace(github_repository_id=7))],failures=[])
+        from pti.policy import Candidate, score_candidate, decide_candidate
+        candidate = decide_candidate(score_candidate(Candidate('example/tool','Owned public evidence',
+            ['AI_AGENT'],8,0,4,4,1,github_repository_id=7),{}))
+        radar=SimpleNamespace(decisions=[candidate],failures=[])
         with (patch('pti.github_api.GitHubClient',return_value=client),
               patch('pti.discovery.run_discovery',return_value=radar) as discovery,
               patch('pti.autonomous_intelligence.renewal_subjects',return_value=[])):

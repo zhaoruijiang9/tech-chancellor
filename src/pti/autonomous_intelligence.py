@@ -100,6 +100,8 @@ def _queue(root, db, record, evidence, snapshot, cycle, origin, workflow, checkp
                'evidence':source_evidence,'delta_review_id':delta}
     if discovery_provenance:
         context.update(discovery_provenance=discovery_provenance, new_entity=new_entity)
+        context['discovery_lane'] = ('FRONTIER' if any(p.get('discovery_lane') == 'FRONTIER'
+            for p in discovery_provenance) else 'MATURE')
     known = list_opportunities(root,20,include_no_action=True)['items']
     external = [{k:x[k] for k in ('source','observed_at','what_is_new','evidence','recommendation')}
                 for x in known if x['source']['type'].upper() in {'MODEL','PLATFORM','RESEARCH','PAPER','PRODUCT','METHOD'}][:3]
@@ -160,20 +162,36 @@ def collect(root, db, checkpoint, now, cycle):
     config = json.loads(config_path.read_text(encoding='utf-8'))
     exploration = config.get('exploration', {})
     client = GitHubClient(budget=RequestBudget(max(1,min(int(config.get('request_budget',20)),60))))
-    queries = [(g.get('domain','GENERAL'),q,g.get('sort','stars')) for g in config.get('query_groups',[]) for q in g.get('queries',[])]
+    queries = [(g.get('domain','GENERAL'),q,g.get('sort','stars'),g.get('lane','UNSPECIFIED'),g.get('recency','pushed'))
+               for g in config.get('query_groups',[]) for q in g.get('queries',[])]
     if not queries:
         raise ValueError('AUTONOMOUS_DISCOVERY_QUERY_REQUIRED')
-    cursor = int(checkpoint.get('query_cursor',0)) % len(queries)
+    query_cursor = int(checkpoint.get('query_cursor',0))
+    cursor = query_cursor % len(queries)
     watermarks = checkpoint.setdefault('query_watermarks',{})
-    selected_queries = [queries[(cursor+i)%len(queries)] for i in
-                        range(min(len(queries),max(1,min(int(exploration.get('queries_per_cycle',1)),4))))]
+    count = min(len(queries),max(1,min(int(exploration.get('queries_per_cycle',1)),4)))
+    frontier = [q for q in queries if q[3] == 'FRONTIER']
+    mature = [q for q in queries if q[3] != 'FRONTIER']
+    frontier_cursor = int(checkpoint.get('frontier_query_cursor',0))
+    mixed_queries = bool(frontier and mature and count >= 2)
+    if mixed_queries:
+        cursor = (query_cursor-frontier_cursor) % len(mature)
+        # One independent frontier query every cycle; alternate the spare query
+        # across lanes, within the same original query/request budget.
+        frontier_count = min(len(frontier),max(count-len(mature),
+                             1 + (count > 2 and query_cursor % 2 == 1)))
+        selected_queries = [frontier[(frontier_cursor+i)%len(frontier)] for i in range(frontier_count)]
+        selected_queries += [mature[(cursor+i)%len(mature)] for i in range(count-frontier_count)]
+    else:
+        selected_queries = [queries[(cursor+i)%len(queries)] for i in range(count)]
     groups = []
-    for domain, original, sort in selected_queries:
+    for domain, original, sort, lane, recency in selected_queries:
         previous_query = watermarks.get(original)
         since = ((datetime.fromisoformat(previous_query.replace('Z','+00:00'))-timedelta(days=1))
                  if previous_query else datetime.fromisoformat(now.replace('Z','+00:00'))-
                  timedelta(days=max(7,min(int(config.get('lookback_days',45)),90)))).date().isoformat()
-        groups.append({'domain':domain,'queries':[original+' pushed:>='+since],'sort':sort})
+        qualifier = 'created' if recency == 'created' else 'pushed'
+        groups.append({'domain':domain,'queries':[original+' '+qualifier+':>='+since],'sort':sort,'lane':lane})
     bindings_path = root/'config/capability_consumers.json'
     if check_target(root,bindings_path) != bindings_path:
         raise ValueError('AUTONOMOUS_CONSUMER_CONFIG_LINK_REJECTED')
@@ -193,7 +211,10 @@ def collect(root, db, checkpoint, now, cycle):
         result['signals_seen'] += result['exploration'].get('raw_unique_entities',len(radar.decisions))
         result['failures'] += [{'stage':'RADAR','code':x['code']} for x in radar.failures]
         seen = checkpoint.setdefault('source_fingerprints',{})
-        ordered = sorted(radar.decisions,key=lambda x:str(x.candidate.github_repository_id) in seen)
+        from .review_queue import select_discovery_samples
+        ordered = select_discovery_samples([x for x in radar.decisions
+            if str(x.candidate.github_repository_id) not in seen], len(radar.decisions))
+        ordered += [x for x in radar.decisions if x not in ordered]
         # Preserve one broad frontier inspection alongside AI/tool discovery.
         general = next((x for x in ordered if getattr(x,'primary_route',None)=='GENERAL'
                         and str(x.candidate.github_repository_id) not in seen),None)
@@ -279,9 +300,11 @@ def collect(root, db, checkpoint, now, cycle):
                                               '已知来源变化：'+record.canonical_owner_repo,checkpoint,delta=delta['id']))
         result['requests'] = client.budget.used + monitor['request_count'] + result['exploration'].get('community_requests',0)
         # A failing query/feed must not pin every later domain behind it.
-        checkpoint['query_cursor'] = cursor+len(selected_queries)
+        checkpoint['query_cursor'] = query_cursor+len(selected_queries)
+        if frontier:
+            checkpoint['frontier_query_cursor'] = frontier_cursor+sum(q[3] == 'FRONTIER' for q in selected_queries)
         failed_queries = {x.get('query') for x in radar.failures}
-        for (_,original,_),group in zip(selected_queries,groups):
+        for (_,original,_,_,_),group in zip(selected_queries,groups):
             if group['queries'][0] not in failed_queries:
                 watermarks[original] = now
         db.finish_scan_run(cycle,'SCAN_NOT_EVALUATED' if result['failures'] else 'SCAN_SUCCESS',

@@ -83,3 +83,44 @@ def select_source_diverse(items: list[Any], limit: int, rank_key) -> list[Any]:
             selected[-1] = item
             break
     return sorted(selected, key=rank_key)
+
+
+def discovery_lane(item) -> str:
+    # A cross-source mention keeps its frontier path; popularity is additional
+    # evidence, not permission to replace that path.
+    lanes = {p.get('discovery_lane') for p in getattr(item, 'source_provenance', [])}
+    return 'FRONTIER' if 'FRONTIER' in lanes else 'MATURE' if 'MATURE' in lanes else 'UNSPECIFIED'
+
+
+def discovery_rank(item):
+    relevance = item.total - item.score_components.get('MATURITY', 0) - item.score_components.get('NOVELTY', 0)
+    frontier = discovery_lane(item) == 'FRONTIER'
+    signals = item.source_provenance
+    # Frontier queries are sorted by recent update; retain their sample order
+    # without turning lifetime stars into a second, hidden search filter.
+    recency_rank = min((p.get('source_rank', 1000) for p in signals
+                       if p.get('discovery_lane') == 'FRONTIER'), default=1000)
+    return (not item.intent_relevant, -relevance,
+            recency_rank if frontier else 1000,
+            0 if frontier else -max((p.get('weekly_stars_claim') or 0 for p in signals), default=0),
+            0 if frontier else -item.candidate.stars,
+            item.candidate.name, item.candidate.github_repository_id)
+
+
+def select_discovery_samples(items, limit):
+    """Mix available evidence paths, then use the remaining shared capacity.
+
+    No fixed percentage or star threshold; an absent lane consumes no slot.
+    Relevance and task input constraints still apply before sampling.
+    """
+    if limit <= 0:
+        return []
+    relevant = [x for x in items if x.intent_relevant]
+    selected = []
+    for lane in ('FRONTIER', 'MATURE'):
+        pool = sorted([x for x in relevant if discovery_lane(x) == lane], key=discovery_rank)
+        if pool and len(selected) < limit:
+            selected.append(pool[0])
+    selected += select_source_diverse([x for x in items if x not in selected],
+                                     limit-len(selected), discovery_rank)
+    return selected
