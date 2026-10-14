@@ -1,0 +1,35 @@
+{
+  "documents": {
+    ".context/decisions/cache.md": "# Current cache decision\nStatus: current, supersedes the old session note.\nCache invalidation uses revision plus policy version.\nReject the old nightly-only invalidation rule.\nOwner: synthetic platform team.\n",
+    ".context/memories/session_logs/old-cache.md": "# Old cache session\nStatus: superseded, do not apply.\nCache invalidation used a nightly rebuild only.\nThis suggestion was rejected because freshness was insufficient.\n",
+    ".context/decisions/rotation.md": "# Rotation rollback\nRotation rollback is triggered only after two consecutive readiness failures.\nRestore the previous artifact pointer; retain failure history.\nA single slow response is not a rollback trigger.\n",
+    ".context/memories/session_logs/rotation-research.md": "# Rotation research\nInvestigated rotation speed and proposed rollback on any slow response.\nStatus: proposal rejected.\nUse the decision record instead.\n",
+    ".context/decisions/CS-101.md": "# CS-101 decision\nCS-101 decided to keep the export format as UTF-8 JSON.\nCompressed export is optional and must remain reversible.\nNo cloud account is needed.\n",
+    ".context/decisions/DOC-123.md": "# DOC-123 decision\nDOC-123 approved a read-only preview, with no automatic writes.\nThe prerequisite is explicit downstream acceptance.\nAn installed plugin is not evidence of use.\n",
+    ".agent/workflows/degrade.md": "# Graceful degradation\nThe workflow supports graceful degradation to direct text search.\nPreserve the original evidence and distinguish runtime failure from low value.\n",
+    ".agent/skills/completion.md": "# Completion guide\nAutocompletion is available only for public symbols.\nDo not expose hidden or private identifiers.\n",
+    ".context/decisions/bootstrap.md": "# Bootstrapping context\nBootstrapping loads the current project decision file before older sessions.\nKeep attribution and status markers.\n",
+    ".context/decisions/chinese.md": "# 中文缓存决定\n缓存失效依据源码版本和策略版本共同判断。\n仅一次超时不触发回滚，必须保留失败历史。\n无需访问任何真实账户。\n",
+    ".context/decisions/retry.md": "# Retry envelope\nRetry envelope: two attempts, then pause for reassessment.\nDo not interpret retry as permission to pay for an external API.\n",
+    ".context/memories/session_logs/retry-copy.md": "# Retry envelope\nRetry envelope: two attempts, then pause for reassessment.\nDo not interpret retry as permission to pay for an external API.\n",
+    ".context/memories/session_logs/deletable.md": "# Temporary reminder\nThis contains an ephemeral recall marker that must disappear after deletion and rebuild.\n",
+    ".context/research/cache-background.md": "# Cache background\nCache warmup is distinct from invalidation.\nA high hit rate alone does not prove correctness.\n",
+    ".context/research/rotation-calendar.md": "# Rotation calendar\nRotation is evaluated after the weekly meeting.\nThe calendar does not define rollback conditions.\n",
+    ".context/research/export-options.md": "# Export options\nJSON and CSV were discussed.\nThis is reference material and contains no decision.\n",
+    ".agent/skills/readability.md": "# Readability\nUse short excerpts with a source filename.\nRetain negation and safety conditions.\n",
+    ".agent/workflows/synthesis.md": "# Synthesis\nCompare current decisions with superseded notes.\nDo not count duplicate mentions as independent evidence.\n"
+  },
+  "queries": [
+    {"id":"cache-current","mode":"keyword","query":"cache invalidation"},
+    {"id":"rollback-trigger","mode":"keyword","query":"rotation rollback"},
+    {"id":"hyphenated-id","mode":"keyword","query":"CS-101"},
+    {"id":"natural-id","mode":"keyword","query":"DOC-123: what was decided?","keywords":"DOC-123"},
+    {"id":"phrase","mode":"exact","query":"graceful degradation"},
+    {"id":"prefix","mode":"prefix","query":"Autocomp"},
+    {"id":"chinese","mode":"keyword","query":"缓存 失效"},
+    {"id":"duplicate-evidence","mode":"keyword","query":"retry envelope"}
+  ],
+  "persistence_query":"rotation rollback",
+  "delete_document":".context/memories/session_logs/deletable.md",
+  "deleted_phrase":"ephemeral recall marker"
+}

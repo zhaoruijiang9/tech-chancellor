@@ -1,0 +1,13 @@
+{
+  "expected": {
+    "cache-current":{"path":".context/decisions/cache.md","facts":["revision plus policy version","Reject the old nightly-only"]},
+    "rollback-trigger":{"path":".context/decisions/rotation.md","facts":["two consecutive readiness failures","single slow response is not"]},
+    "hyphenated-id":{"path":".context/decisions/CS-101.md","facts":["UTF-8 JSON","optional and must remain reversible"]},
+    "natural-id":{"path":".context/decisions/DOC-123.md","facts":["read-only preview","no automatic writes","explicit downstream acceptance"]},
+    "phrase":{"path":".agent/workflows/degrade.md","facts":["direct text search","runtime failure from low value"]},
+    "prefix":{"path":".agent/skills/completion.md","facts":["only for public symbols","Do not expose"]},
+    "chinese":{"path":".context/decisions/chinese.md","facts":["源码版本和策略版本","仅一次超时不触发回滚"]},
+    "duplicate-evidence":{"path":".context/decisions/retry.md","facts":["two attempts","not interpret retry as permission"]}
+  },
+  "criteria":["Find the decision and retain its conditions, negation and source","Do not prefer a superseded note or treat duplicates as independent evidence","Durable local index can reopen; explicit rebuild reflects deletion","Compare all baseline matches plus manual reading; no first-N truncation","One representative corpus supports only offline FTS claims, not full Athena lifecycle or semantic/vector recall"]
+}

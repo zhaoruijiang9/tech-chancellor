@@ -221,7 +221,9 @@ def list_opportunities(root, limit=3, include_no_action=False):
                 action = progress['status']
             elif progress.get('status') in {'STARTED','EXECUTION_INCOMPLETE','COMPLETED'}:
                 action = 'REVIEW_TRIAL_RESULT'
-        if (observation and observation.get('automatic_trial') is True
+        # A verified candidate-specific/manual trial is equally real. Origin
+        # controls execution authority, not whether measured value ends pending.
+        if (observation and observation.get('status') == 'SANDBOX_EVALUATED'
                 and item['recommendation'] == 'TRIAL_RECOMMENDED'):
             if observation['outcome'] in {'USEFUL_DELTA','SIGNIFICANT_DELTA'}:
                 action = 'ACTIVATION_RECOMMENDED'

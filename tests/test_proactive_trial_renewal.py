@@ -97,6 +97,17 @@ class ProactiveTrialTests(unittest.TestCase):
         from pti.opportunity_intelligence import list_opportunities
         item = list_opportunities(self.root)['items'][0]
         self.assertEqual(item['trial_observation']['comparison']['decision'], 'COEXIST')
+        self.assertEqual(item['next_action'], 'ACTIVATION_RECOMMENDED')
+        # Candidate-specific/manual contracts use the same verified journal.
+        # Their measured rejection must also finish the pending recommendation.
+        receipt.update(outcome='MARGINAL', observed_at='2026-10-05T00:00:00Z')
+        receipt['comparison'].update(decision='NO_ACTION', net_value='No net gain over the competent baseline')
+        (self.root/'marginal.json').write_text(json.dumps(receipt), encoding='utf-8')
+        record_trial(self.root,self.db,7,None,self.spec.source_pin,'marginal.json')
+        item=list_opportunities(self.root,include_no_action=True)['items'][0]
+        self.assertEqual(item['next_action'],'NO_ACTION')
+        self.assertTrue(item['history_only']);self.assertFalse(item['reconsiderable'])
+        self.assertEqual(Path(self.db.path).read_bytes(),before)
         newer = opportunity()
         newer['source']['revision'] = 'c'*40
         newer['observed_at'] = '2026-10-06T00:00:00Z'
