@@ -27,7 +27,7 @@ from .stage_b import ReviewFailure
 SHAPES={'NODE_FUNCTION','NODE_CONSTRUCTOR_METHOD','NODE_CLI','PYTHON_FUNCTION','PYTHON_CLI','UNSUPPORTED'}
 OPERATIONS={'HTML_TO_MARKDOWN','HTML_TO_TEXT','JSON_FORMAT'}
 FIELDS={'shape','operation','entrypoint','export_name','method','options','args','reason'}
-PREPARER_VERSION=3
+PREPARER_VERSION=4
 
 # Candidate-specific code is never emitted. These trusted runners are copied
 # into the reviewed snapshot and only run through the existing offline backend.
@@ -241,7 +241,12 @@ def _prepare(root,db,op,record):
         if error.code!=404: raise
         try: import tomllib
         except ImportError as error: raise SandboxRejected('HOST_TOML_READER_UNAVAILABLE') from error
-        manifest=tomllib.loads(fetch_public(base+'pyproject.toml',30000).decode())
+        try:
+            manifest=tomllib.loads(fetch_public(base+'pyproject.toml',30000).decode())
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
+            raise SandboxRejected('NO_SUPPORTED_NODE_OR_PYTHON_MANIFEST') from error
         if manifest.get('project',{}).get('dependencies') or manifest.get('project',{}).get('dynamic'):
             raise SandboxRejected('PYTHON_DEPENDENCY_FREE_ONLY')
         metadata=manifest; code={}; python=True

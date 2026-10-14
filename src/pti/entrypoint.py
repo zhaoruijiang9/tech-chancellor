@@ -40,7 +40,7 @@ def main(project_root: Path | None = None) -> int:
     parser.add_argument("--current-capability", action="append", default=[])
     parser.add_argument("--constraint", action="append", default=[])
     parser.add_argument("--project-label", default="")
-    parser.add_argument("--limit", type=int, default=3)
+    parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--format", choices=["json"], default="json")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=0)
@@ -56,6 +56,8 @@ def main(project_root: Path | None = None) -> int:
     parser.add_argument('--evidence-file', type=Path)
     args = parser.parse_args()
     root = (args.root or project_root or Path.cwd()).resolve()
+    if args.limit is None and args.action != 'autonomous-cycle':
+        args.limit = 3
     from pti.cli import validate_output_root
     guard = validate_output_root(root)
     if not guard.allowed:

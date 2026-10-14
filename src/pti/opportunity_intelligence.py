@@ -239,17 +239,24 @@ def list_opportunities(root, limit=3, include_no_action=False):
             else:
                 action = 'WATCH' if watch and watch['active'] else 'REVIEW_TRIAL_RESULT'
         renewal_review = None
+        from .capability_flow import history_reason
+        historical_reason = history_reason(item,observation)
+        reconsiderable = bool((archived or item['recommendation'] == 'NO_ACTION')
+                              and historical_reason['reconsiderable'])
+        if reconsiderable and action == 'NO_ACTION':
+            action = 'RECOMPARE'
         if 'renewal' in item:
             from .capability_renewal import reassessment
             renewal = item['renewal']
             renewal_review = reassessment(renewal.get('pace'), item['observed_at'],
                                           renewal['signals'], datetime.now(timezone.utc).isoformat())
         rows.append({**item, 'comparison_stale': stale, 'next_action': action,
+                     'history_reason':historical_reason,'reconsiderable':reconsiderable,
                      'watch_condition': watch, 'history_only': archived or item['recommendation'] == 'NO_ACTION',
                      'trial_observation':observation, 'automatic_trial':progress, 'renewal_reassessment':renewal_review})
     rows.sort(key=lambda item: (item['next_action'] != 'TRIAL_RECOMMENDED',
                                item['recommendation'] == 'NO_ACTION', item['opportunity_id']))
-    return {'status': 'PARTIAL' if errors else 'OK', 'items': rows[:max(0, min(int(limit), 20))],
+    return {'status': 'PARTIAL' if errors else 'OK', 'items': rows[:max(0, min(int(limit), 500))],
             'errors': errors, 'opportunity_count': len(latest)}
 
 

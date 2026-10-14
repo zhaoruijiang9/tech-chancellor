@@ -94,6 +94,16 @@ class TrialPreparationTests(unittest.TestCase):
                 result=prepare_opportunity(fixture.root,fixture.db,op)
                 self.assertEqual(result['status'],'NOT_AUTO_PREPARABLE')
                 fetch.assert_not_called()
+            # A data/method repo lacking both manifests is unsupported, not a
+            # provider outage that stops the rest of the trial batch.
+            from pti.trial_preparation import _prepare
+            from urllib.error import HTTPError
+            def missing_manifest(url,*args):
+                if url.endswith('README.md'): return b'Public artifact'
+                raise HTTPError(url,404,'not found',{},None)
+            with patch('pti.trial_preparation.fetch_public',side_effect=missing_manifest):
+                with self.assertRaisesRegex(SandboxRejected,'NO_SUPPORTED_NODE_OR_PYTHON_MANIFEST'):
+                    _prepare(fixture.root,fixture.db,fixture.op,fixture.db.get_repository(7))
             # Product-generated plans are also bound to a fixed source and no
             # host-side candidate invocation. A repeated preparation reads cache.
             with patch('pti.trial_preparation._prepare',return_value={'repository_id':7,'status':'PREPARED'}) as prepare:

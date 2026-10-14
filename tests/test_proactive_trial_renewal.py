@@ -107,6 +107,18 @@ class ProactiveTrialTests(unittest.TestCase):
 class AutoTrialTests(unittest.TestCase):
     setUp = ProactiveTrialTests.setUp
 
+    def test_unsupported_preparation_does_not_starve_multiple_trials_and_budget_stops_batch(self):
+        from pti.autonomous_trial import run_auto_trial
+        unsupported={'status':'NOT_AUTO_PREPARABLE','trials_run':0,'items':[],'skipped':[],
+                     'preparation':{'status':'NOT_AUTO_PREPARABLE','preparation_invoked':True}}
+        executed={'status':'COMPLETED','trials_run':1,'items':[{'outcome':'MARGINAL'}],'skipped':[]}
+        with patch('pti.autonomous_trial._run_auto_trial_one',side_effect=[unsupported,executed,executed]) as worker:
+            batch=run_auto_trial(self.root,self.db,max_trials=2,max_preparations=3)
+        self.assertEqual(worker.call_count,3)
+        self.assertEqual(batch['trials_run'],2)
+        self.assertTrue(batch['budget_stop'])
+        self.assertFalse(any(x.get('activation') for x in batch['items']))
+
     def prepare(self):
         from pti.execution_adapter import plan_digest
         from pti.opportunity_intelligence import OPPORTUNITY_FIELDS
@@ -197,6 +209,8 @@ class AutoTrialTests(unittest.TestCase):
             set_policy_facts(self.db,7,{'credential_requirements':['DEEPSEEK_API_KEY']},'independent-review')
             self.assertEqual(run_auto_trial(self.root,self.db)['trials_run'],0)
             runtime.assert_not_called()
+        from pti.dashboard_read_model import DashboardReadModel
+        self.assertEqual(DashboardReadModel(self.root).capabilities()[0]['human_category'],'HUMAN_DECISION')
         # A reviewed plan is required even if an advisory opportunity says low risk.
         (self.root/'state/secure_execution/plans/repo-7.json').write_text(json.dumps(self.plan | {
             'evaluation':self.plan['evaluation'] | {'input_text':'changed input'}}))

@@ -50,11 +50,16 @@ class DashboardReadModelTests(unittest.TestCase):
         store.link_implementation_capability("impl:archify", "ARCHITECTURE_VIEW", "NEW_CAPABILITY", "controlled use")
         store.set_personal_state("CAPABILITY", "ARCHITECTURE_VIEW", "USED", "real use")
         store.set_personal_state("CAPABILITY", "ARCHITECTURE_VIEW", "AVAILABLE", "controlled trial")
+        store.upsert_capability('ISOLATED_EXECUTION','执行底座','Qualified containment')
+        store.set_personal_state('CAPABILITY','ISOLATED_EXECUTION','AVAILABLE','qualified substrate')
 
         snapshot = DashboardReadModel(self.root).snapshot()
 
         self.assertEqual(snapshot["counts"]["reviewed_projects"], 0)
         self.assertEqual(snapshot["counts"]["used_capabilities"], 1)
+        self.assertEqual(snapshot['counts']['user_capabilities'],1)
+        self.assertEqual(snapshot['counts']['infrastructure_capabilities'],1)
+        self.assertEqual(len(snapshot['infrastructure_entities']),1)
         self.assertEqual(snapshot["capability_entities"][0]["capability_id"], "ARCHITECTURE_VIEW")
         self.assertEqual(snapshot["capability_entities"][0]["implementations"][0]["source_name"], "owner/archify")
 

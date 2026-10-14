@@ -14,6 +14,16 @@ def opportunity():
  'evidence':[{'url':'https://github.com/a/b/releases/tag/v2','kind':'RELEASE','claim':'Release exists'}]}
 
 class OpportunityTests(unittest.TestCase):
+ def test_unknown_without_current_task_can_be_reconsidered_without_fabricating_trial_or_usage(self):
+  data=opportunity(); data['recommendation']='WATCH'; data['attention']=False
+  data['personal_delta']['uncertainties']='No current task; local benefit and compatibility UNKNOWN'
+  data['trial_plan']='此前因没有当前任务而 NO_ACTION；在明确输入前不安排重复安装，仍需代表性验证。'
+  saved=record_opportunity(self.root,data)
+  item=list_opportunities(self.root,include_no_action=True)['items'][0]
+  self.assertTrue(item['reconsiderable']);self.assertEqual(item['next_action'],'RECOMPARE')
+  self.assertIsNone(item['watch_condition']);self.assertTrue(item['history_only'])
+  self.assertFalse(item['runnable']);self.assertEqual(item['usage_effect'],'NONE')
+  self.assertEqual(json.loads((self.root/'state/opportunities'/(saved['evidence_digest']+'.json')).read_text()),saved)
  def setUp(self):
   self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name)
  def test_no_gap_required_and_record_replays_without_database_or_state_writes(self):

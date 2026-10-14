@@ -1,8 +1,9 @@
-"""One bounded offline trial per cycle; local reviewed plans are execution authority."""
+"""Bounded offline trials; local reviewed plans remain execution authority."""
 import json
 from pathlib import Path
 import re
 import subprocess
+import time
 
 from .capability_trial import assess_trial, run_trial, record_trial, trial_facts, _opportunity_context
 from .common_runtime import prepare_trial_runtime, RuntimeUnavailable
@@ -82,16 +83,21 @@ def automatic_trial_progress(root, op):
         return None
 
 
-def run_auto_trial(root, db, now=None):
+def _run_auto_trial_one(root, db, now=None, *, activate=True):
     """Called under the autonomous-cycle lock. No adoption or usage projection."""
     from .autonomous_intelligence import due
     root, now = Path(root).absolute(), now or utc_now()
     report = {'status':'IDLE','trials_run':0,'items':[],'skipped':[]}
     # Quiet advice controls notifications, not eligibility: a useful small tool
     # must not need STRONG_POTENTIAL merely to receive a cheap bounded trial.
-    opportunities = list_opportunities(root,20,include_no_action=True)['items']
+    opportunities = list_opportunities(root,500,include_no_action=True)['items']
     for op in opportunities:
         if op['next_action'] not in {'TRIAL_RECOMMENDED','RUNTIME_UNAVAILABLE','PREPARATION_UNAVAILABLE'} or op['risk']['tier'] >= 3:
+            continue
+        from .capability_flow import history_reason
+        record=db.get_repository_by_name(op['source']['name']) if op['source']['type']=='GITHUB' else None
+        if record and history_reason({'source_description':record.description})['reason']=='DUPLICATE_SUPERSEDED':
+            report['skipped'].append({'opportunity_id':op['opportunity_id'],'reason':'SUPERSEDED_SOURCE'})
             continue
         # Public observations cannot supply executable commands or authorize
         # installation. Only a prepared local plan and its bound review can.
@@ -191,7 +197,7 @@ def run_auto_trial(root, db, now=None):
                 _write(root,receipt_path,receipt)
                 record_trial(root,db,repository_id,None,spec.source_pin,receipt_path.relative_to(root))
                 activation=None
-                if outcome=='USEFUL_DELTA' and review.get('prepared_by')=='BOUNDED_DECLARATIVE_PREPARER_V1':
+                if activate and outcome=='USEFUL_DELTA' and review.get('prepared_by')=='BOUNDED_DECLARATIVE_PREPARER_V1':
                     from .activation_worker import activate_completed_trial
                     try:
                         activation=activate_completed_trial(root,db,repository_id,review,receipt)
@@ -200,7 +206,9 @@ def run_auto_trial(root, db, now=None):
                 _write(root,claim,{'status':'COMPLETED','at':now,'receipt':str(receipt_path.relative_to(root)),
                                   'opportunity_id':op['opportunity_id'],'outcome':outcome,'activation':activation})
                 report['items'].append({'opportunity_id':op['opportunity_id'],'status':status,'outcome':outcome,
-                                       'receipt':str(receipt_path.relative_to(root)),'activation':activation})
+                                       'receipt':str(receipt_path.relative_to(root)),'activation':activation,
+                                       **({'_activation':{'repository_id':repository_id,'review':review}}
+                                          if not activate and outcome=='USEFUL_DELTA' and review.get('prepared_by')=='BOUNDED_DECLARATIVE_PREPARER_V1' else {})})
             except (SandboxRejected,OSError,ValueError,KeyError,subprocess.TimeoutExpired) as error:
                 # The executor always tears down. Without a returned execution
                 # receipt, value is UNKNOWN; dependency/provider glue is not a
@@ -217,4 +225,45 @@ def run_auto_trial(root, db, now=None):
             return report
         except (OSError,ValueError,KeyError,TypeError) as error:
             report['skipped'].append({'opportunity_id':op['opportunity_id'],'reason':str(error)[:200]})
+    return report
+
+
+def run_auto_trial(root, db, now=None, *, time_budget_seconds=600, max_trials=4, max_preparations=6):
+    """Reuse the one-shot worker sequentially; one failed recipe cannot starve all others."""
+    started=time.monotonic()
+    report={'status':'IDLE','trials_run':0,'items':[],'skipped':[]}
+    preparations=0
+    for _ in range(max(1,min(int(max_trials)+int(max_preparations),16))):
+        if (time.monotonic()-started >= max(1,float(time_budget_seconds))
+                or report['trials_run'] >= max(1,min(int(max_trials),8))
+                or preparations >= max(1,min(int(max_preparations),8))):
+            report['budget_stop']=True
+            break
+        one=_run_auto_trial_one(root,db,now,activate=False)
+        report['trials_run'] += one['trials_run']
+        report['items'].extend(one['items'])
+        report['skipped'].extend(one['skipped'])
+        preparation=one.get('preparation')
+        if preparation:
+            report['preparation']=preparation
+            preparations += int(preparation.get('preparation_invoked',False))
+        if one['status'] != 'IDLE':
+            report['status']=one['status']
+        # An infrastructure failure or uncertain claimed execution must not be
+        # retried to consume the remaining quota. Its existing receipt is truth.
+        if one['status'] in {'RUNTIME_UNAVAILABLE','EXECUTION_INCOMPLETE','PREPARATION_UNAVAILABLE'}:
+            break
+        if not one['trials_run'] and not (preparation and preparation.get('preparation_invoked')):
+            break
+    if report['trials_run'] and report['status'] not in {'RUNTIME_UNAVAILABLE','EXECUTION_INCOMPLETE'}:
+        report['status']='COMPLETED'
+    for item in report['items']:
+        pending=item.pop('_activation',None)
+        if pending:
+            from .activation_worker import activate_completed_trial
+            try:
+                receipt=_read(Path(root).absolute(),Path(root).absolute()/item['receipt'],2_000_000)
+                item['activation']=activate_completed_trial(root,db,pending['repository_id'],pending['review'],receipt)
+            except (ValueError,OSError,subprocess.TimeoutExpired,SandboxRejected) as error:
+                item['activation']={'status':'ACTIVATION_PENDING','reason':str(error)[:200]}
     return report

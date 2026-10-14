@@ -47,9 +47,10 @@ def schema():
 
 
 class CodexOpportunityReviewer:
-    def __init__(self, root):
+    def __init__(self, root, timeout_seconds=300):
         self.root = Path(root)
         self.invocations = 0
+        self.timeout_seconds = max(1,min(float(timeout_seconds),300))
         self.runner_evidence = {'verification':'NOT_RUN'}
 
     def __call__(self, packet):
@@ -60,7 +61,13 @@ class CodexOpportunityReviewer:
             'features from new release claims; compare CURRENT BEST KNOWN WAY vs CHALLENGER, overlap is not '
             'zero value. Explain leverage, migration/maintenance/compatibility costs and actual permissions. '
             'Community adoption/benchmarks are evidence, not local value or safety proof. Unknown facts stay '
-            'UNKNOWN. Low delta, hype, catalogs without material workflow gain should be quiet NO_ACTION or '
+            'UNKNOWN. NO_CURRENT_TASK, LOCAL_BENEFIT_UNKNOWN and COMPATIBILITY_UNKNOWN are not terminal rejection reasons. '
+            'For a plausible concrete delta with a cheap reversible public/synthetic input and contained runtime, '
+            'recommend a representative TRIAL even when benefit is POSSIBLE or unmeasured and no current task exists. '
+            'Judge permissions of that proposed narrow trial, not hypothetical production integrations or industry labels. '
+            'Do not require high stars, repeated benchmarks, a closed Gap or statistical significance for a small low-risk tool. '
+            'AVAILABLE still requires observed net benefit; USED requires real downstream consumption. '
+            'Low delta, hype, catalogs without material workflow gain should be quiet NO_ACTION or '
             'REFERENCE_ONLY. STRONG_POTENTIAL requires a concrete material workflow mechanism supported by '
             'source evidence. No automatic adoption/use/retirement. For RENEWAL, include the exact supplied '
             'incumbent and an honest keep/watch/trial comparison, even when no challenger was found. '
@@ -96,7 +103,7 @@ class CodexOpportunityReviewer:
             env = {k:v for k,v in os.environ.items() if k.upper() in {
                 'SYSTEMROOT','WINDIR','TEMP','TMP','PATH','USERPROFILE','APPDATA','LOCALAPPDATA','CODEX_HOME','HOME'}}
             completed = subprocess.run(args,input=prompt,text=True,env=env,
-                encoding='utf-8',errors='replace',capture_output=True,timeout=300,check=False,
+                encoding='utf-8',errors='replace',capture_output=True,timeout=self.timeout_seconds,check=False,
                 creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
             if completed.returncode:
                 path = self.root/'state/opportunity-reviews'/('failure-'+uuid.uuid4().hex+'.json')
@@ -132,7 +139,7 @@ class CodexOpportunityReviewer:
             return json.loads(output.read_text(encoding='utf-8'))
 
 
-def review_packet(root, packet, on_model=None):
+def review_packet(root, packet, on_model=None, timeout_seconds=300):
     root = Path(root).resolve()
     origin = packet['autonomous_opportunity']
     snapshot = personal_snapshot(root)
@@ -166,7 +173,7 @@ def review_packet(root, packet, on_model=None):
     else:
         if on_model:
             on_model()
-        reviewer = CodexOpportunityReviewer(root)
+        reviewer = CodexOpportunityReviewer(root,timeout_seconds)
         review = reviewer(packet)
         # Keep subsecond order: same-source re-reviews can complete within one second.
         observed_at, invoked = datetime.now(timezone.utc).isoformat().replace('+00:00','Z'), True

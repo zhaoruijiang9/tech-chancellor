@@ -215,6 +215,7 @@ class DashboardReadModel:
                     LEFT JOIN source_freshness f USING(source_id)
                     WHERE m.capability_id=? ORDER BY i.implementation_id
                 """, (row["capability_id"],))]
+                item['kind'] = 'USER_CAPABILITY' if item['implementations'] else 'INFRASTRUCTURE'
                 if any(state in {"OWNED", "AVAILABLE", "USED"} for state in item["personal_states"]):
                     capabilities.append(item)
             methods = []
@@ -342,6 +343,83 @@ class DashboardReadModel:
             cards.append(card)
         cards.extend(pending_cards)
         for card in cards:
+            if card.get('human_category') in {'ARCHIVED','NOT_ADOPTED','VALIDATION_FAILED'}:
+                from .capability_flow import history_reason
+                reason=history_reason({'personal_delta':{'expected_improvement':card.get('capability_delta',''),
+                    'uncertainties':' '.join(str(x) for x in card.get('limitations',{}).values())},
+                    'trial_plan':card.get('next_step','')})
+                card.update(history_reason=reason,reconsiderable=reason['reconsiderable'])
+        # Opportunity reviews use the same source identity but do not create a
+        # legacy chancellor_decision row. Keep advisory-only records explicit.
+        from .opportunity_intelligence import list_opportunities
+        known = {card['repository'].lower() for card in cards}
+        connection = self._connection()
+        if connection:
+            try:
+                reviewed = self._reviewed_projects(connection)
+                from .capability_flow import recorded_trial_outcomes,history_reason
+                historical_trials=recorded_trial_outcomes(self.root,connection)
+                for op in list_opportunities(self.root,500,include_no_action=True)['items']:
+                    source=op['source']; name=source['name']
+                    if source['type'] != 'GITHUB':
+                        continue
+                    row=connection.execute('SELECT github_repository_id,description FROM repositories WHERE lower(canonical_owner_repo)=?',(name.lower(),)).fetchone()
+                    repository_id=row[0] if row else None
+                    category = ('USABLE' if op['next_action']=='AVAILABLE' else
+                                'WAITING_VALIDATION' if op['next_action'] in {'TRIAL_RECOMMENDED','NOT_AUTO_PREPARABLE',
+                                    'PREPARATION_UNAVAILABLE','RUNTIME_UNAVAILABLE','REVIEW_TRIAL_RESULT','ACTIVATION_RECOMMENDED'}
+                                    or (op['next_action']=='RECOMPARE' and not op['history_only']) else
+                                'HUMAN_DECISION' if op['next_action']=='HUMAN_REVIEW' else
+                                'WATCHLIST' if op.get('watch_condition',{} ) and op['watch_condition']['active'] else 'ARCHIVED')
+                    independent_gate=False
+                    if repository_id and op['recommendation']=='TRIAL_RECOMMENDED' and self._table_exists(connection,'risk_assessments'):
+                        from .capability_trial import trial_facts
+                        from .storage import Database
+                        independent_gate=trial_facts(Database(self.db_path),repository_id).get('human_gate',False)
+                        if independent_gate:
+                            category='HUMAN_DECISION'
+                    reason=history_reason({**op,'source_description':row[1] if row else ''},op.get('trial_observation'))
+                    if reason['reason']=='DUPLICATE_SUPERSEDED':
+                        category='ARCHIVED'
+                    projected={'repository':name,'repository_id':repository_id,'url':source['url'],
+                        'capability_name':op['what_is_new'],'human_summary':op['what_is_new'],
+                        'best_route':'GENERAL','entity_kind':'SOURCE','semantic_action':op['recommendation'],
+                        'formal_reviewed':repository_id in reviewed,'human_category':category,
+                        'human_category_label':{'ARCHIVED':'历史参考','USABLE':'已验证可用','WAITING_VALIDATION':'待验证',
+                            'HUMAN_DECISION':'需要人工决定','WATCHLIST':'有条件观察'}[category],
+                        'updated_at':op['observed_at'],'reviewed_at':op['observed_at'],
+                        'reconsiderable':op['reconsiderable'] and reason['reconsiderable'],'history_reason':reason,
+                        'next_step':(op['trial_plan'] + ('；准备阻点：'+str(op['automatic_trial'].get('reason',''))
+                            if op.get('automatic_trial') and op['automatic_trial'].get('reason') else '')
+                            + ('；独立权限审查仍有 Human Gate；低风险建议不能替代已记录的权限证据。' if independent_gate else '')),
+                        'runnable':False,'installed':False,
+                        'main_limitations':[op['personal_delta']['uncertainties']],
+                        'opportunity':op}
+                    if reason['reason']=='DUPLICATE_SUPERSEDED':
+                        projected['next_step']='来源已迁移；旧建议保留为历史，不重复试验同一核心。维护中的来源须依新证据另行判断。'
+                    existing=next((c for c in cards if c['repository'].lower()==name.lower()),None)
+                    if existing:
+                        existing['opportunity']=op
+                        if existing.get('human_category') not in {'USED','USABLE','ADOPTED_METHOD'} and not existing.get('human_decision'):
+                            existing.update({k:projected[k] for k in ('human_category','human_category_label','updated_at',
+                                'reviewed_at','reconsiderable','history_reason','next_step','formal_reviewed')})
+                    else:
+                        cards.append(projected)
+                    known.add(name.lower())
+                sources={r[1].lower():(r[0],r[2]) for r in connection.execute('SELECT github_repository_id,canonical_owner_repo,description FROM repositories')}
+                for card in cards:
+                    identity,description=sources.get(card['repository'].lower(),(None,''))
+                    trial=historical_trials.get(identity)
+                    if card.get('human_category') in {'ARCHIVED','NOT_ADOPTED','VALIDATION_FAILED'} and (trial or description):
+                        op=card.get('opportunity') or {}
+                        reason=history_reason({'personal_delta':op.get('personal_delta') or {
+                            'expected_improvement':card.get('capability_delta',''),
+                            'uncertainties':' '.join(str(x) for x in card.get('limitations',{}).values())},
+                            'source_description':description,'trial_plan':card.get('next_step','')},trial or op.get('trial_observation'))
+                        card.update(history_reason=reason,reconsiderable=reason['reconsiderable'])
+            finally:
+                connection.close()
+        for card in cards:
             for key in ("updated_at", "evidence_timestamp", "reviewed_at"):
                 card[key] = _parse_time(card.get(key))
         filters = filters or {}
@@ -357,6 +435,12 @@ class DashboardReadModel:
         if category:
             cards = [card for card in cards if card.get("best_route") == category]
         return sorted(cards, key=lambda item: _safe_date_sort(item.get("updated_at")), reverse=True)
+
+    def _reviewed_projects(self, connection):
+        ids = {r[0] for r in connection.execute('SELECT github_repository_id FROM chancellor_decisions')}
+        if self._table_exists(connection,'stage_b_packet_state'):
+            ids.update(r[0] for r in connection.execute("SELECT repository_id FROM stage_b_packet_state WHERE state='COMPLETE' AND projection_complete=1 AND repository_id IS NOT NULL"))
+        return ids
 
     def _repository_names(self, connection: sqlite3.Connection, ids: list[int]) -> dict[int, str]:
         if not ids or not self._table_exists(connection, "repositories"):
@@ -569,14 +653,20 @@ class DashboardReadModel:
         cards = self.capabilities()
         entities = self._entity_snapshot()
         owned_capabilities = entities["capability_entities"]
+        infrastructure = [x for x in owned_capabilities if x['kind']=='INFRASTRUCTURE']
+        user_capabilities = [x for x in owned_capabilities if x['kind']=='USER_CAPABILITY']
+        entities['capability_entities'] = user_capabilities
+        entities['infrastructure_entities'] = infrastructure
         adopted_methods = entities["method_entities"]
         stale_reviews = entities["stale_reviews"]
         categories = [card.get("human_category", "") for card in cards]
         validating = []
         recent = []
+        reviewed_count = 0
         connection = self._connection()
         if connection is not None:
             try:
+                reviewed_count = len(self._reviewed_projects(connection))
                 recent = self._recent_discoveries(connection)
                 validating = self._validating(connection)
             finally:
@@ -594,7 +684,11 @@ class DashboardReadModel:
             "execution_profiles": profile_status(self.root),
             "counts": {
                 "total": len(cards),
-                "reviewed_projects": sum(card.get("semantic_action") != "PENDING_EXTERNAL_REVIEW" for card in cards),
+                "reviewed_projects": reviewed_count,
+                "reviewed_projects_basis": "UNIQUE_REPOSITORY_ID; legacy decision or completed projected Stage-B receipt; advisory-only excluded",
+                "user_capabilities": sum('AVAILABLE' in x['personal_states'] for x in user_capabilities),
+                "infrastructure_capabilities": sum('AVAILABLE' in x['personal_states'] for x in infrastructure),
+                "used_user_capabilities": sum('USED' in x['personal_states'] for x in user_capabilities),
                 "usable": sum(any(state in {"AVAILABLE", "USED"} for state in item["personal_states"]) for item in owned_capabilities),
                 "directly_usable": sum(any(state in {"AVAILABLE", "USED"} for state in item["personal_states"]) for item in owned_capabilities),
                 "used": sum("USED" in item["personal_states"] for item in owned_capabilities),
@@ -615,7 +709,7 @@ class DashboardReadModel:
             "recent_discoveries": recent,
             "validating": validating,
             **entities,
-            "my_capabilities_cards": owned_capabilities,
+            "my_capabilities_cards": user_capabilities,
             "method_cards": adopted_methods,
             "pending_cards": [card for card in cards if card.get("human_category") in {"WAITING_VALIDATION", "VALIDATING", "HUMAN_DECISION"}],
             "watch_archive_cards": [card for card in cards if card.get("human_category") in {"WATCHLIST", "NOT_ADOPTED", "VALIDATION_FAILED", "ARCHIVED"}],

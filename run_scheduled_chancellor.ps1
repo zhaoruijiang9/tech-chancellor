@@ -1,4 +1,4 @@
-param([ValidateRange(1, 20)][int]$Limit = 3)
+param([ValidateRange(0, 24)][int]$Limit = 0)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '.')).Path
 $state = Join-Path $root 'state'
@@ -27,7 +27,8 @@ try {
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
-    $psi.Arguments = '"' + (Join-Path $root 'run.py') + '" autonomous-cycle --limit ' + $Limit
+    $psi.Arguments = '"' + (Join-Path $root 'run.py') + '" autonomous-cycle'
+    if ($Limit -gt 0) { $psi.Arguments += ' --limit ' + $Limit }
     $process = [Diagnostics.Process]::Start($psi)
     $out = $process.StandardOutput.ReadToEndAsync()
     $err = $process.StandardError.ReadToEndAsync()

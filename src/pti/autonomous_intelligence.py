@@ -11,6 +11,19 @@ from .protected_roots import check_target
 from .runtime_lock import CrashSafeLock, LockState
 from .storage import Database
 
+REVIEW_POLICY = 'REPRESENTATIVE_TRIAL_V1'
+
+
+def acquisition_budget(root):
+    path = Path(root)/'config/stage_b.json'
+    check_target(root,path)
+    value = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+    supplied = value.get('acquisition_budget',{})
+    bounds = {'review_seconds':(900,30,1800),'model_calls':(12,1,24),
+              'metadata_requests':(48,4,80),'history_reconsiderations':(3,0,5),
+              'trial_seconds':(600,30,1800),'trials':(4,1,8),'preparations':(6,1,8)}
+    return {k:max(low,min(int(supplied.get(k,default)),high)) for k,(default,low,high) in bounds.items()}
+
 
 def due(last, days, now):
     if not last:
@@ -75,7 +88,7 @@ def challenger_query(subject):
 
 
 def _queue(root, db, record, evidence, snapshot, cycle, origin, workflow, checkpoint, *, subject=None, delta=None,
-           discovery_provenance=None, new_entity=False):
+           discovery_provenance=None, new_entity=False, prior_review=None):
     commit = evidence.latest_commit or {}
     pin = commit.get('sha')
     if not isinstance(pin,str) or not re.fullmatch('[0-9a-f]{40}',pin):
@@ -98,16 +111,20 @@ def _queue(root, db, record, evidence, snapshot, cycle, origin, workflow, checkp
     context = {'origin':origin,'source_pin':pin,'profile_digest':_digest(snapshot),
                'workflow':workflow,'incumbent':incumbent,'pace':subject['pace'] if subject else 'FAST',
                'evidence':source_evidence,'delta_review_id':delta}
+    context['review_policy'] = REVIEW_POLICY
+    context['new_entity'] = new_entity
+    if prior_review:
+        context['historical_review'] = prior_review
     if discovery_provenance:
         context.update(discovery_provenance=discovery_provenance, new_entity=new_entity)
         context['discovery_lane'] = ('FRONTIER' if any(p.get('discovery_lane') == 'FRONTIER'
             for p in discovery_provenance) else 'MATURE')
-    known = list_opportunities(root,20,include_no_action=True)['items']
+    known = list_opportunities(root,500,include_no_action=True)['items']
     external = [{k:x[k] for k in ('source','observed_at','what_is_new','evidence','recommendation')}
                 for x in known if x['source']['type'].upper() in {'MODEL','PLATFORM','RESEARCH','PAPER','PRODUCT','METHOD'}][:3]
     content = _digest([record.github_repository_id,pin,evidence.readme,evidence.release,
                        context['profile_digest'],incumbent,
-                       cycle if subject else None,delta,external])
+                       cycle if subject else None,delta,external,REVIEW_POLICY,prior_review])
     name = 'opportunity-'+str(record.github_repository_id)+'-'+content[:24]+'.json'
     path = root/'chancellor_pending'/name
     done = path.with_name(path.stem+'.processed.json')
@@ -151,7 +168,7 @@ class _BoundedMonitor:
 
 
 def collect(root, db, checkpoint, now, cycle):
-    from .github_api import GitHubClient, RequestBudget
+    from .github_api import GitHubClient, RequestBudget, BudgetExceeded
     from .discovery import run_discovery
     from .capability_intelligence import CapabilityStore
     from .upstream_intelligence import check_upstream, GitHubFingerprintProvider, due_sources
@@ -228,8 +245,15 @@ def collect(root, db, checkpoint, now, cycle):
             if seen.get(key) == light:
                 result['duplicate_signals'] += 1
                 continue
+            if client.budget.used+4 > getattr(client.budget,'maximum',20):
+                result['budget_stop']=True
+                break
             owner, repository = record.canonical_owner_repo.split('/',1)
-            evidence = client.enrich_repository(owner,repository,'STANDARD',text_limit=6000)
+            try:
+                evidence = client.enrich_repository(owner,repository,'STANDARD',text_limit=6000)
+            except BudgetExceeded:
+                result['budget_stop']=True
+                break
             if not evidence.readme or not evidence.latest_commit:
                 result['failures'].append({'stage':'SOURCE','code':'SOURCE_EVIDENCE_UNAVAILABLE'})
                 continue
@@ -240,7 +264,7 @@ def collect(root, db, checkpoint, now, cycle):
                 result['queued'] += 1
                 discovery_queued += 1
             seen[key] = light
-            if discovery_queued >= max(1,min(int(exploration.get('review_candidate_cap',1)),2)):
+            if discovery_queued >= acquisition_budget(root)['model_calls']:
                 break
         subjects = renewal_subjects(snapshot)
         last = checkpoint.setdefault('renewal_reviews',{})
@@ -256,7 +280,7 @@ def collect(root, db, checkpoint, now, cycle):
         eligible = [s for s in eligible if s['id'] not in in_flight]
         # Fast-domain adopted delivery first, then stable platform capabilities.
         eligible.sort(key=lambda s:(s['pace']!='FAST',last.get(s['id'],{}).get('at',''),s['id']))
-        if eligible:
+        if eligible and client.budget.used+4 <= getattr(client.budget,'maximum',20):
             subject = eligible[0]
             search = challenger_query(subject)
             result['renewal_query'],result['renewal_subject'] = search,subject['id']
@@ -289,6 +313,8 @@ def collect(root, db, checkpoint, now, cycle):
             result['failures'].append({'stage':'KEEP_FRESH','code':'SOURCE_MONITOR_PARTIAL'})
         # Reuse pending known-source delta queue, never alter implementation pins.
         for delta in store.list_delta_reviews('PENDING')[:1]:
+            if client.budget.used+4 > getattr(client.budget,'maximum',20):
+                break
             source = next((s for s in store.list_monitor_sources() if s['source_id']==delta['source_id']),None)
             if source is None:
                 continue
@@ -299,6 +325,7 @@ def collect(root, db, checkpoint, now, cycle):
                 result['queued'] += int(_queue(root,db,record,evidence,snapshot,cycle,'SOURCE_DELTA',
                                               '已知来源变化：'+record.canonical_owner_repo,checkpoint,delta=delta['id']))
         result['requests'] = client.budget.used + monitor['request_count'] + result['exploration'].get('community_requests',0)
+        result['github_requests'] = client.budget.used + monitor['request_count']
         # A failing query/feed must not pin every later domain behind it.
         checkpoint['query_cursor'] = query_cursor+len(selected_queries)
         if frontier:
@@ -316,7 +343,94 @@ def collect(root, db, checkpoint, now, cycle):
         raise
 
 
-def run_cycle(root, limit=3, now=None):
+def queue_observed_backlog(root, db, checkpoint, cycle, capacity, budget):
+    """Hand off observed identities, not new discovery or execution permission."""
+    from .github_api import GitHubClient, RequestBudget, BudgetExceeded
+    from .capability_flow import history_reason, recorded_trial_outcomes
+    from .packet_lifecycle import list_active_pending_packets
+    result={'queued':0,'backlog':0,'historical_reopened':[],'requests':0,'failures':[]}
+    if capacity <= 0:
+        return result
+    snapshot=personal_snapshot(root)
+    ops={o['source']['name'].lower():o for o in list_opportunities(root,500,include_no_action=True)['items']
+         if o['source']['type']=='GITHUB'}
+    with db._connect() as c:
+        legacy={r[0]:json.loads(r[1]) for r in c.execute('SELECT github_repository_id,decision_json FROM chancellor_decisions')}
+        reviewed=set(legacy)|{r[0] for r in c.execute("SELECT repository_id FROM stage_b_packet_state WHERE state='COMPLETE' AND projection_complete=1")}
+        # Resolved raw signals already stored in repositories also count as
+        # observed; deterministic candidate sampling must not discard them.
+        observed={r[0] for r in c.execute('SELECT github_repository_id FROM repositories')}
+        rejected={r[0] for r in c.execute("""SELECT github_repository_id FROM user_feedback
+            WHERE id IN (SELECT max(id) FROM user_feedback GROUP BY github_repository_id)
+            AND label IN ('NOT_USEFUL','ALREADY_HAVE','TOO_RISKY','TOO_COMPLEX')""")}
+        available={r[0] for r in c.execute("SELECT github_repository_id FROM activation_records WHERE activation_state IN ('TRIAL_ENABLED','USED')")}
+        outcomes=recorded_trial_outcomes(root,c)
+    active={json.loads(p.read_text(encoding='utf-8')).get('repository_identity',{}).get('github_repository_id')
+            for p in list_active_pending_packets(root/'chancellor_pending')}
+    reconsidered=checkpoint.setdefault('history_reconsiderations',{}).setdefault(REVIEW_POLICY,{})
+    fresh,history=[],[]
+    for record in db.list_repositories():
+        identity=record.github_repository_id
+        if identity in active|rejected|available:
+            continue
+        measured=outcomes.get(identity,{})
+        if measured.get('status')=='SANDBOX_EVALUATED' and measured.get('outcome') in {'NO_DELTA','NONE','MARGINAL','NEGATIVE'}:
+            continue
+        op=ops.get(record.canonical_owner_repo.lower())
+        if op and (op.get('trial_observation') or not op.get('reconsiderable',False)):
+            continue
+        text=(record.description or '')+' '+str(record.topics)
+        if re.search(r'moved to (the )?main|superseded by|deprecated in favor',record.description or '',re.I):
+            continue
+        relevance=sum(bool(re.search(term,text,re.I)) for term in
+                      (r'markdown|document|pdf',r'code search|repository|codebase|context',
+                       r'extract|convert|compress|offline|local',r'research|paper|diagram|workflow'))
+        if not relevance:
+            continue
+        if identity not in reviewed and identity in observed:
+            fresh.append((relevance,record,None))
+        elif identity in reviewed and str(identity) not in reconsidered and identity in legacy:
+            d=legacy[identity]
+            item={'personal_delta':{'baseline':d.get('WHAT_USER_ALREADY_HAS',''),
+                  'expected_improvement':d.get('CAPABILITY_DELTA',''),
+                  'overlap':d.get('CURRENT_NEED_MATCH',''),
+                  'uncertainties':d.get('INTEGRATION_COST','')+' '+d.get('IS_IT_ACTUALLY_BETTER','')}}
+            if history_reason(item)['reconsiderable']:
+                history.append((relevance,record,d))
+    order=lambda row:(-row[0],row[1].last_seen or '',row[1].canonical_owner_repo.lower())
+    fresh.sort(key=order);history.sort(key=order)
+    result['backlog']=len(fresh)
+    remaining=max(0,budget['history_reconsiderations']-len(reconsidered))
+    selected=history[:min(remaining,capacity)]
+    selected += fresh[:max(0,capacity-len(selected))]
+    client=GitHubClient(budget=RequestBudget(budget['metadata_requests']))
+    for _,record,prior in selected:
+        if client.budget.used+4 > getattr(client.budget,'maximum',budget['metadata_requests']):
+            result['budget_stop']=True
+            break
+        try:
+            owner,name=record.canonical_owner_repo.split('/',1)
+            evidence=client.enrich_repository(owner,name,'STANDARD',text_limit=6000)
+            if not evidence.readme or not evidence.latest_commit:
+                result['failures'].append({'repository':record.canonical_owner_repo,'code':'SOURCE_EVIDENCE_UNAVAILABLE'})
+                continue
+            added=_queue(root,db,record,evidence,snapshot,cycle,'HISTORY_RECONSIDERATION' if prior else 'DISCOVERY',
+                         '代表性能力验证：'+record.canonical_owner_repo,checkpoint,new_entity=not prior,
+                         prior_review=prior)
+            result['queued']+=int(added)
+            if added and prior:
+                reconsidered[str(record.github_repository_id)]={'at':utc_now(),'source_pin':evidence.latest_commit['sha'],
+                    'profile_digest':_digest(snapshot),'prior_review_digest':_digest(prior)}
+                result['historical_reopened'].append(record.canonical_owner_repo)
+        except BudgetExceeded:
+            break
+        except (OSError,ValueError) as error:
+            result['failures'].append({'repository':record.canonical_owner_repo,'code':type(error).__name__})
+    result['requests']=client.budget.used
+    return result
+
+
+def run_cycle(root, limit=None, now=None, *, collect_new=True):
     from .stage_b import run_stage_b, runner_exit_code
     root = Path(root).absolute()
     if check_target(root,root) != root:
@@ -340,6 +454,8 @@ def run_cycle(root, limit=3, now=None):
             raise ValueError('AUTONOMOUS_DATABASE_LINK_REJECTED')
         db.initialize()
         checkpoint = json.loads(checkpoint_path.read_text(encoding='utf-8')) if checkpoint_path.exists() else {}
+        budget=acquisition_budget(root)
+        review_cap=min(budget['model_calls'],max(1,int(limit))) if limit is not None else budget['model_calls']
         with db._connect() as c:
             completed = {r[0] for r in c.execute("SELECT packet_name FROM stage_b_packet_state WHERE state='COMPLETE'")}
         for name,job in checkpoint.get('jobs',{}).items():
@@ -348,7 +464,7 @@ def run_cycle(root, limit=3, now=None):
                                                                              'signals_digest':job.get('signals_digest')}
                 job['accounted'] = True
         collected = {'queued':0,'signals_seen':0,'requests':0,'failures':[]}
-        collected_now = collection_day_due(checkpoint.get('last_collection'),now) and due(checkpoint.get('last_attempt'),1/6,now)
+        collected_now = collect_new and collection_day_due(checkpoint.get('last_collection'),now) and due(checkpoint.get('last_attempt'),1/6,now)
         if collected_now:
             checkpoint['last_attempt'] = now
             # Persist the attempt before network I/O so an exception retains backoff.
@@ -358,10 +474,15 @@ def run_cycle(root, limit=3, now=None):
                 checkpoint['last_collection'] = now
             _save(root,checkpoint_path,checkpoint)
         from .frontier_signals import collect_frontier
-        frontier = collect_frontier(root,checkpoint,now,cycle)
+        frontier = collect_frontier(root,checkpoint,now,cycle) if collect_new else {'status':'FROZEN_FOR_BACKLOG_VALIDATION','failures':[]}
+        from .packet_lifecycle import list_active_pending_packets
+        remaining_metadata=max(0,budget['metadata_requests']-collected.get('github_requests',collected.get('requests',0)))
+        backlog=queue_observed_backlog(root,db,checkpoint,cycle,
+            max(0,review_cap-len(list_active_pending_packets(root/'chancellor_pending'))),
+            {**budget,'metadata_requests':remaining_metadata})
         _save(root,checkpoint_path,checkpoint)
         # Existing packet retry/backoff/terminal semantics remain authoritative.
-        reviewed = run_stage_b(root,limit=max(1,min(int(limit),3)))
+        reviewed = run_stage_b(root,limit=review_cap,time_budget_seconds=budget['review_seconds'],model_budget=budget['model_calls'])
         results = reviewed.get('opportunity_results',[])
         with db._connect() as c:
             completed = {r[0] for r in c.execute("SELECT packet_name FROM stage_b_packet_state WHERE state='COMPLETE'")}
@@ -372,13 +493,14 @@ def run_cycle(root, limit=3, now=None):
                 job['accounted'] = True
         _save(root,checkpoint_path,checkpoint)
         from .autonomous_trial import run_auto_trial
-        automatic_trial = run_auto_trial(root,db,now)
-        loop_status = ('PARTIAL_FAILURE' if collected['failures'] or frontier['failures'] or runner_exit_code(reviewed)
+        automatic_trial = run_auto_trial(root,db,now,time_budget_seconds=budget['trial_seconds'],
+                                        max_trials=budget['trials'],max_preparations=budget['preparations'])
+        loop_status = ('PARTIAL_FAILURE' if collected['failures'] or frontier['failures'] or backlog['failures'] or runner_exit_code(reviewed)
                        or automatic_trial['status'] in {'RUNTIME_UNAVAILABLE','PREPARATION_UNAVAILABLE','EXECUTION_INCOMPLETE'} else
                        'SUCCESS' if collected_now or results or automatic_trial['trials_run']
                        or frontier['status'] in {'SUCCESS','NOT_MODIFIED'} else 'IDLE')
         receipt = {'cycle_id':cycle,'started_at':now,'completed_at':utc_now(),'loop_status':loop_status,
-                   'collection':collected,'frontier_collection':frontier,'review':reviewed,
+                   'collection':collected,'frontier_collection':frontier,'backlog':backlog,'acquisition_budget':budget,'review':reviewed,
                    'opportunities_created':sum(x['observation_created'] for x in results),
                    'renewals_created':sum(x['origin']=='RENEWAL' and x['observation_created'] for x in results),
                    'trials_run':automatic_trial['trials_run'],'automatic_trial':automatic_trial,
@@ -389,7 +511,7 @@ def run_cycle(root, limit=3, now=None):
         _save(root,root/'state/autonomous-loop/latest.json',receipt)
         return {**reviewed,'status':'CHANCELLOR_NOT_EVALUATED' if loop_status=='PARTIAL_FAILURE' else reviewed['status'],
                 'cycle_id':cycle,'loop_status':loop_status,'collection':collected,
-                'frontier_collection':frontier,
+                'frontier_collection':frontier,'backlog':backlog,'acquisition_budget':budget,
                 'opportunities_created':receipt['opportunities_created'],'renewals_created':receipt['renewals_created'],
                 'trials_run':receipt['trials_run'],'automatic_trial':automatic_trial,
                 'attention_items':receipt['attention_items']}

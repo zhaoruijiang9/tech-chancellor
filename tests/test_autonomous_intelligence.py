@@ -112,6 +112,8 @@ class AutonomousTests(unittest.TestCase):
             self.assertEqual(reviewer.call_count,1)
         item=list_opportunities(self.root)['items'][0]
         self.assertIsNone(item['gap_id']); self.assertEqual(item['source']['revision'],'a'*40)
+        from pti.dashboard_read_model import DashboardReadModel
+        self.assertEqual(DashboardReadModel(self.root).snapshot()['counts']['reviewed_projects'],1)
         with self.db._connect() as c:
             self.assertEqual(c.execute('SELECT count(*) FROM activation_queue').fetchone()[0],0)
             self.assertEqual(c.execute('SELECT count(*) FROM personal_states').fetchone()[0],0)
@@ -169,6 +171,35 @@ class AutonomousTests(unittest.TestCase):
         subjects=renewal_subjects(snap)
         self.assertEqual({x['kind'] for x in subjects},{'CAPABILITY','METHOD'})
         self.assertIn('architecture',challenger_query(subjects[0]).lower())
+
+    def test_observed_backlog_and_small_history_reopen_once_without_destroying_evidence(self):
+        from pti.autonomous_intelligence import queue_observed_backlog, acquisition_budget
+        from pti.models import EnrichmentEvidence
+        old={'ACTION':'WATCH','BEST_ROUTE':'PRODUCTIVITY','CAPABILITY_DELTA':'Potential context compression','CURRENT_NEED_MATCH':'No current task',
+             'IS_IT_ACTUALLY_BETTER':'Unknown local benefit'}
+        self.db.upsert_repository(RepositoryRecord(7,'example/tool','https://github.com/example/tool',description='Local repository context compress'))
+        self.db.record_chancellor_decision(7,old,'old.json','old')
+        self.db.upsert_repository(RepositoryRecord(8,'example/new','https://github.com/example/new',description='Offline document extract'))
+        with self.db._connect() as c:
+            c.execute("INSERT INTO candidate_observations(scan_run_id,github_repository_id,discovery_domain,source_query,deterministic_score,deterministic_decision,priority,observed_at) VALUES ('old',8,'PRODUCTIVITY','old',1,'WATCH','LOW','2026-10-01')")
+        client=SimpleNamespace(budget=SimpleNamespace(used=4),enrich_repository=lambda *a,**k:
+            EnrichmentEvidence('STANDARD',readme='Public transform source',latest_commit={'sha':'b'*40}))
+        checkpoint={}
+        with patch('pti.github_api.GitHubClient',return_value=client):
+            result=queue_observed_backlog(self.root,self.db,checkpoint,'new',6,acquisition_budget(self.root))
+            repeat=queue_observed_backlog(self.root,self.db,checkpoint,'repeat',6,acquisition_budget(self.root))
+        self.assertEqual(result['queued'],2)
+        self.assertEqual(result['historical_reopened'],['example/tool'])
+        self.assertEqual(repeat['queued'],0)
+        with self.db._connect() as c:
+            self.assertEqual(json.loads(c.execute('SELECT decision_json FROM chancellor_decisions WHERE github_repository_id=7').fetchone()[0]),old)
+        packets=[json.loads(p.read_text()) for p in (self.root/'chancellor_pending').glob('*.json')]
+        self.assertTrue(any(p['autonomous_opportunity'].get('historical_review')==old for p in packets))
+        with patch('pti.opportunity_review.CodexOpportunityReviewer.__call__',return_value=interpretation()) as model:
+            reviewed=run_stage_b(self.root,limit=6,model_budget=1,time_budget_seconds=60)
+        self.assertEqual(model.call_count,1)
+        self.assertEqual(reviewed['processed'],1)
+        self.assertTrue(reviewed['budget_stop'])
 
     def test_cadence_and_fingerprint_skip_same_cycle_without_network_or_llm(self):
         from pti.autonomous_intelligence import run_cycle, collection_day_due
@@ -230,6 +261,15 @@ class AutonomousTests(unittest.TestCase):
         self.assertEqual(first['queued'],1); self.assertEqual(second['queued'],0)
         self.assertEqual(second['duplicate_signals'],1)
         self.assertIn('pushed:>=2026-10-04',second['discovery_query'])
+        from pti.github_api import BudgetExceeded
+        with (patch('pti.github_api.GitHubClient',return_value=client),
+              patch('pti.discovery.run_discovery',return_value=radar),
+              patch('pti.autonomous_intelligence.renewal_subjects',return_value=[]),
+              patch.object(client,'enrich_repository',side_effect=BudgetExceeded('bounded acquisition'))):
+            bounded=collect(self.root,self.db,{},'2026-10-14T00:00:00Z','budget')
+        self.assertEqual(bounded['queued'],0)
+        self.assertTrue(bounded['budget_stop'])
+        self.assertEqual(bounded['failures'],[])
 
     def test_reconciliation_does_not_slide_renewal_date_on_every_idle_run(self):
         from pti.autonomous_intelligence import run_cycle
