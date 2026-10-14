@@ -151,7 +151,9 @@ def record_opportunity(root, data, *, return_created=False):
             handle.write(text)
     except FileExistsError:
         created = False
-        if target.read_text(encoding='utf-8') != text:
+        # Object order may change across process restarts. The evidence digest
+        # already binds canonical JSON; preserve the first identical record.
+        if _digest(json.loads(target.read_text(encoding='utf-8'))) != _digest(result):
             raise ValueError('OPPORTUNITY_EVIDENCE_CONFLICT')
     return (result, created) if return_created else result
 

@@ -30,7 +30,8 @@ class OpportunityTests(unittest.TestCase):
   from pti.storage import Database
   Database(self.root/'state/intelligence.db').initialize()
   before=(self.root/'state/intelligence.db').read_bytes()
-  a=record_opportunity(self.root,opportunity());b=record_opportunity(self.root,opportunity())
+  data=opportunity();a=record_opportunity(self.root,data)
+  b=record_opportunity(self.root,dict(reversed(list(data.items()))))
   self.assertEqual(a,b);self.assertEqual((self.root/'state/intelligence.db').read_bytes(),before)
   self.assertIsNone(a['gap_id']);self.assertEqual(a['adoption_effect'],'NONE');self.assertEqual(a['usage_effect'],'NONE')
   self.assertEqual(list_opportunities(self.root)['items'][0]['opportunity_id'],a['opportunity_id'])

@@ -1,0 +1,8 @@
+{
+ "skills":[
+  {"id":"systematic-debugging","name":"Systematic Debugging","description":"Diagnose a reproducible software failure before changing code","category":"development","tags":["debugging"],"searchTokens":["debugging"]},
+  {"id":"test-driven-development","name":"Test Driven Development","description":"Protect meaningful behavior with a focused failing regression","category":"development","tags":["testing"],"searchTokens":["testing"]},
+  {"id":"verification-before-completion","name":"Verification Before Completion","description":"Verify the final artifact or behavior before claiming completion","category":"development","tags":["verification"],"searchTokens":["verification"]}
+ ],
+ "profile":{"goals":["repair a synthetic regression","verify before delivery"],"projectType":"small local software project","languages":["javascript"],"frameworks":[],"constraints":["preview only","no host installation","no paid API"]}
+}
