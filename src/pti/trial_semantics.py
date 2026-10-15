@@ -174,6 +174,19 @@ def compare_text(root, task, output, *, reviewer=None):
 
 
 def adoption_allowed(evaluation):
+    # Bootstrap ownership is not a best-in-class ranking. A genuinely new,
+    # useful callable surface can coexist; overlapping replacements still
+    # need the existing grounded comparison below. Permission checks remain
+    # in the execution/activation paths, never in this value judgment.
+    if evaluation.get('capability_type') == 'ADDITIVE':
+        functional = evaluation.get('functional', {})
+        return (evaluation.get('outcome') == 'IMPROVED'
+                and functional.get('status') == 'COMPLETE'
+                and functional.get('passed') is True
+                and functional.get('baseline_coverage') in {'ABSENT', 'PARTIAL'}
+                and bool(functional.get('unique_capability', '').strip())
+                and functional.get('cost_acceptable') is True
+                and bool(functional.get('output_sha256')))
     if evaluation.get('outcome') != 'IMPROVED':
         return False
     if evaluation.get('metric')=='EXACT_GOLDEN_TEXT_ON_DECLARED_SYNTHETIC_TASK':

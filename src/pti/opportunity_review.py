@@ -41,6 +41,7 @@ def schema():
                 'risk':obj({'tier':{'type':'integer','enum':[1,2,3,4]},'permissions':text,'containment':text}),
                 'recommendation':{'type':'string','enum':['TRIAL_RECOMMENDED','WATCH','REFERENCE_ONLY','NO_ACTION']},
                 'output_kind':{'type':'string','enum':['IMPLEMENTATION','METHOD','CAPABILITY','WORKFLOW_IMPROVEMENT','NO_ACTION']},
+                'capability_type':{'type':'string','enum':['ADDITIVE','REPLACEMENT','UNKNOWN']},
                 'renewal':{'anyOf':[renewal,{'type':'null'}]},
                 'material_delta':{'type':'string','enum':['STRONG_POTENTIAL','POSSIBLE','LOW','UNKNOWN']},
                 'renewal_decision':{'type':'string','enum':['KEEP_CURRENT','TRIAL_CHALLENGER','WATCH','NO_ACTION']}})
@@ -66,7 +67,13 @@ class CodexOpportunityReviewer:
             'recommend a representative TRIAL even when benefit is POSSIBLE or unmeasured and no current task exists. '
             'Judge permissions of that proposed narrow trial, not hypothetical production integrations or industry labels. '
             'Do not require high stars, repeated benchmarks, a closed Gap or statistical significance for a small low-risk tool. '
-            'AVAILABLE still requires observed net benefit; USED requires real downstream consumption. '
+            'Distinguish ADDITIVE (a currently absent useful callable capability) from REPLACEMENT/OVERLAPPING. '
+            'For low-risk reversible ADDITIVE capabilities, representative functional success, explicit unique '
+            'usefulness and acceptable runtime/maintenance costs can justify AVAILABLE; beating human/model '
+            'manual steps is not required. REPLACEMENT still needs net improvement over the incumbent. '
+            'AVAILABLE means verified optional capability, not default/best-in-class/long-term winner. '
+            'Name the actual differentiator and tested path. A marginal slice does not reject untested core paths. '
+            'USED requires real downstream consumption. '
             'Low delta, hype, catalogs without material workflow gain should be quiet NO_ACTION or '
             'REFERENCE_ONLY. STRONG_POTENTIAL requires a concrete material workflow mechanism supported by '
             'source evidence. No automatic adoption/use/retirement. For RENEWAL, include the exact supplied '
@@ -177,7 +184,7 @@ def review_packet(root, packet, on_model=None, timeout_seconds=300):
         review = reviewer(packet)
         # Keep subsecond order: same-source re-reviews can complete within one second.
         observed_at, invoked = datetime.now(timezone.utc).isoformat().replace('+00:00','Z'), True
-    if (not isinstance(review,dict) or set(review) != FIELDS
+    if (not isinstance(review,dict) or not FIELDS <= set(review) or set(review)-FIELDS-{'capability_type'}
             or review['material_delta'] not in {'STRONG_POTENTIAL','POSSIBLE','LOW','UNKNOWN'}
             or review['renewal_decision'] not in {'KEEP_CURRENT','TRIAL_CHALLENGER','WATCH','NO_ACTION'}):
         raise ValueError('OPPORTUNITY_REVIEW_CONTRACT_REQUIRED')

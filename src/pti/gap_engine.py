@@ -123,12 +123,30 @@ def personal_capability_profile(connection, bindings=()):
                 continue
             contracts = [b for b in bindings if b.get('implementation_id') == implementation['implementation_id']
                          and b.get('capability_id') == capability['capability_id']]
+            scoped=None
+            pointer=Path(connection.execute('PRAGMA database_list').fetchone()[2]).parent.parent/'managed_capabilities'/f"repo-{source.get('github_repository_id')}"/'active.json'
+            from .protected_roots import check_target
+            try:
+                project=pointer.parents[2]
+                if check_target(project,pointer)==pointer.absolute() and pointer.is_file() and pointer.stat().st_size<=20000:
+                    active=json.loads(pointer.read_text(encoding='utf-8'))
+                    jobs=_rows(connection,'activation_queue','SELECT contract_json FROM activation_queue WHERE id=? AND status=?',
+                               (active['activation_job_id'],'SUCCEEDED'))
+                    contract=json.loads(jobs[0]['contract_json']) if jobs else {}
+                    if (contract.get('adapter')=='DOCKER_BOUNDED_SCOPED'
+                            and contract.get('implementation_id')==implementation['implementation_id']
+                            and active.get('sha')==activation.get('pinned_version')
+                            and contract.get('execution',{}).get('source_pin')==active.get('sha')):
+                        scoped=contract['scope']
+            except (OSError,ValueError,KeyError,TypeError):
+                scoped=None
             uses = [v for v in invocations if v['implementation_id'] == implementation['implementation_id']]
             tools.append({'implementation_id': implementation['implementation_id'], 'source': source,
                           'personal_states': sorted({s['state'] for s in own_tool}),
                           'consumer': sorted({b['consumer'] for b in contracts} | {v['consumer'] for v in uses}),
                           'task_scope': contracts or ([{'task_type': activation['real_use_task_type']}]
                                                      if activation.get('real_use_task_type') else []),
+                          'verified_scope':scoped,
                           'limitations': [activation.get('notes', ''), readiness.get(implementation['implementation_id'], {}).get('blocker', '')],
                           'evidence': [s['evidence_ref'] for s in own_tool] + [mapping['evidence_ref']],
                           'usage_evidence': [{'id': v['id'], 'consumer': v['consumer'], 'success': v['success'],

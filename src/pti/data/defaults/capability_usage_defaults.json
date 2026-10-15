@@ -1,34 +1,79 @@
 {
   "tt-a1i/archify": {
     "human_summary": "生成可交互的架构图、数据流图、时序图或前后对比视图。",
-    "when_to_use": ["理解陌生项目", "解释关键调用链", "比较架构变化"],
-    "how_to_ask_codex": ["在当前任务授权的项目中分析架构并给出可核验的图。"],
-    "expected_outputs": ["架构视图", "结构化证据"],
+    "when_to_use": [
+      "理解陌生项目",
+      "解释关键调用链",
+      "比较架构变化"
+    ],
+    "how_to_ask_codex": [
+      "在当前任务授权的项目中分析架构并给出可核验的图。"
+    ],
+    "expected_outputs": [
+      "架构视图",
+      "结构化证据"
+    ],
     "user_entrypoint": "先核对本机安装、验证和授权状态，再使用对应入口。",
     "automatic_use_policy": "通用使用说明不代表已经安装、启用或获得授权。",
-    "main_limitations": ["受保护项目要求任务限定的只读授权。"]
+    "main_limitations": [
+      "受保护项目要求任务限定的只读授权。"
+    ]
   },
   "ComposioHQ/awesome-claude-skills": {
     "human_summary": "Skill 生态索引，可为候选发现提供来源链接。",
-    "when_to_use": ["发现可能缺少的能力", "比较 skill 分类"],
-    "how_to_ask_codex": ["检索相关来源，再核验增量价值、安全性与重复度。"],
-    "expected_outputs": ["候选链接", "评审证据"],
+    "when_to_use": [
+      "发现可能缺少的能力",
+      "比较 skill 分类"
+    ],
+    "how_to_ask_codex": [
+      "检索相关来源，再核验增量价值、安全性与重复度。"
+    ],
+    "expected_outputs": [
+      "候选链接",
+      "评审证据"
+    ],
     "user_entrypoint": "完成本机验证后使用 activation-search。",
     "automatic_use_policy": "仅受支持的只读路径；不会安装索引中的第三方 skill。",
-    "main_limitations": ["索引条目本身未经独立审核。"]
+    "main_limitations": [
+      "索引条目本身未经独立审核。"
+    ]
   },
-  "bmad-code-org/BMAD-METHOD": {"human_summary": "结构化需求澄清、规划、实施和验证的方法参考。"},
-  "github/spec-kit": {"human_summary": "规格先行、决策追踪和验收门槛的方法参考。"},
-  "cased/kit": {"human_summary": "代码库结构、符号和上下文映射的方案参考。"},
-  "chunkhound/chunkhound": {"human_summary": "跨文件语义检索与上下文组织的方案参考。"},
-  "gmickel/flow-next": {"human_summary": "多阶段 agent 工作流编排的方案参考。"},
-  "headroomlabs-ai/headroom": {"human_summary": "工具输出与 agent 上下文压缩的研究参考。"},
-  "FoundationAgents/MetaGPT": {"human_summary": "多 agent 软件协作架构的研究参考。"},
-  "langchain-ai/langchain": {"human_summary": "LLM 应用与 agent 编排生态的参考资料。"},
-  "volcengine/MineContext": {"human_summary": "桌面上下文采集与检索的研究参考。"},
-  "TauricResearch/TradingAgents": {"human_summary": "金融多 agent 研究框架，不代表交易授权或盈利能力。"},
-  "coleam00/archon": {"human_summary": "Agent workflow 编排和验证门的研究参考。"},
-  "nieledran/backtesting-engine": {"human_summary": "公开或合成数据上的量化回测研究参考；采用授权必须来自当前用户的决策。"},
+  "bmad-code-org/BMAD-METHOD": {
+    "human_summary": "结构化需求澄清、规划、实施和验证的方法参考。"
+  },
+  "github/spec-kit": {
+    "human_summary": "规格先行、决策追踪和验收门槛的方法参考。"
+  },
+  "cased/kit": {
+    "human_summary": "代码库结构、符号和上下文映射的方案参考。"
+  },
+  "chunkhound/chunkhound": {
+    "human_summary": "跨文件语义检索与上下文组织的方案参考。"
+  },
+  "gmickel/flow-next": {
+    "human_summary": "多阶段 agent 工作流编排的方案参考。"
+  },
+  "headroomlabs-ai/headroom": {
+    "human_summary": "工具输出与 agent 上下文压缩的研究参考。"
+  },
+  "FoundationAgents/MetaGPT": {
+    "human_summary": "多 agent 软件协作架构的研究参考。"
+  },
+  "langchain-ai/langchain": {
+    "human_summary": "LLM 应用与 agent 编排生态的参考资料。"
+  },
+  "volcengine/MineContext": {
+    "human_summary": "桌面上下文采集与检索的研究参考。"
+  },
+  "TauricResearch/TradingAgents": {
+    "human_summary": "金融多 agent 研究框架，不代表交易授权或盈利能力。"
+  },
+  "coleam00/archon": {
+    "human_summary": "Agent workflow 编排和验证门的研究参考。"
+  },
+  "nieledran/backtesting-engine": {
+    "human_summary": "公开或合成数据上的量化回测研究参考；采用授权必须来自当前用户的决策。"
+  },
   "mixmark-io/turndown": {
     "human_summary": "把选定的结构化公开 HTML 转为可复用的 Markdown，保留链接、列表和代码。",
     "when_to_use": [
@@ -45,6 +90,63 @@
     "automatic_use_policy": "仅本项目 state/public-inputs 内的选定公开 HTML；离线隔离执行；调用不等于 USED。",
     "main_limitations": [
       "不处理动态网页、私密输入或凭据；小规模转换可能不抵偿 runtime 启动成本。"
+    ]
+  },
+  "Fission-AI/OpenSpec": {
+    "human_summary": "将 proposal/spec/design/tasks 保存为可移交的状态，查询未完成工作并恢复上下文。",
+    "when_to_use": [
+      "需要跨会话或中断后恢复规格变更；不把勾选任务当作实现已验证。"
+    ],
+    "how_to_ask_codex": [
+      "使用已保留的规格变更恢复能力，先确认任务匹配并准备选定的公开 JSON 输入。"
+    ],
+    "expected_outputs": [
+      "SPEC_CHANGE_STATE"
+    ],
+    "user_entrypoint": "本项目 task routing → 已验证的隔离调用入口；输入仅限 state/public-inputs/*.json。",
+    "automatic_use_policy": "AVAILABLE 是可选能力，不是默认工具；生成输出不记 USED。",
+    "main_limitations": [
+      "已验证：portable artifact checkpoint -> fresh runtime typed resumption",
+      "未验证：agent-host installation, generated spec quality, implementation correctness, long-running live agent execution",
+      "不处理凭据、私密数据、宿主控制、常驻服务或受保护项目。"
+    ]
+  },
+  "sickn33/agentic-awesome-skills": {
+    "human_summary": "读取校验后的完整公开技能目录和正文，按任务检索并形成不可变的技能选择栈。",
+    "when_to_use": [
+      "需要查找并组合技能；先审查适用性，未执行或安装目录中的技能。"
+    ],
+    "how_to_ask_codex": [
+      "使用已保留的离线技能检索与栈组合能力，先确认任务匹配并准备选定的公开 JSON 输入。"
+    ],
+    "expected_outputs": [
+      "VERIFIED_SKILL_STACK"
+    ],
+    "user_entrypoint": "本项目 task routing → 已验证的隔离调用入口；输入仅限 state/public-inputs/*.json。",
+    "automatic_use_policy": "AVAILABLE 是可选能力，不是默认工具；生成输出不记 USED。",
+    "main_limitations": [
+      "已验证：full pinned catalog integrity/search/content/stack composition",
+      "未验证：host MCP registration, cache upgrade/apply, semantic skill suitability, skill execution",
+      "不处理凭据、私密数据、宿主控制、常驻服务或受保护项目。"
+    ]
+  },
+  "HKUDS/nanobot": {
+    "human_summary": "保存、恢复和分叉公开会话历史；删除分支时保留原始历史。",
+    "when_to_use": [
+      "需要可移交的会话历史、指定回合分支和独立删除；无需模型或网关服务。"
+    ],
+    "how_to_ask_codex": [
+      "使用已保留的持久会话与分支能力，先确认任务匹配并准备选定的公开 JSON 输入。"
+    ],
+    "expected_outputs": [
+      "DURABLE_SESSION_BUNDLE"
+    ],
+    "user_entrypoint": "本项目 task routing → 已验证的隔离调用入口；输入仅限 state/public-inputs/*.json。",
+    "automatic_use_policy": "AVAILABLE 是可选能力，不是默认工具；生成输出不记 USED。",
+    "main_limitations": [
+      "已验证：local durable JSONL session resume/fork/delete",
+      "未验证：live agent gateway, real client/shared model session, automatic long-term memory, private data integration",
+      "不处理凭据、私密数据、宿主控制、常驻服务或受保护项目。"
     ]
   }
 }

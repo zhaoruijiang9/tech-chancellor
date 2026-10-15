@@ -413,10 +413,16 @@ class Database:
         return [dict(row) for row in rows]
 
     def record_real_use(self, repository_id: int, project_label: str, task_type: str,
-                        outcome: str, evidence: str, *, real_task_evidence: bool) -> None:
+                        outcome: str, evidence: str, *, real_task_evidence: bool,
+                        implementation_id: str | None = None) -> None:
         if not real_task_evidence:
             raise ValueError("real use requires explicit current-task evidence")
         with self._connect() as connection:
+            if implementation_id is not None and not connection.execute('''SELECT 1
+                FROM capability_implementations i JOIN capability_sources s USING(source_id)
+                WHERE i.implementation_id=? AND s.github_repository_id=?''',
+                (implementation_id,repository_id)).fetchone():
+                raise ValueError('real-use implementation must belong to this repository')
             row = connection.execute("SELECT activation_state FROM activation_records WHERE github_repository_id=?", (repository_id,)).fetchone()
             if not row or row[0] not in {"TRIAL_ENABLED", "USED"}:
                 raise ValueError("capability must be trial-enabled before real use")
@@ -426,7 +432,8 @@ class Database:
                 WHERE github_repository_id=?""",
                 (project_label[:300], task_type[:120], outcome[:1000], evidence[:2000], repository_id))
         from .capability_intelligence import project_activation_state
-        project_activation_state(self.path, repository_id, "USED", f"real-use:{repository_id}:{evidence[:120]}")
+        project_activation_state(self.path, repository_id, "USED", f"real-use:{repository_id}:{evidence[:120]}",
+                                 implementation_id=implementation_id)
 
     def record_capability_invocation(self, *, capability_id: str, implementation_id: str,
                                      adapter_type: str, consumer: str, task_run_id: str,

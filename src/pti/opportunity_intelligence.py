@@ -14,6 +14,7 @@ from .protected_roots import check_target
 OPPORTUNITY_FIELDS = {'source', 'observed_at', 'workflow', 'what_is_new', 'why_people_care',
                       'what_it_enables', 'personal_delta', 'try_cost', 'risk',
                       'recommendation', 'output_kind', 'trial_plan', 'evidence'}
+OPTIONAL_FIELDS = {'renewal','attention','capability_type'}
 
 
 def _digest(value):
@@ -77,8 +78,11 @@ def _public_url(value):
 
 def _validate(data):
     if (not isinstance(data, dict) or not OPPORTUNITY_FIELDS <= set(data)
-            or set(data) - OPPORTUNITY_FIELDS - {'renewal', 'attention'}):
+            or set(data) - OPPORTUNITY_FIELDS - OPTIONAL_FIELDS):
         raise ValueError('OPPORTUNITY_FIELDS_REQUIRED')
+    if 'capability_type' in data and (not isinstance(data['capability_type'],str)
+            or data['capability_type'] not in {'ADDITIVE','REPLACEMENT','UNKNOWN'}):
+        raise ValueError('CAPABILITY_TYPE_REQUIRED')
     if 'attention' in data and type(data['attention']) is not bool:
         raise ValueError('OPPORTUNITY_ATTENTION_BOOLEAN_REQUIRED')
     if any(not _text(data[key]) for key in ('observed_at', 'workflow', 'what_is_new',
@@ -172,7 +176,7 @@ def list_opportunities(root, limit=3, include_no_action=False):
             value = json.loads(file.read_text(encoding='utf-8'))
             if not isinstance(value, dict):
                 raise ValueError('OPPORTUNITY_RECORD_OBJECT_REQUIRED')
-            _validate({key: value[key] for key in OPPORTUNITY_FIELDS | (set(value) & {'renewal','attention'})})
+            _validate({key: value[key] for key in OPPORTUNITY_FIELDS | (set(value) & OPTIONAL_FIELDS)})
             if (not isinstance(value.get('opportunity_id'), str)
                     or not re.fullmatch(r'opportunity:[0-9a-f]{24}', value['opportunity_id'])
                     or not isinstance(value.get('profile_digest'), str)
@@ -212,8 +216,10 @@ def list_opportunities(root, limit=3, include_no_action=False):
                   'WATCH' if item['recommendation'] == 'WATCH' and watch and watch['active'] else
                   'RECOMPARE' if stale else 'HUMAN_REVIEW' if item['risk']['tier'] >= 3
                   and item['recommendation'] == 'TRIAL_RECOMMENDED' else item['recommendation'])
-        observation = next((t for t in trials['items'] if t.get('opportunity_id') == item['opportunity_id']
-                            and t.get('source_pin') == item['source']['revision']), None)
+        matching = [t for t in trials['items'] if t.get('opportunity_id') == item['opportunity_id']
+                    and t.get('source_pin') == item['source']['revision']]
+        observation = next((t for t in matching if t.get('opportunity_digest')==item['evidence_digest']),
+                           matching[0] if matching else None)
         from .autonomous_trial import automatic_trial_progress
         progress = automatic_trial_progress(root,item)
         if action == 'TRIAL_RECOMMENDED' and not observation and progress:
@@ -239,7 +245,8 @@ def list_opportunities(root, limit=3, include_no_action=False):
                             and activation.get('activation_state') in {'TRIAL_ENABLED','USED'}):
                         action='AVAILABLE'
             elif observation['outcome'] in {'NO_DELTA','NEGATIVE','MARGINAL'}:
-                action, archived = 'NO_ACTION', True
+                different_review=observation.get('opportunity_digest')!=item['evidence_digest']
+                action, archived = ('RECOMPARE', False) if observation.get('untested_paths') or different_review else ('NO_ACTION', True)
             else:
                 action = 'WATCH' if watch and watch['active'] else 'REVIEW_TRIAL_RESULT'
         renewal_review = None
@@ -274,7 +281,7 @@ def load_opportunity(root, digest):
     value = json.loads(path.read_text(encoding='utf-8'))
     if not isinstance(value, dict):
         raise ValueError('OPPORTUNITY_RECORD_OBJECT_REQUIRED')
-    _validate({k: value[k] for k in OPPORTUNITY_FIELDS | (set(value) & {'renewal','attention'})})
+    _validate({k: value[k] for k in OPPORTUNITY_FIELDS | (set(value) & OPTIONAL_FIELDS)})
     if (value.get('evidence_digest') != digest
             or _digest({k:v for k,v in value.items() if k != 'evidence_digest'}) != digest
             or _digest(value.get('personal_snapshot')) != value.get('profile_digest')

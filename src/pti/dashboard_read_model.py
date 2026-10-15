@@ -434,6 +434,18 @@ class DashboardReadModel:
             }]
         if category:
             cards = [card for card in cards if card.get("best_route") == category]
+        from .gap_engine import gap_projection
+        profile=gap_projection(self.root,self.db_path)['profile']
+        scopes={impl['source']['canonical_name'].lower():impl['verified_scope']
+                for cap in profile['capabilities'] for impl in cap['implementations'] if impl.get('verified_scope')}
+        for card in cards:
+            scope=scopes.get(card.get('repository','').lower())
+            if scope and card.get('human_category') in {'USABLE','USED'}:
+                card.update(human_summary=scope['problem_solved'],capability_name=scope['name'],
+                    problem_solved=scope['problem_solved'],when_to_use=[scope['when_to_use']],
+                    main_limitations=['已验证：'+scope['verified_scope'],'未验证：'+', '.join(scope['untested_paths'])],
+                    operational_scope=scope,runnable=True,installed=True,safe_invocation_available=True,
+                    next_step='匹配任务后通过已验证入口处理选定的公开输入；普通模型足够时直接处理，调用不记为 USED。')
         return sorted(cards, key=lambda item: _safe_date_sort(item.get("updated_at")), reverse=True)
 
     def _reviewed_projects(self, connection):
@@ -653,6 +665,9 @@ class DashboardReadModel:
         cards = self.capabilities()
         entities = self._entity_snapshot()
         owned_capabilities = entities["capability_entities"]
+        for item in owned_capabilities:
+            personal=next((c for c in gaps['profile']['capabilities'] if c['capability_id']==item['capability_id']),{})
+            item['operational_scopes']=[i['verified_scope'] for i in personal.get('implementations',[]) if i.get('verified_scope')]
         infrastructure = [x for x in owned_capabilities if x['kind']=='INFRASTRUCTURE']
         user_capabilities = [x for x in owned_capabilities if x['kind']=='USER_CAPABILITY']
         entities['capability_entities'] = user_capabilities

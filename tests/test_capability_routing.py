@@ -97,6 +97,18 @@ class CapabilityRoutingTests(unittest.TestCase):
         self.assertEqual(before,self.store.get_method('BMAD_VERIFICATION_LOOP')['evidence'])
         self.assertEqual(self.db.get_activation(7)['activation_state'],'TRIAL_ENABLED')
 
+    def test_scoped_used_projection_does_not_claim_other_repository_slices(self):
+        from pti.capability_intelligence import project_activation_state
+        self.store.upsert_implementation('impl:example/skill-index#state','github:7','State','TOOL_OR_WORKFLOW')
+        self.store.upsert_capability('STATE_QUERY','State','A distinct verified slice')
+        self.store.link_implementation_capability('impl:example/skill-index#state','STATE_QUERY','NEW_CAPABILITY','functional')
+        self.store.set_personal_state('IMPLEMENTATION','impl:example/skill-index#state','AVAILABLE','functional')
+        self.store.set_personal_state('CAPABILITY','STATE_QUERY','AVAILABLE','functional')
+        self.db.record_real_use(7,'test project','state-query','USED_SUCCESSFULLY','isolated unit fixture',
+            real_task_evidence=True,implementation_id='impl:example/skill-index#state')
+        self.assertIn('USED',{s['state'] for s in self.store.get_capability('STATE_QUERY')['personal_states']})
+        self.assertNotIn('USED',{s['state'] for s in self.store.get_capability('DOCUMENT_TEXT_PROCESSING')['personal_states']})
+
     def test_execution_only_and_smoke_cannot_promote_but_delivery_can_idempotently(self):
         with patch('pti.execution_adapter.transform_text',side_effect=self.output) as caller:
             execution=execute_task(self.root,self.task)

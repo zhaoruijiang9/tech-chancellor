@@ -20,6 +20,18 @@ def plan():
 
 
 class TrialPreparationTests(unittest.TestCase):
+    def test_additive_ownership_does_not_require_baseline_victory_but_needs_functional_evidence(self):
+        from pti.trial_semantics import adoption_allowed
+        e={'outcome':'IMPROVED','capability_type':'ADDITIVE','functional':{
+            'status':'COMPLETE','passed':True,'baseline_coverage':'ABSENT',
+            'unique_capability':'Persistent typed change-state query',
+            'cost_acceptable':True,'output_sha256':'a'*64}}
+        self.assertTrue(adoption_allowed(e))
+        self.assertFalse(adoption_allowed(e | {'capability_type':'REPLACEMENT'}))
+        for changes in ({'passed':False},{'status':'UNKNOWN'},{'baseline_coverage':'EXACT'},
+                        {'unique_capability':''},{'cost_acceptable':False},{'output_sha256':''}):
+            self.assertFalse(adoption_allowed(e | {'functional':e['functional'] | changes}))
+
     def test_length_and_literal_facts_cannot_prove_semantic_quality(self):
         result = {'exit_code':0, 'cleanup':'CONTAINER_DESTROYED', 'artifact_cleanup':'REMOVED',
                   'filesystem_input_unchanged':True, 'outputs':{'result.txt':'Article facts'}}

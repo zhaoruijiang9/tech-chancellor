@@ -30,11 +30,12 @@ class OpportunityTests(unittest.TestCase):
   from pti.storage import Database
   Database(self.root/'state/intelligence.db').initialize()
   before=(self.root/'state/intelligence.db').read_bytes()
-  data=opportunity();a=record_opportunity(self.root,data)
+  data=opportunity();data['capability_type']='ADDITIVE';a=record_opportunity(self.root,data)
   b=record_opportunity(self.root,dict(reversed(list(data.items()))))
   self.assertEqual(a,b);self.assertEqual((self.root/'state/intelligence.db').read_bytes(),before)
   self.assertIsNone(a['gap_id']);self.assertEqual(a['adoption_effect'],'NONE');self.assertEqual(a['usage_effect'],'NONE')
   self.assertEqual(list_opportunities(self.root)['items'][0]['opportunity_id'],a['opportunity_id'])
+  self.assertEqual(list_opportunities(self.root)['items'][0]['capability_type'],'ADDITIVE')
  def test_new_revision_retains_old_observation_and_deduplicates_same_workflow(self):
   a=record_opportunity(self.root,opportunity());new=opportunity();new['source']['revision']='c'*40
   new['observed_at']='2026-10-05T10:00:00Z';b=record_opportunity(self.root,new)

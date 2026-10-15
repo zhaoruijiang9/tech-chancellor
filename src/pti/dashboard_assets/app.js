@@ -168,6 +168,11 @@ function renderEntityDetail(item) {
     var source = state.capabilities.find(function (card) { return card.repository === entries[0].source_name; });
     if (source) app.insertAdjacentHTML('beforeend', operationInsight(source));
   }
+  if (!isMethod && (item.operational_scopes || []).length) {
+    document.querySelector('.detail-main').insertAdjacentHTML('beforeend', item.operational_scopes.map(function (scope) {
+      return '<section class="detail-section"><h2>什么时候调用</h2><p>' + esc(scope.when_to_use) + '</p><h3>已验证范围</h3><p>' + esc(scope.verified_scope) + '</p><h3>尚未验证</h3>' + bulletList(scope.untested_paths, '没有额外范围声明。') + '<p>这是可选的有限范围能力；功能验证和生成输出都不计为实际使用。</p></section>';
+    }).join(''));
+  }
   restartViewEntrance();
 }
 

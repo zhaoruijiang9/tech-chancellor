@@ -1,4 +1,6 @@
 import re
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -25,16 +27,46 @@ def search_capabilities(db_path: str | Path, *, problem: str, task_context: str,
     limit = max(0, min(3, int(limit)))
     if _is_local_maintenance_request(problem, task_context):
         return {"status": "NO_MATCH", "project_label": project_label, "results": []}
-    rows = _read_rows(db_path)
+    cards = [_card(dict(row)) for row in _read_rows(db_path)]
+    # New qualified slices need not have a legacy chancellor_decisions row.
+    # Reuse actual ownership and activation facts; never manufacture a source
+    # review or install an advisory recommendation during a read-only lookup.
+    path=Path(db_path).absolute()
+    if path.parent.name.lower()=='state':
+        from .gap_engine import gap_projection
+        profile=gap_projection(path.parent.parent,path)['profile']
+        with closing(sqlite3.connect('file:'+path.as_posix()+'?mode=ro',uri=True)) as connection:
+            connection.row_factory=sqlite3.Row
+            for cap in profile['capabilities']:
+                for impl in cap['implementations']:
+                    scope=impl.get('verified_scope')
+                    if not scope:continue
+                    source=impl['source']
+                    activation=dict(connection.execute('SELECT * FROM activation_records WHERE github_repository_id=?',
+                                                       (source['github_repository_id'],)).fetchone())
+                    card=next((c for c in cards if c['repository']==source['canonical_name']),None)
+                    if card is None:
+                        card={'repository':source['canonical_name'],'repository_id':source['github_repository_id'],
+                              'url':source['url'],'best_route':'GENERAL'}
+                        cards.append(card)
+                    card.update(capability_name=scope['name'],problem_solved=scope['problem_solved'],
+                        capability_delta=scope['problem_solved'],human_summary=scope['problem_solved'],
+                        activation_state=activation['activation_state'],activation_tier=activation['activation_tier'],
+                        pinned_version=activation['pinned_version'],evidence_maturity=activation['evidence_maturity'],
+                        availability='GLOBAL_CODEX_CONTROLLED',safe_invocation_available=True,consumption_form='TOOL',
+                        authorization='CURRENT_TASK_ALLOWED',authorization_boundary='PUBLIC_SYNTHETIC_JSON_ONLY_OFFLINE',
+                        when_to_use=[scope['when_to_use']],task_scope=impl['task_scope'],verified_scope=scope,
+                        limitations={'IS_IT_ACTUALLY_BETTER':'Verified useful optional slice; not a best-in-class or whole-repository claim'})
     query_tokens = _tokens(" ".join([problem, task_context, project_context]))
     current_tokens = _tokens(" ".join(current_capabilities))
     constraint_tokens = _tokens(" ".join(constraints))
     ranked = []
-    for row in rows:
-        card = _card(dict(row))
-        if card["semantic_action"] in {"IGNORE", "NOT_EVALUATED"}:
+    for card in cards:
+        if card.get("semantic_action") in {"IGNORE", "NOT_EVALUATED"} and not card.get('verified_scope'):
             continue
         text = " ".join(str(card[field]) for field in ("capability_name", "problem_solved", "capability_delta", "best_route"))
+        if card.get('verified_scope'):
+            text+=' '+card['verified_scope']['verified_scope']+' '+card['verified_scope']['when_to_use']
         terms = _tokens(text)
         overlap = len(query_tokens & terms)
         duplication = len(current_tokens & terms)

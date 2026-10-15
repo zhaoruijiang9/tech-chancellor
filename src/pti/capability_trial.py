@@ -162,6 +162,13 @@ def record_trial(root, db, repository_id, gap_id, source_pin, receipt_path):
         raise ValueError('FIXED_TRIAL_SOURCE_REQUIRED')
     raw = path.read_bytes()
     receipt = json.loads(raw)
+    if any(k in receipt for k in ('tested_capability','tested_path','capability_type','untested_paths')):
+        if (receipt.get('capability_type') not in {'ADDITIVE','REPLACEMENT'}
+                or not all(isinstance(receipt.get(k),str) and receipt[k].strip()
+                           for k in ('tested_capability','tested_path'))
+                or not isinstance(receipt.get('untested_paths'),list)
+                or any(not isinstance(p,str) or not p.strip() for p in receipt['untested_paths'])):
+            raise ValueError('EXPLICIT_TESTED_CAPABILITY_AND_PATH_REQUIRED')
     if (receipt.get('status') not in {'SANDBOX_EVALUATED', 'TRIAL_FAILED'}
             or receipt.get('outcome') not in {'SIGNIFICANT_DELTA', 'USEFUL_DELTA', 'MARGINAL', 'NO_DELTA', 'NEGATIVE', 'UNKNOWN'}):
         raise ValueError('OBSERVED_TRIAL_OUTCOME_REQUIRED')
@@ -256,5 +263,5 @@ def opportunity_trial_history(root):
             rows.append(value)
         except (OSError, ValueError, TypeError, KeyError) as error:
             errors.append({'file':path.name,'reason':str(error)})
-    rows.sort(key=lambda r:(r.get('observed_at',''),r['evidence_digest']), reverse=True)
+    rows.sort(key=lambda r:(r.get('observed_at',''),bool(r.get('scope_annotation_of')),r['evidence_digest']), reverse=True)
     return {'items':rows,'errors':errors}

@@ -25,7 +25,8 @@ RELATION_TYPES = {
 }
 
 
-def project_activation_state(db_path: str | Path, repository_id: int, state: str, evidence_ref: str) -> None:
+def project_activation_state(db_path: str | Path, repository_id: int, state: str, evidence_ref: str,
+                             *, implementation_id: str | None = None) -> None:
     """Project verified execution facts; activation_records remains the lifecycle authority."""
     if state not in {"VERIFIED", "AVAILABLE", "USED"} or not evidence_ref:
         raise ValueError("projection requires a verified state and evidence")
@@ -35,7 +36,8 @@ def project_activation_state(db_path: str | Path, repository_id: int, state: str
             a.rollback_status FROM capability_implementations i
             JOIN capability_sources s ON s.source_id=i.source_id
             JOIN activation_records a ON a.github_repository_id=s.github_repository_id
-            WHERE s.github_repository_id=?""", (repository_id,)).fetchone()
+            WHERE s.github_repository_id=? AND (? IS NULL OR i.implementation_id=?)""",
+            (repository_id,implementation_id,implementation_id)).fetchone()
         if row is None:
             return
         implementation_id, activation_state, test_status, rollback = row

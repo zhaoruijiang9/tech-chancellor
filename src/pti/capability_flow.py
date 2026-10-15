@@ -12,6 +12,12 @@ def history_reason(item, observation=None):
     if observation and observation.get('status') == 'SANDBOX_EVALUATED':
         outcome = observation.get('outcome')
         if outcome in {'NO_DELTA','MARGINAL','NEGATIVE'}:
+            if observation.get('untested_paths') or (item.get('evidence_digest') and
+                    observation.get('opportunity_digest')!=item['evidence_digest']):
+                return {'reason':'CORE_PATH_UNTESTED','reconsiderable':True,
+                        'basis':'Observed '+outcome+' applies only to '+str(observation.get('tested_path'))+
+                                '; untested: '+', '.join(observation.get('untested_paths',[]))+
+                                '; a different scoped review is not closed by this receipt'}
             return {'reason':'FAILED_REAL_TRIAL' if outcome == 'NEGATIVE' else 'NO_REAL_DELTA',
                     'reconsiderable':False,'basis':'Observed contained trial: '+outcome}
     delta = item.get('personal_delta', {})

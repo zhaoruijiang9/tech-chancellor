@@ -83,6 +83,11 @@ def route_task(root, task):
         for impl in cap['implementations']:
             for contract in impl['task_scope']:
                 shape = TEXT_ADAPTERS.get(contract.get('adapter_type'))
+                if (contract.get('adapter_type')=='BOUNDED_SCOPED'
+                        and contract.get('invoke_entrypoint')=='pti.capability_invocation.invoke_scoped'
+                        and contract.get('accepted_inputs')==['PUBLIC_JSON_FILE']
+                        and len(contract.get('structured_outputs',[]))==1):
+                    shape=('PUBLIC_JSON_FILE',contract['structured_outputs'][0],contract['invoke_entrypoint'])
                 if (not shape or contract.get('invoke_entrypoint') != shape[2]
                         or desired != shape[1]
                         or shape[0] not in contract.get('accepted_inputs', [])
@@ -98,8 +103,9 @@ def route_task(root, task):
                     if pointer_value['sha'] != activation['pinned_version']:
                         continue
                     if task.get('input_path'):
-                        _file(root, task['input_path'], {'.html'} if shape[0] == 'PUBLIC_HTML_FILE' else {'.md'},
-                              'state/public-inputs' if shape[0] == 'PUBLIC_HTML_FILE' else None, 60000)
+                        _file(root, task['input_path'], {'.html'} if shape[0] == 'PUBLIC_HTML_FILE' else
+                              {'.json'} if shape[0]=='PUBLIC_JSON_FILE' else {'.md'},
+                              'state/public-inputs' if shape[0] in {'PUBLIC_HTML_FILE','PUBLIC_JSON_FILE'} else None, 60000)
                 except (OSError, ValueError, KeyError, TypeError):
                     continue
                 if shape[1] == 'CODE_TEXT' and not task.get('language'):
@@ -141,7 +147,7 @@ def execute_task(root, task):
     binding = {}
     if cap:
         if not route['execution_ready']: raise ValueError('TASK_INPUT_BINDING_REQUIRED')
-        path = _file(root, task['input_path'], {'.html', '.md'}, limit=60000)
+        path = _file(root, task['input_path'], {'.html', '.md', '.json'}, limit=60000)
         binding = {'path': str(path.relative_to(root)), 'sha256': _text_digest(path)}
     run_id = _digest({'task':task, 'route':route, 'input':binding})
     receipt_path = root/'state/capability-use'/(run_id+'.json')
@@ -157,6 +163,9 @@ def execute_task(root, task):
         from .execution_adapter import transform_text, extract_code
         if cap['adapter_type'] == 'BOUNDED_TEXT_TRANSFORM':
             result = transform_text(root, cap['repository_id'], task['input_path'])
+        elif cap['adapter_type']=='BOUNDED_SCOPED':
+            from .capability_invocation import invoke_scoped
+            result=invoke_scoped(root,cap['repository_id'],task['input_path'])
         else:
             result = extract_code(root, task['language'], task['input_path'])
         output_path = _file(root, result['output_path'], {'.txt'})
@@ -228,7 +237,8 @@ def record_consumption(root, evidence_file):
             failure_code=None if material else 'REAL_USE_'+value['outcome'])
         if material and (not prior or database.get_activation(cap['repository_id'])['activation_state'] != 'USED'):
             database.record_real_use(cap['repository_id'], 'TechChancellor',task['task_class'],'USED_SUCCESSFULLY',
-                                     str(evidence_path.relative_to(root)),real_task_evidence=True)
+                                     str(evidence_path.relative_to(root)),real_task_evidence=True,
+                                     implementation_id=cap['implementation_id'])
     if material:
         from .capability_intelligence import CapabilityStore
         store = CapabilityStore(database.path)

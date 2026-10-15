@@ -74,6 +74,60 @@ class ProactiveTrialTests(unittest.TestCase):
             backend.return_value.prepare.assert_not_called()
             backend.return_value.run.assert_not_called()
 
+    def test_scoped_promotion_requires_bound_functional_output_and_uses_quarantine_job_path(self):
+        import hashlib
+        from pti.activation_worker import activate_scoped_trial
+        from pti.capability_invocation import invoke_scoped
+        from pti.capability_intelligence import CapabilityStore
+        from pti.policy_facts import set_policy_facts
+        output='{"resumed":true}'
+        scope={'capability_id':'DURABLE_STATE_QUERY','name':'State','problem_solved':'Query durable change state',
+               'when_to_use':'Resume a change','accepted_inputs':['PUBLIC_JSON_FILE'],
+               'structured_outputs':['CHANGE_STATE'],'verified_scope':'local-state-query','untested_paths':['host-integration']}
+        receipt={'status':'SANDBOX_EVALUATED','outcome':'USEFUL_DELTA','candidate_execution':True,
+            'exit_code':0,'timed_out':False,'cleanup':'CONTAINER_DESTROYED','filesystem_input_unchanged':True,
+            'artifact_cleanup':'REMOVED','trial_origin':'OPPORTUNITY','source_pin':self.spec.source_pin,
+            **{k:self.review[k] for k in ('opportunity_digest','source_snapshot_digest','execution_contract_digest')},
+            'execution_contract':self.spec.to_dict(),'outputs':{'result.txt':output},
+            'tested_capability':scope['capability_id'],'tested_path':scope['verified_scope'],
+            'untested_paths':scope['untested_paths'],'capability_type':'ADDITIVE',
+            'evaluation':{'outcome':'IMPROVED','capability_type':'ADDITIVE','functional':{
+                'status':'COMPLETE','passed':True,'baseline_coverage':'ABSENT',
+                'unique_capability':'Durable typed state query','cost_acceptable':True,
+                'output_sha256':hashlib.sha256(output.encode()).hexdigest()}},
+            'comparison':{'incumbent':'manual files','challenger':'a/b','decision':'COEXIST',
+                'net_value':'A new optional callable state query','migration_cost':'Small pinned adapter',
+                'rollback':'Remove pointer','evidence':'Bound functional output'}}
+        path=self.root/'scoped.json';path.write_text(json.dumps(receipt),encoding='utf-8')
+        saved=record_trial(self.root,self.db,7,None,self.spec.source_pin,'scoped.json')
+        with patch('pti.activation_worker.DockerWSL2Backend'),patch('pti.activation_worker.load_profile'):
+            with self.assertRaises(SandboxRejected):
+                activate_scoped_trial(self.root,self.db,saved['evidence_digest'],self.source,scope | {'verified_scope':'other'},self.review)
+            result=activate_scoped_trial(self.root,self.db,saved['evidence_digest'],self.source,scope,self.review)
+        self.assertEqual(result['status'],'AVAILABLE')
+        self.assertEqual(self.db.get_activation(7)['activation_state'],'TRIAL_ENABLED')
+        store=CapabilityStore(self.db.path)
+        self.assertFalse(any(s['state']=='USED' for s in store.get_capability(scope['capability_id'])['personal_states']))
+        public=self.root/'state/public-inputs/one.json';public.parent.mkdir(parents=True);public.write_text('{}')
+        with patch('pti.common_runtime.prepare_trial_runtime') as runtime:
+            backend=runtime.return_value
+            backend.run.return_value={'exit_code':0,'cleanup':'CONTAINER_DESTROYED',
+                'artifact_cleanup':'REMOVED','filesystem_input_unchanged':True,'outputs':{'result.txt':output}}
+            self.assertFalse(invoke_scoped(self.root,7,public)['usage_recorded'])
+            self.assertEqual(backend.prepare.call_args.args[1],self.root/'state/activation_work'/str(result['job_id'])/'source')
+            from pti.dashboard_read_model import DashboardReadModel
+            view=DashboardReadModel(self.root).snapshot()
+            entity=next(c for c in view['my_capabilities_cards'] if c['capability_id']==scope['capability_id'])
+            self.assertEqual(entity['operational_scopes'][0]['verified_scope'],scope['verified_scope'])
+            from pti.capability_search import search_capabilities
+            hits=search_capabilities(self.db.path,problem='durable state query',task_context='',project_context='',
+                                     current_capabilities=[],constraints=[])['results']
+            self.assertEqual(hits[0]['verified_scope']['capability_id'],scope['capability_id'])
+            self.assertEqual(hits[0]['activation_state'],'TRIAL_ENABLED')
+            set_policy_facts(self.db,7,{'protected_data':'SENSITIVE'},'new independent fact')
+            with self.assertRaises(SandboxRejected):invoke_scoped(self.root,7,public)
+            self.assertEqual(backend.run.call_count,1)
+
     def test_receipt_is_append_only_and_replay_does_not_create_gap_available_or_used(self):
         before = Path(self.db.path).read_bytes()
         receipt = {'status':'SANDBOX_EVALUATED', 'outcome':'USEFUL_DELTA', 'candidate_execution':True,
@@ -108,6 +162,16 @@ class ProactiveTrialTests(unittest.TestCase):
         self.assertEqual(item['next_action'],'NO_ACTION')
         self.assertTrue(item['history_only']);self.assertFalse(item['reconsiderable'])
         self.assertEqual(Path(self.db.path).read_bytes(),before)
+        # The same measured rejection cannot close a different core path.
+        receipt.update(tested_capability='SCOPED_PREVIEW',tested_path='selected-corpus-preview',
+                       capability_type='ADDITIVE',untested_paths=['full-catalog-distribution'],
+                       observed_at='2026-10-05T01:00:00Z')
+        (self.root/'scoped.json').write_text(json.dumps(receipt),encoding='utf-8')
+        record_trial(self.root,self.db,7,None,self.spec.source_pin,'scoped.json')
+        item=list_opportunities(self.root,include_no_action=True)['items'][0]
+        self.assertEqual(item['next_action'],'RECOMPARE')
+        self.assertFalse(item['history_only']);self.assertTrue(item['history_reason']['reconsiderable'])
+        self.assertEqual(item['history_reason']['reason'],'CORE_PATH_UNTESTED')
         newer = opportunity()
         newer['source']['revision'] = 'c'*40
         newer['observed_at'] = '2026-10-06T00:00:00Z'

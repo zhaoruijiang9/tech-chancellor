@@ -680,3 +680,139 @@ def activate_completed_trial(root,db,repository_id,review,receipt):
     finally:
         lock.release()
     return run_activation_worker(root,db,repository_id=repository_id,limit=1)[0]
+
+
+def activate_scoped_trial(root, db, receipt_digest, source, scope, review):
+    """Retain one verified callable slice through the existing activation store.
+
+    No trial is inferred from a plan, no repository-wide qualification is
+    inferred from this slice, and no usage is written by activation.
+    """
+    from .capability_trial import opportunity_trial_history, assess_trial, trial_facts
+    from .capability_intelligence import CapabilityStore
+    from .opportunity_intelligence import _digest
+    from .secure_execution import ExecutionContract
+    from .trial_semantics import adoption_allowed
+    from .protected_roots import check_target
+    root=Path(root).absolute()
+    receipt=next((r for r in opportunity_trial_history(root)['items']
+                  if r['evidence_digest']==receipt_digest),None)
+    if (not receipt or receipt.get('capability_type')!='ADDITIVE'
+            or not adoption_allowed(receipt.get('evaluation',{}))):
+        raise SandboxRejected('VERIFIED_SCOPED_FUNCTIONAL_VALUE_REQUIRED')
+    repository_id=receipt['repository_id'];spec=ExecutionContract.from_dict(receipt['execution_contract'])
+    source=check_target(root,Path(source));hashes=_tree_hashes(source)
+    output=receipt.get('outputs',{}).get(spec.expected_outputs[0],'')
+    required=('capability_id','name','problem_solved','when_to_use','accepted_inputs','structured_outputs',
+              'verified_scope','untested_paths')
+    if (any(not scope.get(k) for k in required[:-1]) or not isinstance(scope.get('untested_paths'),list)
+            or scope.get('accepted_inputs')!=['PUBLIC_JSON_FILE']
+            or not isinstance(scope.get('structured_outputs'),list) or len(scope['structured_outputs'])!=1
+            or scope['capability_id']!=receipt.get('tested_capability')
+            or scope['verified_scope']!=receipt.get('tested_path')
+            or scope['untested_paths']!=receipt.get('untested_paths')
+            or receipt.get('capability_type')!=receipt['evaluation'].get('capability_type')):
+        raise SandboxRejected('VERIFIED_SCOPE_BINDING_REQUIRED')
+    if (receipt.get('status')!='SANDBOX_EVALUATED' or receipt.get('candidate_execution') is not True
+            or receipt.get('exit_code')!=0 or receipt.get('timed_out')
+            or receipt.get('cleanup')!='CONTAINER_DESTROYED'
+            or receipt.get('artifact_cleanup') not in {'REMOVED','NOT_CREATED'}
+            or receipt.get('filesystem_input_unchanged') is not True
+            or receipt.get('source_snapshot_digest')!=_digest(hashes)
+            or receipt['evaluation']['functional']['output_sha256']!=hashlib.sha256(output.encode()).hexdigest()
+            or any(review.get(k)!=receipt.get(k) for k in
+                   ('source_snapshot_digest','execution_contract_digest','opportunity_digest'))):
+        raise SandboxRejected('COMPLETED_TRIAL_ACTIVATION_BINDING_REQUIRED')
+    backend=DockerWSL2Backend(root);backend.health()
+    if spec.contract_version==2:load_profile(root)
+    if not assess_trial(spec.to_dict(),review,trial_facts(db,repository_id),
+                        {'backend':True,'dependency_build':True,'public_egress':True})['trial_eligible']:
+        raise SandboxRejected('SCOPED_ACTIVATION_PERMISSION_REQUIRED')
+    store=CapabilityStore(db.path)
+    if receipt['capability_type']=='ADDITIVE':
+        from .gap_engine import gap_projection
+        if any(c['capability_id']==scope['capability_id'] for c in gap_projection(root)['profile']['capabilities']):
+            pointer=_active_pointer(root,repository_id)
+            if pointer.is_file():
+                old=db.get_activation(repository_id)
+                job=next((j for j in db.list_activation_queue() if j['id']==json.loads(pointer.read_text())['activation_job_id']),{})
+                if old and json.loads(job.get('contract_json','{}')).get('receipt_digest')==receipt_digest:
+                    return {'status':'AVAILABLE','replayed':True}
+            raise SandboxRejected('ADDITIVE_CAPABILITY_ALREADY_COVERED_REPLACEMENT_REVIEW_REQUIRED')
+    lock=CrashSafeLock(root/'state/activation-worker.lock','pti-activation-worker')
+    if lock.acquire()!=LockState.ACQUIRED:
+        return {'status':'ACTIVATION_PENDING','reason':'ACTIVATION_WORKER_ACTIVE'}
+    job_id=None
+    try:
+        record=db.get_repository(repository_id)
+        if not record:raise SandboxRejected('REVIEWED_REPOSITORY_REQUIRED')
+        version=check_target(root,_version_root(root,repository_id,spec.source_pin))
+        managed=version/'source'
+        if managed.exists():
+            if _tree_hashes(managed)!=hashes:raise SandboxRejected('SCOPED_STAGING_CONFLICT')
+        else:shutil.copytree(source,managed)
+        dependency_artifact=None
+        if receipt.get('dependency_artifact'):
+            # This batch has one explicit Python SDK slice, not a new package
+            # manager or automatic dependency-preparation shape.
+            artifact=check_target(root,root/receipt['dependency_artifact'])
+            if (repository_id!=1147094660 or spec.runtime_type!='PYTHON' or artifact.suffix!='.tar'
+                    or not artifact.is_relative_to(root/'state') or not artifact.is_file()
+                    or not 0<artifact.stat().st_size<=32*1024*1024):
+                raise SandboxRejected('SESSION_DEPENDENCY_ARTIFACT_REQUIRED')
+            raw=artifact.read_bytes()
+            if hashlib.sha256(raw).hexdigest()!=receipt.get('dependency_artifact_sha256'):
+                raise SandboxRejected('SESSION_DEPENDENCY_ARTIFACT_CHANGED')
+            from .tiered_execution import artifact_context
+            artifact_context(raw,spec.sandbox_image)  # Existing archive bounds/path validation.
+            dependency_artifact=check_target(root,version/'python-dependencies.tar')
+            dependency_artifact.write_bytes(raw)
+        readme=source/'README.md'
+        (version/'README.md').write_text(readme.read_text(encoding='utf-8') if readme.exists() else scope['problem_solved'],encoding='utf-8')
+        rollback=_rollback_test(check_target(root,_active_pointer(root,repository_id)),spec.source_pin)
+        policy=evaluate_activation_policy({'activation_tier':TIER_2,'pinned_version':spec.source_pin,
+                                          'rollback_available':rollback['tested']},
+            {'static_analysis_pass':review.get('entrypoint_reviewed') is True,
+             'isolated_test_pass':True,'capability_delta':True})
+        if not policy.eligible:raise SandboxRejected('SCOPED_PROMOTION_CONTROLS_REQUIRED')
+        source_id='github:'+str(repository_id)
+        # An implementation ID identifies this installed slice, avoiding ownership
+        # being projected onto unrelated capabilities from the same repository.
+        implementation='impl:'+record.canonical_owner_repo+'#'+scope['capability_id']
+        store.upsert_source(source_id,'GITHUB_REPOSITORY',record.canonical_owner_repo,record.url,repository_id)
+        store.upsert_implementation(implementation,source_id,scope['name'],'TOOL_OR_WORKFLOW')
+        store.upsert_capability(scope['capability_id'],scope['name'],scope['problem_solved'])
+        store.link_implementation_capability(implementation,scope['capability_id'],
+            'NEW_CAPABILITY' if receipt['capability_type']=='ADDITIVE' else 'REPLACEMENT','scoped-trial:'+receipt_digest)
+        job_id=db.enqueue_activation(repository_id,TIER_2,'AVAILABLE','Verified optional scoped capability; not preferred/default')
+        db.claim_activation(job_id)
+        snapshot=check_target(root,root/'state/activation_work'/str(job_id)/'source')
+        if snapshot.exists():
+            if _tree_hashes(snapshot)!=hashes:raise SandboxRejected('SCOPED_JOB_SNAPSHOT_CONFLICT')
+        else:shutil.copytree(source,snapshot)
+        contract={'adapter':'DOCKER_BOUNDED_SCOPED','execution':spec.to_dict(),'scope':scope,
+                  'source_snapshot_digest':_digest(hashes),'receipt_digest':receipt_digest,
+                  'implementation_id':implementation,'review':review}
+        if dependency_artifact:
+            contract['dependency_artifact_sha256']=receipt['dependency_artifact_sha256']
+        db.update_activation_job(job_id,'EVALUATION_PASS',{'functional':receipt,'rollback':rollback,
+                                                        'source_hashes':hashes},contract)
+        previous=_promote_pointer(check_target(root,_active_pointer(root,repository_id)),spec.source_pin,job_id)
+        _record(db,repository_id,TIER_2,'TRIAL_ENABLED',pinned_version=spec.source_pin,
+                static_analysis_status='PASS',isolated_test_status='PASS',rollback_status='READY',
+                evidence_maturity='TESTED',trial_status='ENABLED_CONTROLLED',
+                notes=scope['verified_scope']+'; untested: '+', '.join(scope['untested_paths']))
+        db.update_activation_job(job_id,'AVAILABLE',{'promotion':{'active_pointer':str(_active_pointer(root,repository_id)),
+                                                               'rollback_receipt':str(previous)}})
+        db.complete_activation(job_id,'SUCCEEDED')
+        for kind,identity in (('IMPLEMENTATION',implementation),('CAPABILITY',scope['capability_id'])):
+            store.set_personal_state(kind,identity,'AVAILABLE','scoped-trial:'+receipt_digest)
+        return {'status':'AVAILABLE','capability_id':scope['capability_id'],'job_id':job_id,'used':False}
+    except Exception:
+        if job_id is not None:
+            pointer=check_target(root,_active_pointer(root,repository_id))
+            if pointer.is_file() and json.loads(pointer.read_text(encoding='utf-8')).get('activation_job_id')==job_id:
+                rollback_activation(root,repository_id,job_id,db=db)
+            db.complete_activation(job_id,'FAILED_TERMINAL','SCOPED_ACTIVATION_INCOMPLETE')
+        raise
+    finally:lock.release()

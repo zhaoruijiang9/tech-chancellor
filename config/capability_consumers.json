@@ -6,8 +6,13 @@
       "consumer": "RADAR_DISCOVERY",
       "adapter_type": "READ_ONLY_MARKDOWN_INDEX",
       "invoke_entrypoint": "pti.capability_invocation.invoke_index",
-      "accepted_inputs": ["radar_query_intents"],
-      "structured_outputs": ["github_candidate_links", "source_counts"],
+      "accepted_inputs": [
+        "radar_query_intents"
+      ],
+      "structured_outputs": [
+        "github_candidate_links",
+        "source_counts"
+      ],
       "when_to_use": "After configured Radar GitHub searches, before candidate ranking and review",
       "when_not_to_use": "Activation is unavailable, pointer is missing, or the configured intent is absent from Radar queries",
       "risk_class": "TIER_1_DATA_ONLY",
@@ -16,13 +21,58 @@
       "usage_evidence_policy": "USED only when a novel linked repository reaches the existing semantic review",
       "failure_behavior": "FAIL_SOFT_RECORD_INVOCATION",
       "discovery_domain": "AI_AGENT",
-      "intent_terms": ["agent", "architecture", "context", "research", "automation"],
+      "intent_terms": [
+        "agent",
+        "architecture",
+        "context",
+        "research",
+        "automation"
+      ],
       "intent_rules": {
-        "agent": {"domain": "AI_AGENT", "required_any": ["agent", "coding", "code", "developer", "software"]},
-        "architecture": {"domain": "AI_AGENT", "required_any": ["architecture", "codebase"]},
-        "context": {"domain": "AI_EXPERIENCE", "required_any": ["context", "prompt"]},
-        "research": {"domain": "QUANT_DATA", "required_any": ["quant", "finance", "financial", "trading", "stock", "market data"]},
-        "automation": {"domain": "PRODUCTIVITY", "required_any": ["automation", "workflow", "n8n", "browser"]}
+        "agent": {
+          "domain": "AI_AGENT",
+          "required_any": [
+            "agent",
+            "coding",
+            "code",
+            "developer",
+            "software"
+          ]
+        },
+        "architecture": {
+          "domain": "AI_AGENT",
+          "required_any": [
+            "architecture",
+            "codebase"
+          ]
+        },
+        "context": {
+          "domain": "AI_EXPERIENCE",
+          "required_any": [
+            "context",
+            "prompt"
+          ]
+        },
+        "research": {
+          "domain": "QUANT_DATA",
+          "required_any": [
+            "quant",
+            "finance",
+            "financial",
+            "trading",
+            "stock",
+            "market data"
+          ]
+        },
+        "automation": {
+          "domain": "PRODUCTIVITY",
+          "required_any": [
+            "automation",
+            "workflow",
+            "n8n",
+            "browser"
+          ]
+        }
       },
       "max_raw_results": 10,
       "max_normalized_candidates": 5,
@@ -62,6 +112,78 @@
       "when_not_to_use": "An ordinary explanation, simple snippet copy, missing language, or model-native processing is sufficient.",
       "side_effects": "One existing offline disposable runtime; bounded local text output; extracted code is never executed.",
       "usage_evidence_policy": "Execution is not USED; a distinct project delivery must contain the bound output and demonstrate net benefit."
+    },
+    {
+      "capability_id": "SPEC_CHANGE_RESUMPTION",
+      "implementation_id": "impl:Fission-AI/OpenSpec#SPEC_CHANGE_RESUMPTION",
+      "consumer": "PROJECT_WORKFLOW",
+      "adapter_type": "BOUNDED_SCOPED",
+      "invoke_entrypoint": "pti.capability_invocation.invoke_scoped",
+      "accepted_inputs": [
+        "PUBLIC_JSON_FILE"
+      ],
+      "structured_outputs": [
+        "SPEC_CHANGE_STATE"
+      ],
+      "when_to_use": "需要跨会话或中断后恢复规格变更；不把勾选任务当作实现已验证。",
+      "verified_scope": "portable artifact checkpoint -> fresh runtime typed resumption",
+      "untested_paths": [
+        "agent-host installation",
+        "generated spec quality",
+        "implementation correctness",
+        "long-running live agent execution"
+      ],
+      "when_not_to_use": "Ordinary facts, private inputs, credentials, service/host integration or model-native sufficient task",
+      "side_effects": "Bounded offline disposable scratch; public/synthetic input and result only",
+      "usage_evidence_policy": "Functional trial/wrapper output is not USED; separate real downstream consumption required"
+    },
+    {
+      "capability_id": "VERIFIED_SKILL_CATALOG_COMPOSITION",
+      "implementation_id": "impl:sickn33/agentic-awesome-skills#VERIFIED_SKILL_CATALOG_COMPOSITION",
+      "consumer": "PROJECT_WORKFLOW",
+      "adapter_type": "BOUNDED_SCOPED",
+      "invoke_entrypoint": "pti.capability_invocation.invoke_scoped",
+      "accepted_inputs": [
+        "PUBLIC_JSON_FILE"
+      ],
+      "structured_outputs": [
+        "VERIFIED_SKILL_STACK"
+      ],
+      "when_to_use": "需要查找并组合技能；先审查适用性，未执行或安装目录中的技能。",
+      "verified_scope": "full pinned catalog integrity/search/content/stack composition",
+      "untested_paths": [
+        "host MCP registration",
+        "cache upgrade/apply",
+        "semantic skill suitability",
+        "skill execution"
+      ],
+      "when_not_to_use": "Ordinary facts, private inputs, credentials, service/host integration or model-native sufficient task",
+      "side_effects": "Bounded offline disposable scratch; public/synthetic input and result only",
+      "usage_evidence_policy": "Functional trial/wrapper output is not USED; separate real downstream consumption required"
+    },
+    {
+      "capability_id": "DURABLE_AGENT_SESSION_BRANCHING",
+      "implementation_id": "impl:HKUDS/nanobot#DURABLE_AGENT_SESSION_BRANCHING",
+      "consumer": "PROJECT_WORKFLOW",
+      "adapter_type": "BOUNDED_SCOPED",
+      "invoke_entrypoint": "pti.capability_invocation.invoke_scoped",
+      "accepted_inputs": [
+        "PUBLIC_JSON_FILE"
+      ],
+      "structured_outputs": [
+        "DURABLE_SESSION_BUNDLE"
+      ],
+      "when_to_use": "需要可移交的会话历史、指定回合分支和独立删除；无需模型或网关服务。",
+      "verified_scope": "local durable JSONL session resume/fork/delete",
+      "untested_paths": [
+        "live agent gateway",
+        "real client/shared model session",
+        "automatic long-term memory",
+        "private data integration"
+      ],
+      "when_not_to_use": "Ordinary facts, private inputs, credentials, service/host integration or model-native sufficient task",
+      "side_effects": "Bounded offline disposable scratch; public/synthetic input and result only",
+      "usage_evidence_policy": "Functional trial/wrapper output is not USED; separate real downstream consumption required"
     }
   ]
 }
