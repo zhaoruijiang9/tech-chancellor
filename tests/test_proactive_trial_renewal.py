@@ -81,8 +81,8 @@ class ProactiveTrialTests(unittest.TestCase):
         from pti.capability_intelligence import CapabilityStore
         from pti.policy_facts import set_policy_facts
         output='{"resumed":true}'
-        scope={'capability_id':'DURABLE_STATE_QUERY','name':'State','problem_solved':'Query durable change state',
-               'when_to_use':'Resume a change','accepted_inputs':['PUBLIC_JSON_FILE'],
+        scope={'capability_id':'DURABLE_STATE_QUERY','name':'状态查询','problem_solved':'查询可恢复的变更状态',
+               'when_to_use':'恢复变更','accepted_inputs':['PUBLIC_JSON_FILE'],
                'structured_outputs':['CHANGE_STATE'],'verified_scope':'local-state-query','untested_paths':['host-integration']}
         receipt={'status':'SANDBOX_EVALUATED','outcome':'USEFUL_DELTA','candidate_execution':True,
             'exit_code':0,'timed_out':False,'cleanup':'CONTAINER_DESTROYED','filesystem_input_unchanged':True,
@@ -112,7 +112,8 @@ class ProactiveTrialTests(unittest.TestCase):
         with patch('pti.common_runtime.prepare_trial_runtime') as runtime:
             backend=runtime.return_value
             backend.run.return_value={'exit_code':0,'cleanup':'CONTAINER_DESTROYED',
-                'artifact_cleanup':'REMOVED','filesystem_input_unchanged':True,'outputs':{'result.txt':output}}
+                'filesystem_input_unchanged':True,'outputs':{'result.txt':output}}
+            if self.spec.contract_version==2:backend.run.return_value['artifact_cleanup']='REMOVED'
             self.assertFalse(invoke_scoped(self.root,7,public)['usage_recorded'])
             self.assertEqual(backend.prepare.call_args.args[1],self.root/'state/activation_work'/str(result['job_id'])/'source')
             from pti.dashboard_read_model import DashboardReadModel
@@ -120,13 +121,20 @@ class ProactiveTrialTests(unittest.TestCase):
             entity=next(c for c in view['my_capabilities_cards'] if c['capability_id']==scope['capability_id'])
             self.assertEqual(entity['operational_scopes'][0]['verified_scope'],scope['verified_scope'])
             from pti.capability_search import search_capabilities
-            hits=search_capabilities(self.db.path,problem='durable state query',task_context='',project_context='',
+            hits=search_capabilities(self.db.path,problem='durable',task_context='',project_context='',
                                      current_capabilities=[],constraints=[])['results']
             self.assertEqual(hits[0]['verified_scope']['capability_id'],scope['capability_id'])
             self.assertEqual(hits[0]['activation_state'],'TRIAL_ENABLED')
             set_policy_facts(self.db,7,{'protected_data':'SENSITIVE'},'new independent fact')
             with self.assertRaises(SandboxRejected):invoke_scoped(self.root,7,public)
             self.assertEqual(backend.run.call_count,1)
+
+    def test_v1_scoped_invocation_has_no_build_artifact(self):
+        self.spec=contract(contract_version=1,runtime_type='PYTHON',
+            runtime_ecosystem='NONE',dependency_mode='NONE',build_network_policy='NONE',
+            sandbox_image='python@sha256:'+'a'*64,command=['python3','/candidate/query.py'])
+        self.review['execution_contract_digest']=_digest(self.spec.to_dict())
+        self.test_scoped_promotion_requires_bound_functional_output_and_uses_quarantine_job_path()
 
     def test_receipt_is_append_only_and_replay_does_not_create_gap_available_or_used(self):
         before = Path(self.db.path).read_bytes()

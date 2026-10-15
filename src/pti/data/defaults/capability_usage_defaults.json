@@ -148,5 +148,81 @@
       "未验证：live agent gateway, real client/shared model session, automatic long-term memory, private data integration",
       "不处理凭据、私密数据、宿主控制、常驻服务或受保护项目。"
     ]
+  },
+  "networkx/networkx": {
+    "human_summary": "分析依赖、知识或流程关系中的环、影响范围及最短路径。",
+    "when_to_use": [
+      "分析依赖、知识或流程关系中的环、影响范围及最短路径。 仅限选定公开 JSON，普通模型足够时跳过。"
+    ],
+    "how_to_ask_codex": [
+      "使用已保留的有向关系网络分析处理选定的公开数据；先检查输入和功能范围。"
+    ],
+    "expected_outputs": [
+      "GRAPH_ANALYSIS"
+    ],
+    "user_entrypoint": "现有 task routing → 受限调用；调用方将公开 JSON 暂存 state/public-inputs。",
+    "automatic_use_policy": "可选的新增计算能力；普通模型足够时跳过；试验不计 USED。",
+    "main_limitations": [
+      "已验证：typed directed edge list -> SCC/cycle/topology/weighted path/downstream impact",
+      "未验证：codebase-to-graph extraction, graph visualization, PageRank/scientific optional dependencies, private project scanning",
+      "固定来源、无运行网络/凭据/私密数据/宿主控制。"
+    ]
+  },
+  "sympy/sympy": {
+    "human_summary": "对公开有理数方程组与多项式给出精确解、残差、微积分和公式。",
+    "when_to_use": [
+      "对公开有理数方程组与多项式给出精确解、残差、微积分和公式。 仅限选定公开 JSON，普通模型足够时跳过。"
+    ],
+    "how_to_ask_codex": [
+      "使用已保留的精确代数与多项式演算处理选定的公开数据；先检查输入和功能范围。"
+    ],
+    "expected_outputs": [
+      "EXACT_ALGEBRA_RESULT"
+    ],
+    "user_entrypoint": "现有 task routing → 受限调用；调用方将公开 JSON 暂存 state/public-inputs。",
+    "automatic_use_policy": "可选的新增计算能力；普通模型足够时跳过；试验不计 USED。",
+    "main_limitations": [
+      "已验证：bounded rational matrix solution and polynomial calculus with exact residuals",
+      "未验证：arbitrary textual expression parsing, generated code execution, general nonlinear/ODE solving, all SymPy modules",
+      "固定来源、无运行网络/凭据/私密数据/宿主控制。"
+    ]
+  },
+  "meteor/logic-solver": {
+    "human_summary": "对互斥、依赖、必须满足的约束求可行解，并按给定成本优化选择。",
+    "when_to_use": [
+      "对互斥、依赖、必须满足的约束求可行解，并按给定成本优化选择。 仅限选定公开 JSON，普通模型足够时跳过。"
+    ],
+    "how_to_ask_codex": [
+      "使用已保留的布尔约束与最小成本选择处理选定的公开数据；先检查输入和功能范围。"
+    ],
+    "expected_outputs": [
+      "CONSTRAINT_SOLUTION"
+    ],
+    "user_entrypoint": "现有 task routing → 受限调用；调用方将公开 JSON 暂存 state/public-inputs。",
+    "automatic_use_policy": "可选的新增计算能力；普通模型足够时跳过；试验不计 USED。",
+    "main_limitations": [
+      "已验证：bounded Boolean constraints -> feasibility and weighted minimum assignment",
+      "未验证：calendar scheduling, general integer/continuous programming, unsat core explanation, unbounded search",
+      "固定来源、无运行网络/凭据/私密数据/宿主控制。"
+    ]
+  },
+  "Turfjs/turf": {
+    "human_summary": "计算公开经纬度的球面面积、大圆距离及带孔多边形内外关系。",
+    "when_to_use": [
+      "计算公开经纬度的球面面积、大圆距离及带孔多边形内外关系。 仅限选定公开 JSON，普通模型足够时跳过。"
+    ],
+    "how_to_ask_codex": [
+      "使用已保留的离线地理空间运算处理选定的公开数据；先检查输入和功能范围。"
+    ],
+    "expected_outputs": [
+      "GEOSPATIAL_MEASUREMENTS"
+    ],
+    "user_entrypoint": "现有 task routing → 受限调用；调用方将公开 JSON 暂存 state/public-inputs。",
+    "automatic_use_policy": "可选的新增计算能力；普通模型足够时跳过；试验不计 USED。",
+    "main_limitations": [
+      "已验证：valid bounded WGS84 polygon/points -> spherical area/membership/distance",
+      "未验证：invalid geometry repair, route/navigation service, high-precision ellipsoidal GIS, device location access",
+      "固定来源、无运行网络/凭据/私密数据/宿主控制。"
+    ]
   }
 }

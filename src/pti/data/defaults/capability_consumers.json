@@ -184,6 +184,102 @@
       "when_not_to_use": "Ordinary facts, private inputs, credentials, service/host integration or model-native sufficient task",
       "side_effects": "Bounded offline disposable scratch; public/synthetic input and result only",
       "usage_evidence_policy": "Functional trial/wrapper output is not USED; separate real downstream consumption required"
+    },
+    {
+      "capability_id": "DIRECTED_GRAPH_ANALYSIS",
+      "implementation_id": "impl:networkx/networkx#DIRECTED_GRAPH_ANALYSIS",
+      "consumer": "PROJECT_WORKFLOW",
+      "adapter_type": "BOUNDED_SCOPED",
+      "invoke_entrypoint": "pti.capability_invocation.invoke_scoped",
+      "accepted_inputs": [
+        "PUBLIC_JSON_FILE"
+      ],
+      "structured_outputs": [
+        "GRAPH_ANALYSIS"
+      ],
+      "when_to_use": "分析依赖、知识或流程关系中的环、影响范围及最短路径。 仅限选定公开 JSON，普通模型足够时跳过。",
+      "verified_scope": "typed directed edge list -> SCC/cycle/topology/weighted path/downstream impact",
+      "untested_paths": [
+        "codebase-to-graph extraction",
+        "graph visualization",
+        "PageRank/scientific optional dependencies",
+        "private project scanning"
+      ],
+      "when_not_to_use": "Ordinary model sufficient, private inputs, credential, host control or untested operations.",
+      "side_effects": "Bounded offline disposable runtime; public selected JSON and bounded result only.",
+      "usage_evidence_policy": "Trial/output generation is not USED; separate real project consumption required."
+    },
+    {
+      "capability_id": "EXACT_SYMBOLIC_ALGEBRA",
+      "implementation_id": "impl:sympy/sympy#EXACT_SYMBOLIC_ALGEBRA",
+      "consumer": "PROJECT_WORKFLOW",
+      "adapter_type": "BOUNDED_SCOPED",
+      "invoke_entrypoint": "pti.capability_invocation.invoke_scoped",
+      "accepted_inputs": [
+        "PUBLIC_JSON_FILE"
+      ],
+      "structured_outputs": [
+        "EXACT_ALGEBRA_RESULT"
+      ],
+      "when_to_use": "对公开有理数方程组与多项式给出精确解、残差、微积分和公式。 仅限选定公开 JSON，普通模型足够时跳过。",
+      "verified_scope": "bounded rational matrix solution and polynomial calculus with exact residuals",
+      "untested_paths": [
+        "arbitrary textual expression parsing",
+        "generated code execution",
+        "general nonlinear/ODE solving",
+        "all SymPy modules"
+      ],
+      "when_not_to_use": "Ordinary model sufficient, private inputs, credential, host control or untested operations.",
+      "side_effects": "Bounded offline disposable runtime; public selected JSON and bounded result only.",
+      "usage_evidence_policy": "Trial/output generation is not USED; separate real project consumption required."
+    },
+    {
+      "capability_id": "BOOLEAN_CONSTRAINT_OPTIMIZATION",
+      "implementation_id": "impl:meteor/logic-solver#BOOLEAN_CONSTRAINT_OPTIMIZATION",
+      "consumer": "PROJECT_WORKFLOW",
+      "adapter_type": "BOUNDED_SCOPED",
+      "invoke_entrypoint": "pti.capability_invocation.invoke_scoped",
+      "accepted_inputs": [
+        "PUBLIC_JSON_FILE"
+      ],
+      "structured_outputs": [
+        "CONSTRAINT_SOLUTION"
+      ],
+      "when_to_use": "对互斥、依赖、必须满足的约束求可行解，并按给定成本优化选择。 仅限选定公开 JSON，普通模型足够时跳过。",
+      "verified_scope": "bounded Boolean constraints -> feasibility and weighted minimum assignment",
+      "untested_paths": [
+        "calendar scheduling",
+        "general integer/continuous programming",
+        "unsat core explanation",
+        "unbounded search"
+      ],
+      "when_not_to_use": "Ordinary model sufficient, private inputs, credential, host control or untested operations.",
+      "side_effects": "Bounded offline disposable runtime; public selected JSON and bounded result only.",
+      "usage_evidence_policy": "Trial/output generation is not USED; separate real project consumption required."
+    },
+    {
+      "capability_id": "OFFLINE_GEOSPATIAL_MEASUREMENT",
+      "implementation_id": "impl:Turfjs/turf#OFFLINE_GEOSPATIAL_MEASUREMENT",
+      "consumer": "PROJECT_WORKFLOW",
+      "adapter_type": "BOUNDED_SCOPED",
+      "invoke_entrypoint": "pti.capability_invocation.invoke_scoped",
+      "accepted_inputs": [
+        "PUBLIC_JSON_FILE"
+      ],
+      "structured_outputs": [
+        "GEOSPATIAL_MEASUREMENTS"
+      ],
+      "when_to_use": "计算公开经纬度的球面面积、大圆距离及带孔多边形内外关系。 仅限选定公开 JSON，普通模型足够时跳过。",
+      "verified_scope": "valid bounded WGS84 polygon/points -> spherical area/membership/distance",
+      "untested_paths": [
+        "invalid geometry repair",
+        "route/navigation service",
+        "high-precision ellipsoidal GIS",
+        "device location access"
+      ],
+      "when_not_to_use": "Ordinary model sufficient, private inputs, credential, host control or untested operations.",
+      "side_effects": "Bounded offline disposable runtime; public selected JSON and bounded result only.",
+      "usage_evidence_policy": "Trial/output generation is not USED; separate real project consumption required."
     }
   ]
 }

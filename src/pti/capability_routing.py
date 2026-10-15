@@ -217,7 +217,9 @@ def record_consumption(root, evidence_file):
         _file(root,METHODS[method_id][1],{'.md'})
     if cap:
         path = _file(root, output['path'], {'.txt'})
-        input_path = _file(root, execution['input']['path'], {'.html','.md'}, limit=60000)
+        input_path = _file(root, execution['input']['path'],
+                           {'.json'} if cap['adapter_type']=='BOUNDED_SCOPED' else {'.html','.md'},
+                           'state/public-inputs' if cap['adapter_type']=='BOUNDED_SCOPED' else None, limit=60000)
         fresh = fresh_route['capability']
         if (fresh != cap or _text_digest(path) != output['sha256']
                 or _text_digest(input_path) != execution['input']['sha256']

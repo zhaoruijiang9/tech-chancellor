@@ -138,3 +138,23 @@ class CapabilityRoutingTests(unittest.TestCase):
         (self.root/'reports/text-transforms/one.txt').write_text('Changed after execution')
         with self.assertRaises(ValueError):record_consumption(self.root,evidence)
         self.assertEqual(self.db.get_activation(7)['activation_state'],'TRIAL_ENABLED')
+
+    def test_scoped_public_json_real_consumption_and_replay(self):
+        config=self.root/'config/capability_consumers.json'
+        value=json.loads(config.read_text())
+        value['bindings'][0].update(adapter_type='BOUNDED_SCOPED',
+            invoke_entrypoint='pti.capability_invocation.invoke_scoped',
+            accepted_inputs=['PUBLIC_JSON_FILE'],structured_outputs=['VERIFIED_SKILL_STACK'])
+        config.write_text(json.dumps(value))
+        self.input=self.input.with_suffix('.json')
+        self.input.write_text('{"query":"network analysis"}')
+        task={**self.task,'input_path':str(self.input.relative_to(self.root)),
+              'desired_output':'VERIFIED_SKILL_STACK'}
+        with patch('pti.capability_invocation.invoke_scoped',side_effect=self.output):
+            execution=execute_task(self.root,task)
+        self.assertEqual(self.db.get_activation(7)['activation_state'],'TRIAL_ENABLED')
+        evidence=self.consume(execution)
+        self.assertTrue(record_consumption(self.root,evidence)['usage_recorded'])
+        before=self.db.list_capability_invocations()
+        self.assertTrue(record_consumption(self.root,evidence)['replayed'])
+        self.assertEqual(before,self.db.list_capability_invocations())

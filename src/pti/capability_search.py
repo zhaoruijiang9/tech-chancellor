@@ -67,6 +67,7 @@ def search_capabilities(db_path: str | Path, *, problem: str, task_context: str,
         text = " ".join(str(card[field]) for field in ("capability_name", "problem_solved", "capability_delta", "best_route"))
         if card.get('verified_scope'):
             text+=' '+card['verified_scope']['verified_scope']+' '+card['verified_scope']['when_to_use']
+            text+=' '+card['verified_scope']['capability_id'].replace('_',' ')
         terms = _tokens(text)
         overlap = len(query_tokens & terms)
         duplication = len(current_tokens & terms)

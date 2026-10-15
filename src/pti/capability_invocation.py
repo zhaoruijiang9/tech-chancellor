@@ -217,6 +217,8 @@ def invoke_scoped(root, repository_id, input_path):
                 shutil.rmtree(workspace)
     else:
         result=backend.run(spec,backend.prepare(spec,source,text,job['id']))
+        if spec.contract_version==1:
+            result['artifact_cleanup']='NOT_CREATED'
     if (result.get('exit_code')!=0 or result.get('timed_out') or result.get('cleanup')!='CONTAINER_DESTROYED'
             or result.get('filesystem_input_unchanged') is not True
             or result.get('artifact_cleanup') not in {'REMOVED','NOT_CREATED'}):
