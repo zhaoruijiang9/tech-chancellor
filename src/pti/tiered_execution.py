@@ -23,6 +23,9 @@ REQUIRED = {'locked_build', 'offline_runtime', 'public_network', 'private_destin
 
 ARTIFACT_LIMIT = 128 * 1024 * 1024
 ARTIFACT_FILE_LIMIT = 64 * 1024 * 1024  # Bounded monolithic native releases.
+SCRYBE_SOURCE = (1255779457, '756d91963d9ce708c226212daa0b6d09f3e784af')
+SCRYBE_MODEL = ('model/ggml-tiny.bin', 77691713,
+                'be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21')
 
 
 def profile_status(root: Path) -> dict:
@@ -136,10 +139,12 @@ def public_network(backend, image: str):
                     raise SandboxRejected('NETWORK_TEARDOWN_FAILED')
 
 
-def artifact_context(raw: bytes, base_image: str) -> bytes:
+def artifact_context(raw: bytes, base_image: str, *, speech_source=None) -> bytes:
     """Validate a container-created archive; never extract it onto host paths."""
     if len(raw) > ARTIFACT_LIMIT or not IMAGE.fullmatch(base_image):
         raise SandboxRejected('ARTIFACT_BOUND_EXCEEDED')
+    if speech_source is not None and speech_source != SCRYBE_SOURCE:
+        raise SandboxRejected('UNREVIEWED_SPEECH_ARTIFACT')
     output = io.BytesIO()
     total, count, seen = 0, 0, set()
     with tarfile.open(fileobj=io.BytesIO(raw)) as source, tarfile.open(fileobj=output, mode='w') as dest:
@@ -153,10 +158,15 @@ def artifact_context(raw: bytes, base_image: str) -> bytes:
             if (name.startswith('/') or posixpath.normpath(name) != name
                     or '..' in parts or '\\' in name or name in seen
                     or len(name) > 500 or count > 12000 or total > ARTIFACT_LIMIT
-                    or member.size > ARTIFACT_FILE_LIMIT
+                    or (member.size > ARTIFACT_FILE_LIMIT and not (
+                        speech_source == SCRYBE_SOURCE and name == SCRYBE_MODEL[0]
+                        and member.size == SCRYBE_MODEL[1] and member.isfile()))
                     or not (member.isfile() or member.isdir() or member.issym())):
                 raise SandboxRejected('UNSAFE_BUILD_ARTIFACT')
             seen.add(name)
+            if member.size > ARTIFACT_FILE_LIMIT:
+                if hashlib.sha256(source.extractfile(member).read()).hexdigest() != SCRYBE_MODEL[2]:
+                    raise SandboxRejected('SPEECH_MODEL_DIGEST_MISMATCH')
             if member.issym():
                 target = posixpath.normpath(posixpath.join(posixpath.dirname(name), member.linkname))
                 if (member.linkname.startswith('/') or '\\' in member.linkname
@@ -275,12 +285,47 @@ def run_tiered(backend, spec, workspace: Path, *, qualification=False) -> dict:
         shutil.rmtree(workspace)
 
 
+def execute_retained_artifact(backend, spec, workspace, raw, *, speech_source=None):
+    """Copy-only assembly for the two reviewed SDK/model bundles; offline use."""
+    if spec.network_policy != 'NONE':
+        raise SandboxRejected('RETAINED_ARTIFACT_OFFLINE_REQUIRED')
+    base=backend.root/'state/secure_execution/runs'
+    if workspace.absolute().parent!=base.absolute() or workspace.resolve()!=workspace.absolute():
+        raise SandboxRejected('OWNED_ARTIFACT_WORKSPACE_REQUIRED')
+    tag='pti-artifact:'+uuid.uuid4().hex;built=False
+    before=(_tree_hashes(workspace/'source'),_tree_hashes(workspace/'input'))
+    try:
+        context=artifact_context(raw,spec.sandbox_image,speech_source=speech_source)
+        backend._call('build','--network','none','--no-cache','--tag',tag,'-',
+            input_bytes=context,timeout=120,output_limit=2000000)
+        built=True
+        _,identity,_=backend._call('image','inspect',tag,'--format','{{.Id}}')
+        result=execute(backend,spec,workspace,identity.strip())
+        result.update(artifact_cleanup='REMOVED',runtime_artifact_sha256=hashlib.sha256(raw).hexdigest(),
+            filesystem_input_unchanged=before==(_tree_hashes(workspace/'source'),_tree_hashes(workspace/'input')))
+        return result
+    finally:
+        try:
+            if built:
+                backend._call('image','rm','-f',tag)
+                code,_,error=backend._call('image','inspect',tag,check=False)
+                if not code or ('no such' not in error.lower() and 'not found' not in error.lower()):
+                    raise SandboxRejected('RETAINED_ARTIFACT_TEARDOWN_REQUIRED')
+        finally:
+            shutil.rmtree(workspace)
+
+
 def _run_tiered(backend, spec, workspace: Path, *, qualification=False) -> dict:
     base = backend.root / 'state/secure_execution/runs'
     if workspace.absolute().parent != base.absolute() or workspace.resolve() != workspace.absolute():
         raise SandboxRejected('EXECUTION_WORKSPACE_OUTSIDE_ALLOWLIST')
     config, _ = load_profile(backend.root, qualification)
-    if spec.sandbox_image != config['node_image'] or spec.runtime_ecosystem != 'NPM':
+    from .common_runtime import registered_python
+    python = registered_python(backend.root, backend.proof) if spec.runtime_type == 'PYTHON' else None
+    python_public = (python and spec.sandbox_image == python['image']
+        and spec.runtime_ecosystem == 'NONE' and spec.dependency_mode == 'NONE'
+        and not spec.build_command and spec.build_network_policy == 'NONE')
+    if not python_public and (spec.sandbox_image != config['node_image'] or spec.runtime_ecosystem != 'NPM'):
         raise SandboxRejected('QUALIFIED_NPM_PROFILE_REQUIRED')
     backend.health()
     source, inputs = workspace / 'source', workspace / 'input'
@@ -319,7 +364,7 @@ def _run_tiered(backend, spec, workspace: Path, *, qualification=False) -> dict:
                               builder='BOUNDED_TMPFS_PLUS_TRUSTED_COPY_ONLY_IMAGE_ASSEMBLY')
             result['build'] = build
         if spec.network_policy == 'PUBLIC_EGRESS':
-            with public_network(backend, spec.sandbox_image) as (network, proxy):
+            with public_network(backend, config['node_image']) as (network, proxy):
                 result.update(execute(backend, spec, workspace, image, network=network, proxy=proxy))
         else:
             result.update(execute(backend, spec, workspace, image))

@@ -11,6 +11,7 @@ from pathlib import Path
 from .gap_engine import gap_projection
 from .protected_roots import check_target
 from .storage import Database
+from .capability_invocation import scoped_input_limit
 
 
 TEXT_ADAPTERS = {
@@ -105,7 +106,8 @@ def route_task(root, task):
                     if task.get('input_path'):
                         _file(root, task['input_path'], {'.html'} if shape[0] == 'PUBLIC_HTML_FILE' else
                               {'.json'} if shape[0]=='PUBLIC_JSON_FILE' else {'.md'},
-                              'state/public-inputs' if shape[0] in {'PUBLIC_HTML_FILE','PUBLIC_JSON_FILE'} else None, 60000)
+                              'state/public-inputs' if shape[0] in {'PUBLIC_HTML_FILE','PUBLIC_JSON_FILE'} else None,
+                              scoped_input_limit(repository_id,pointer_value['sha'],cap['capability_id']) if shape[0]=='PUBLIC_JSON_FILE' else 60000)
                 except (OSError, ValueError, KeyError, TypeError):
                     continue
                 if shape[1] == 'CODE_TEXT' and not task.get('language'):
@@ -147,7 +149,8 @@ def execute_task(root, task):
     binding = {}
     if cap:
         if not route['execution_ready']: raise ValueError('TASK_INPUT_BINDING_REQUIRED')
-        path = _file(root, task['input_path'], {'.html', '.md', '.json'}, limit=60000)
+        path = _file(root, task['input_path'], {'.html', '.md', '.json'},
+                     limit=scoped_input_limit(cap['repository_id'],cap['source_pin'],cap['capability_id']))
         binding = {'path': str(path.relative_to(root)), 'sha256': _text_digest(path)}
     run_id = _digest({'task':task, 'route':route, 'input':binding})
     receipt_path = root/'state/capability-use'/(run_id+'.json')
@@ -219,7 +222,8 @@ def record_consumption(root, evidence_file):
         path = _file(root, output['path'], {'.txt'})
         input_path = _file(root, execution['input']['path'],
                            {'.json'} if cap['adapter_type']=='BOUNDED_SCOPED' else {'.html','.md'},
-                           'state/public-inputs' if cap['adapter_type']=='BOUNDED_SCOPED' else None, limit=60000)
+                           'state/public-inputs' if cap['adapter_type']=='BOUNDED_SCOPED' else None,
+                           limit=scoped_input_limit(cap['repository_id'],cap['source_pin'],cap['capability_id']))
         fresh = fresh_route['capability']
         if (fresh != cap or _text_digest(path) != output['sha256']
                 or _text_digest(input_path) != execution['input']['sha256']

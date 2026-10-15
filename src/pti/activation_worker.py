@@ -753,19 +753,19 @@ def activate_scoped_trial(root, db, receipt_digest, source, scope, review):
         else:shutil.copytree(source,managed)
         dependency_artifact=None
         if receipt.get('dependency_artifact'):
-            # This batch has one explicit Python SDK slice, not a new package
-            # manager or automatic dependency-preparation shape.
+            from .tiered_execution import SCRYBE_SOURCE
+            speech=(repository_id,spec.source_pin)==SCRYBE_SOURCE and scope['capability_id']=='LOCAL_SPEECH_TRANSCRIPTION'
             artifact=check_target(root,root/receipt['dependency_artifact'])
-            if (repository_id!=1147094660 or spec.runtime_type!='PYTHON' or artifact.suffix!='.tar'
+            if ((repository_id!=1147094660 and not speech) or spec.runtime_type!='PYTHON' or artifact.suffix!='.tar'
                     or not artifact.is_relative_to(root/'state') or not artifact.is_file()
-                    or not 0<artifact.stat().st_size<=32*1024*1024):
+                    or not 0<artifact.stat().st_size<=(128 if speech else 32)*1024*1024):
                 raise SandboxRejected('SESSION_DEPENDENCY_ARTIFACT_REQUIRED')
             raw=artifact.read_bytes()
             if hashlib.sha256(raw).hexdigest()!=receipt.get('dependency_artifact_sha256'):
                 raise SandboxRejected('SESSION_DEPENDENCY_ARTIFACT_CHANGED')
             from .tiered_execution import artifact_context
-            artifact_context(raw,spec.sandbox_image)  # Existing archive bounds/path validation.
-            dependency_artifact=check_target(root,version/'python-dependencies.tar')
+            artifact_context(raw,spec.sandbox_image,speech_source=SCRYBE_SOURCE if speech else None)
+            dependency_artifact=check_target(root,version/('speech-runtime.tar' if speech else 'python-dependencies.tar'))
             dependency_artifact.write_bytes(raw)
         readme=source/'README.md'
         (version/'README.md').write_text(readme.read_text(encoding='utf-8') if readme.exists() else scope['problem_solved'],encoding='utf-8')

@@ -224,5 +224,53 @@
       "未验证：invalid geometry repair, route/navigation service, high-precision ellipsoidal GIS, device location access",
       "固定来源、无运行网络/凭据/私密数据/宿主控制。"
     ]
+  },
+  "coroboros/scrybe": {
+    "human_summary": "将选定的公开短音频转换为可校对、带分段时间的英文或普通话文字稿。",
+    "when_to_use": [
+      "将选定的公开短音频转换为可校对、带分段时间的英文或普通话文字稿。 普通模型足够时跳过；仅限本轮已验证范围。"
+    ],
+    "how_to_ask_codex": [
+      "使用已保留的本地短音频转写；只提供选定公开输入，按已验证范围处理。"
+    ],
+    "expected_outputs": [
+      "PUBLIC_SPEECH_TRANSCRIPT"
+    ],
+    "user_entrypoint": "现有 task routing → 受限 scoped invocation；公开 JSON 暂存 state/public-inputs。",
+    "automatic_use_policy": "当前任务相关时可选调用；不自动付费、不读取凭据；trial 不记 USED。",
+    "main_limitations": [
+      "noise/accents/overlapping speakers",
+      "long recordings and batches",
+      "translation and diarization",
+      "exact word-level text/timing",
+      "verbatim or punctuation-perfect Mandarin",
+      "只接受 PCM16/mono/16kHz WAV，最长25秒；当前仅验证干净合成语音。",
+      "普通话输出繁体字；已观察“试验→事业”，必须校对。逐词数据未交付，分段时间为近似值。"
+    ]
+  },
+  "vanthree31/PaperLens": {
+    "human_summary": "从 OpenAlex、Crossref、arXiv 检索公共论文，保留来源、原始身份、去重建议和引用邻域。",
+    "when_to_use": [
+      "从 OpenAlex、Crossref、arXiv 检索公共论文，保留来源、原始身份、去重建议和引用邻域。 普通模型足够时跳过；仅限本轮已验证范围。"
+    ],
+    "how_to_ask_codex": [
+      "使用已保留的公共论文研究资料包；只提供选定公开输入，按已验证范围处理。"
+    ],
+    "expected_outputs": [
+      "PUBLIC_RESEARCH_PACKET"
+    ],
+    "user_entrypoint": "现有 task routing → 受限 scoped invocation；公开 JSON 暂存 state/public-inputs。",
+    "automatic_use_policy": "当前任务相关时可选调用；不自动付费、不读取凭据；trial 不记 USED。",
+    "main_limitations": [
+      "canonical version or exhaustive deduplication",
+      "complete recall or automatic scientific conclusions",
+      "full-text download/AI synthesis",
+      "credentialled databases/university proxy/private library",
+      "persistent web service",
+      "基于固定上游 pin 加一行本地 OpenAlex OR 过滤兼容修复；不是 pristine upstream。",
+      "检索存在噪声，版本合并不完整；保留所有原始身份，不把每条结果当作独立研究。",
+      "没有自动阅读/科学推断；仍需模型/人判断相关性与证据质量。",
+      "PaperLens Community License：本次仅个人、学术、教育、研究非商用；商业集成或付费服务需上游事先书面授权。"
+    ]
   }
 }

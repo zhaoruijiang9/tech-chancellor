@@ -127,8 +127,14 @@ def invocation_health(db, implementation_id: str) -> dict:
     }
 
 
+def scoped_input_limit(repository_id, pin, capability_id):
+    from .tiered_execution import SCRYBE_SOURCE
+    return 1048576 if ((repository_id,pin)==SCRYBE_SOURCE
+                      and capability_id=='LOCAL_SPEECH_TRANSCRIPTION') else 60000
+
+
 def invoke_scoped(root, repository_id, input_path):
-    """Invoke a retained offline slice on one explicitly staged public JSON.
+    """Invoke a retained slice under its reviewed public-input/network contract.
 
     Activation and source/receipt bindings are checked again; generating an
     output never writes USED. The existing consumption path owns that decision.
@@ -146,7 +152,7 @@ def invoke_scoped(root, repository_id, input_path):
     original=original if original.is_absolute() else root/original
     path=check_target(root,original)
     if (path!=original.absolute() or not path.is_relative_to(root/'state/public-inputs')
-            or path.suffix.lower()!='.json' or not path.is_file() or not 0<path.stat().st_size<=60000):
+            or path.suffix.lower()!='.json' or not path.is_file() or not 0<path.stat().st_size<=1048576):
         raise SandboxRejected('ONE_STAGED_PUBLIC_JSON_REQUIRED')
     db=Database(check_target(root,root/'state/intelligence.db'))
     activation=db.get_activation(repository_id) or {}
@@ -160,6 +166,8 @@ def invoke_scoped(root, repository_id, input_path):
     receipt=next((r for r in opportunity_trial_history(root)['items']
                   if r['evidence_digest']==contract.get('receipt_digest')),None)
     spec=ExecutionContract.from_dict(contract['execution'])
+    if path.stat().st_size>scoped_input_limit(repository_id,spec.source_pin,contract['scope']['capability_id']):
+        raise SandboxRejected('SCOPED_INPUT_SIZE_LIMIT')
     managed=check_target(root,pointer_path.parent/'versions'/pointer['sha']/'source')
     hashes=_tree_hashes(managed)
     if (contract.get('adapter')!='DOCKER_BOUNDED_SCOPED' or not receipt
@@ -182,39 +190,20 @@ def invoke_scoped(root, repository_id, input_path):
     else:shutil.copytree(managed,source)
     text=path.read_text(encoding='utf-8');json.loads(text)
     if contract.get('dependency_artifact_sha256'):
-        # Only the explicitly reviewed nanobot session SDK. Reuse the existing
-        # copy-only image assembly and offline container; never install at use.
-        import shutil
-        from .tiered_execution import artifact_context,execute
-        artifact=check_target(root,managed.parent/'python-dependencies.tar')
-        if (repository_id!=1147094660 or spec.runtime_type!='PYTHON' or not artifact.is_file()
-                or not 0<artifact.stat().st_size<=32*1024*1024):
+        from .tiered_execution import execute_retained_artifact,SCRYBE_SOURCE
+        speech=((repository_id,spec.source_pin)==SCRYBE_SOURCE
+                and contract['scope']['capability_id']=='LOCAL_SPEECH_TRANSCRIPTION')
+        artifact=check_target(root,managed.parent/('speech-runtime.tar' if speech else 'python-dependencies.tar'))
+        if ((repository_id!=1147094660 and not speech) or spec.runtime_type!='PYTHON' or not artifact.is_file()
+                or not 0<artifact.stat().st_size<=(128 if speech else 32)*1024*1024):
             raise SandboxRejected('SESSION_DEPENDENCY_ARTIFACT_REQUIRED')
         raw=artifact.read_bytes()
         if (hashlib.sha256(raw).hexdigest()!=contract['dependency_artifact_sha256']
                 or contract['dependency_artifact_sha256']!=receipt.get('dependency_artifact_sha256')):
             raise SandboxRejected('SESSION_DEPENDENCY_ARTIFACT_CHANGED')
         workspace=backend.prepare(spec,source,text,job['id'])
-        tag='pti-artifact:'+uuid.uuid4().hex
-        before=(_tree_hashes(workspace/'source'),_tree_hashes(workspace/'input'))
-        try:
-            backend._call('build','--network','none','--no-cache','--tag',tag,'-',
-                input_bytes=artifact_context(raw,spec.sandbox_image),timeout=120,output_limit=2000000)
-            _,identity,_=backend._call('image','inspect',tag,'--format','{{.Id}}')
-            result=execute(backend,spec,workspace,identity.strip())
-            result.update(artifact_cleanup='REMOVED',filesystem_input_unchanged=
-                before==(_tree_hashes(workspace/'source'),_tree_hashes(workspace/'input')))
-        finally:
-            try:
-                backend._call('image','rm','-f',tag)
-                code,_,error=backend._call('image','inspect',tag,check=False)
-                if not code or ('no such' not in error.lower() and 'not found' not in error.lower()):
-                    raise SandboxRejected('SESSION_ARTIFACT_TEARDOWN_REQUIRED')
-            finally:
-                if (workspace.absolute().parent!=(root/'state/secure_execution/runs').absolute()
-                        or workspace.resolve()!=workspace.absolute()):
-                    raise SandboxRejected('OWNED_SESSION_WORKSPACE_CLEANUP_REQUIRED')
-                shutil.rmtree(workspace)
+        result=execute_retained_artifact(backend,spec,workspace,raw,
+            speech_source=SCRYBE_SOURCE if speech else None)
     else:
         result=backend.run(spec,backend.prepare(spec,source,text,job['id']))
         if spec.contract_version==1:

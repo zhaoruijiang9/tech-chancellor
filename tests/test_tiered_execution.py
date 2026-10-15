@@ -102,6 +102,38 @@ class TieredExecutionTests(unittest.TestCase):
         with self.assertRaises(SandboxRejected):
             artifact_context(raw, 'node@sha256:' + 'a'*64)
 
+    def test_reviewed_speech_allowance_is_exact_and_does_not_raise_global_bound(self):
+        import hashlib
+        from pti.tiered_execution import SCRYBE_SOURCE
+        payload=b'fixed public model';raw=io.BytesIO()
+        with tarfile.open(fileobj=raw,mode='w') as archive:
+            member=tarfile.TarInfo('model/ggml-tiny.bin');member.size=len(payload)
+            archive.addfile(member,io.BytesIO(payload))
+        image='python@sha256:'+'a'*64
+        with patch('pti.tiered_execution.ARTIFACT_FILE_LIMIT',4),patch('pti.tiered_execution.SCRYBE_MODEL',
+                ('model/ggml-tiny.bin',len(payload),hashlib.sha256(payload).hexdigest())):
+            with self.assertRaises(SandboxRejected):artifact_context(raw.getvalue(),image)
+            self.assertTrue(artifact_context(raw.getvalue(),image,speech_source=SCRYBE_SOURCE))
+            with self.assertRaises(SandboxRejected):artifact_context(raw.getvalue(),image,speech_source=(7,'b'*40))
+            with patch('pti.tiered_execution.SCRYBE_MODEL',('model/ggml-tiny.bin',len(payload),'0'*64)):
+                with self.assertRaisesRegex(SandboxRejected,'DIGEST'):
+                    artifact_context(raw.getvalue(),image,speech_source=SCRYBE_SOURCE)
+
+    def test_python_public_profile_requires_registered_image_without_dependency_build(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from pti.tiered_execution import _run_tiered
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);workspace=root/'state/secure_execution/runs/one';workspace.mkdir(parents=True)
+            backend=SimpleNamespace(root=root,proof={},health=Mock())
+            for runtime in (None,{'image':'python@sha256:'+'c'*64}):
+                with patch('pti.tiered_execution.load_profile',return_value=({'node_image':'node@sha256:'+'a'*64},{})),patch('pti.common_runtime.registered_python',return_value=runtime):
+                    spec=contract(runtime_type='PYTHON',runtime_ecosystem='NONE',dependency_mode='NONE',
+                        build_network_policy='NONE',sandbox_image='python@sha256:'+'b'*64,
+                        network_policy='PUBLIC_EGRESS',network_purpose='public metadata',command=['python3','/candidate/public.py'])
+                    with self.assertRaises(SandboxRejected):_run_tiered(backend,spec,workspace)
+            backend.health.assert_not_called()
+
     def test_pax_headers_cannot_override_validated_artifact_prefix(self):
         raw = io.BytesIO()
         with tarfile.open(fileobj=raw, mode='w', format=tarfile.PAX_FORMAT) as archive:

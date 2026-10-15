@@ -280,6 +280,56 @@
       "when_not_to_use": "Ordinary model sufficient, private inputs, credential, host control or untested operations.",
       "side_effects": "Bounded offline disposable runtime; public selected JSON and bounded result only.",
       "usage_evidence_policy": "Trial/output generation is not USED; separate real project consumption required."
+    },
+    {
+      "capability_id": "LOCAL_SPEECH_TRANSCRIPTION",
+      "implementation_id": "impl:coroboros/scrybe#LOCAL_SPEECH_TRANSCRIPTION",
+      "consumer": "PROJECT_WORKFLOW",
+      "adapter_type": "BOUNDED_SCOPED",
+      "invoke_entrypoint": "pti.capability_invocation.invoke_scoped",
+      "accepted_inputs": [
+        "PUBLIC_JSON_FILE"
+      ],
+      "structured_outputs": [
+        "PUBLIC_SPEECH_TRANSCRIPT"
+      ],
+      "when_to_use": "将选定的公开短音频转换为可校对、带分段时间的英文或普通话文字稿。 普通模型足够时跳过；仅限本轮已验证范围。",
+      "verified_scope": "Scrybe 0.2.1/tiny: public PCM16 mono 16kHz WAV <=25s -> English/Mandarin draft segment transcripts",
+      "untested_paths": [
+        "noise/accents/overlapping speakers",
+        "long recordings and batches",
+        "translation and diarization",
+        "exact word-level text/timing",
+        "verbatim or punctuation-perfect Mandarin"
+      ],
+      "when_not_to_use": "Credentials, private/sensitive data, host control, paid APIs or untested functions; ordinary model sufficient.",
+      "side_effects": "Scrybe: offline disposable CPU runtime. PaperLens: disposable public-only HTTPS metadata runtime, no service.",
+      "usage_evidence_policy": "Representative trials and output generation are not USED; real separate downstream consumption required."
+    },
+    {
+      "capability_id": "PUBLIC_PAPER_RESEARCH",
+      "implementation_id": "impl:vanthree31/PaperLens#PUBLIC_PAPER_RESEARCH",
+      "consumer": "PROJECT_WORKFLOW",
+      "adapter_type": "BOUNDED_SCOPED",
+      "invoke_entrypoint": "pti.capability_invocation.invoke_scoped",
+      "accepted_inputs": [
+        "PUBLIC_JSON_FILE"
+      ],
+      "structured_outputs": [
+        "PUBLIC_RESEARCH_PACKET"
+      ],
+      "when_to_use": "从 OpenAlex、Crossref、arXiv 检索公共论文，保留来源、原始身份、去重建议和引用邻域。 普通模型足够时跳过；仅限本轮已验证范围。",
+      "verified_scope": "public OpenAlex/Crossref/arXiv metadata packet + provisional dedup/version suggestions + citation neighborhood; one-line local OpenAlex OR-filter repair",
+      "untested_paths": [
+        "canonical version or exhaustive deduplication",
+        "complete recall or automatic scientific conclusions",
+        "full-text download/AI synthesis",
+        "credentialled databases/university proxy/private library",
+        "persistent web service"
+      ],
+      "when_not_to_use": "Credentials, private/sensitive data, host control, paid APIs or untested functions; ordinary model sufficient.",
+      "side_effects": "Scrybe: offline disposable CPU runtime. PaperLens: disposable public-only HTTPS metadata runtime, no service.",
+      "usage_evidence_policy": "Representative trials and output generation are not USED; real separate downstream consumption required."
     }
   ]
 }

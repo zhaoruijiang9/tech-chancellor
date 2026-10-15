@@ -23,7 +23,14 @@ def prepare_trial_runtime(root, spec):
         backend.health()
         if spec.contract_version == 2:
             config, _ = load_profile(Path(root))
-            if spec.runtime_ecosystem != 'NPM' or spec.sandbox_image != config['node_image']:
+            python = (spec.runtime_type == 'PYTHON' and spec.runtime_ecosystem == 'NONE'
+                      and spec.dependency_mode == 'NONE' and not spec.build_command
+                      and spec.build_network_policy == 'NONE')
+            if python:
+                runtime = prepare_python(root, backend)
+                if spec.sandbox_image != runtime['image']:
+                    raise RuntimeUnavailable('RUNTIME_UNAVAILABLE:managed Python pin changed')
+            elif spec.runtime_ecosystem != 'NPM' or spec.sandbox_image != config['node_image']:
                 raise RuntimeUnavailable('RUNTIME_UNAVAILABLE:qualified Node required')
             code, _, _ = backend._call('image', 'inspect', spec.sandbox_image, check=False)
             if code:

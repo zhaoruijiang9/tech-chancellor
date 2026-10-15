@@ -54,7 +54,7 @@ def search_capabilities(db_path: str | Path, *, problem: str, task_context: str,
                         activation_state=activation['activation_state'],activation_tier=activation['activation_tier'],
                         pinned_version=activation['pinned_version'],evidence_maturity=activation['evidence_maturity'],
                         availability='GLOBAL_CODEX_CONTROLLED',safe_invocation_available=True,consumption_form='TOOL',
-                        authorization='CURRENT_TASK_ALLOWED',authorization_boundary='PUBLIC_SYNTHETIC_JSON_ONLY_OFFLINE',
+                        authorization='CURRENT_TASK_ALLOWED',authorization_boundary='PUBLIC_SYNTHETIC_JSON_ONLY_WITH_REVIEWED_SCOPE',
                         when_to_use=[scope['when_to_use']],task_scope=impl['task_scope'],verified_scope=scope,
                         limitations={'IS_IT_ACTUALLY_BETTER':'Verified useful optional slice; not a best-in-class or whole-repository claim'})
     query_tokens = _tokens(" ".join([problem, task_context, project_context]))
