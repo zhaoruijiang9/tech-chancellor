@@ -73,29 +73,6 @@ class TrialPreparationTests(unittest.TestCase):
             self.assertEqual(unknown['value'],'UNKNOWN')
             self.assertFalse(adoption_allowed({'outcome':'IMPROVED','semantic':unknown}))
 
-    def test_recipe_is_declarative_fixed_and_rejects_host_commands(self):
-        from pti.trial_preparation import validate_recipe, form_plan
-        recipe = {'shape':'NODE_CONSTRUCTOR_METHOD','operation':'HTML_TO_MARKDOWN',
-                  'entrypoint':'lib/index.js','export_name':'','method':'convert',
-                  'options':{'headingStyle':'atx'},'args':[], 'reason':'Documented passive conversion'}
-        metadata={'name':'test-converter','version':'1.2.3','main':'lib/index.js','bin':{}}
-        recipe=validate_recipe(recipe,metadata)
-        formed=form_plan(recipe,'b'*40,'node@sha256:'+'a'*64)
-        self.assertEqual(formed['execution']['network_policy'],'NONE')
-        self.assertEqual(formed['execution']['command'],('node','/home/node/build/runner.js'))
-        self.assertNotIn('test-converter',formed['evaluation']['input_text'])
-        with self.assertRaises(SandboxRejected):
-            validate_recipe(recipe | {'entrypoint':'../../host','args':['powershell','-Command','x']},metadata)
-        with self.assertRaises(SandboxRejected):
-            validate_recipe(recipe | {'options':{'code':'process.env.SECRET'}},metadata)
-        alias=validate_recipe(recipe | {'entrypoint':metadata['name']},metadata)
-        self.assertEqual(alias['entrypoint'],metadata['main'])
-        from pti.execution_adapter import transform_text
-        with tempfile.TemporaryDirectory() as directory, patch('pti.secure_execution.DockerWSL2Backend') as backend:
-            with self.assertRaises(SandboxRejected):
-                transform_text(Path(directory),7,Path(directory)/'state/secrets.local.env')
-            backend.assert_not_called()
-
     def test_preparation_gate_precedes_fetch_and_recipe_replay_never_reexecutes(self):
         from pti.trial_preparation import prepare_opportunity
         from test_proactive_trial_renewal import ProactiveTrialTests
@@ -106,19 +83,66 @@ class TrialPreparationTests(unittest.TestCase):
                 result=prepare_opportunity(fixture.root,fixture.db,op)
                 self.assertEqual(result['status'],'NOT_AUTO_PREPARABLE')
                 fetch.assert_not_called()
-            # A data/method repo lacking both manifests is unsupported, not a
-            # provider outage that stops the rest of the trial batch.
-            from pti.trial_preparation import _prepare
-            from urllib.error import HTTPError
-            def missing_manifest(url,*args):
-                if url.endswith('README.md'): return b'Public artifact'
-                raise HTTPError(url,404,'not found',{},None)
-            with patch('pti.trial_preparation.fetch_public',side_effect=missing_manifest):
-                with self.assertRaisesRegex(SandboxRejected,'NO_SUPPORTED_NODE_OR_PYTHON_MANIFEST'):
-                    _prepare(fixture.root,fixture.db,fixture.op,fixture.db.get_repository(7))
+                import time
+                stopped=prepare_opportunity(fixture.root,fixture.db,fixture.op,
+                    budget={'remaining':0,'deadline':time.monotonic()+10})
+                self.assertEqual(stopped['status'],'BUDGET_STOP')
+                fetch.assert_not_called()
+                from pti.execution_adapter import transform_text
+                with self.assertRaises(SandboxRejected):
+                    transform_text(fixture.root,7,fixture.root/'state/secrets.local.env')
+            # A real archive without a package manifest may still expose a
+            # useful candidate-specific entrypoint. None runs on the host.
+            import io,zipfile
+            raw=io.BytesIO()
+            with zipfile.ZipFile(raw,'w') as archive:
+                archive.writestr('repo/README.md','Original directed reachability API')
+                archive.writestr('repo/core.py','def reach(edges, node): return sorted({b for a,b in edges if a==node})')
+            draft={'supported':True,'reason':'Original directed reachability slice','runtime':'PYTHON',
+                'capability_type':'ADDITIVE','baseline_coverage':'ABSENT','unique_capability':'Directed relation query',
+                'scope':{'capability_id':'DIRECTED_RELATION_QUERY','name':'Reachability','problem_solved':'Direct relation query',
+                    'when_to_use':'Directed edges','accepted_inputs':['PUBLIC_JSON_FILE'],'structured_outputs':['RELATED_NODES'],
+                    'verified_scope':'directed immediate edges','untested_paths':['transitive queries']},
+                'adapter':'from core import reach','input_text':'{"edges":[[1,2],[2,3]],"node":1}',
+                'expected_output':'{"related":[2]}','baseline_output':'Manual graph reading',
+                'criterion':'Only the outgoing edge from 1 reaches 2','npm_package':'','npm_version':''}
+            with patch('pti.trial_preparation.fetch_public',return_value=raw.getvalue()) as fetch, \
+                 patch('pti.trial_preparation.CodexOpportunityReviewer.review_json',side_effect=[
+                    {'files':['core.py'],'reason':'Source closure'},draft,{'approved':True,'reason':'Independent oracle checked'}]), \
+                 patch('pti.trial_preparation.DockerWSL2Backend'), \
+                 patch('pti.trial_preparation.prepare_python',return_value={'image':'python@sha256:'+'a'*64}):
+                first=prepare_opportunity(fixture.root,fixture.db,fixture.op)
+                second=prepare_opportunity(fixture.root,fixture.db,fixture.op)
+                self.assertEqual(first['status'],'PREPARED');self.assertFalse(second['preparation_invoked'])
+                self.assertEqual(fetch.call_count,1)
+                self.assertEqual(first['source_allowance']['size'],len(raw.getvalue()))
+                from pti.trial_preparation import _prepare
+                from pti.common_runtime import RuntimeUnavailable
+                with patch('pti.trial_preparation._model',side_effect=[
+                        {'files':['core.py'],'reason':'Source closure'},draft,{'approved':True,'reason':'Checked'}]), \
+                     patch('pti.trial_preparation.DockerWSL2Backend',side_effect=SandboxRejected('SANDBOX_NOT_CONFIGURED')):
+                    with self.assertRaises(RuntimeUnavailable):
+                        _prepare(fixture.root,fixture.db,fixture.op,fixture.db.get_repository(7))
+            from pti.execution_adapter import load_execution_plan
+            from pti.trial_semantics import apply_semantic_check,adoption_allowed
+            formed=load_execution_plan(fixture.root,7)
+            result={'exit_code':0,'cleanup':'CONTAINER_DESTROYED','artifact_cleanup':'NOT_CREATED',
+                    'filesystem_input_unchanged':True,'outputs':{'result.json':'{"related":[2]}'}}
+            _,evaluation=evaluate_trial_result(formed,result)
+            self.assertTrue(adoption_allowed(apply_semantic_check(fixture.root,formed,'{"related":[2]}',evaluation)))
+            _,wrong=evaluate_trial_result(formed,result | {'outputs':{'result.json':'{"related":[3]}'}})
+            self.assertFalse(adoption_allowed(wrong))
+            _,incomplete=evaluate_trial_result(formed,result | {
+                'outputs':{'result.json':'{"ok":false,"error":"ModuleNotFoundError: yaml"}'}})
+            self.assertEqual(incomplete['outcome'],'UNKNOWN')
+            self.assertEqual(incomplete['functional']['status'],'INCOMPLETE')
+            self.assertFalse(adoption_allowed(incomplete))
+            self.assertFalse(adoption_allowed(evaluation | {'capability_type':'REPLACEMENT'}))
             # Product-generated plans are also bound to a fixed source and no
             # host-side candidate invocation. A repeated preparation reads cache.
             with patch('pti.trial_preparation._prepare',return_value={'repository_id':7,'status':'PREPARED'}) as prepare:
+                # Remove only this test's preparation cache to exercise replay.
+                for p in (fixture.root/'state/trial-preparation').glob('*.json'):p.unlink()
                 first=prepare_opportunity(fixture.root,fixture.db,fixture.op)
                 second=prepare_opportunity(fixture.root,fixture.db,fixture.op)
                 self.assertEqual(first['status'],second['status'])

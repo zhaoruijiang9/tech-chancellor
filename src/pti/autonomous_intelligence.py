@@ -367,6 +367,25 @@ def queue_observed_backlog(root, db, checkpoint, cycle, capacity, budget):
         outcomes=recorded_trial_outcomes(root,c)
     active={json.loads(p.read_text(encoding='utf-8')).get('repository_identity',{}).get('github_repository_id')
             for p in list_active_pending_packets(root/'chancellor_pending')}
+    # A profile expansion invalidates an old comparison, not the opportunity.
+    # Reuse its pinned source packet through Stage-B instead of bypassing review
+    # or abandoning it forever as RECOMPARE. No extra discovery/network surface.
+    from .models import EnrichmentEvidence
+    for op in ops.values():
+        if (capacity<=0 or op.get('next_action')!='RECOMPARE' or op.get('trial_observation')
+                or op.get('recommendation')!='TRIAL_RECOMMENDED' or op['risk']['tier']>=3):
+            continue
+        record=db.get_repository_by_name(op['source']['name'])
+        if not record or record.github_repository_id in active|rejected|available:
+            continue
+        for path in sorted((root/'chancellor_pending').glob('opportunity-'+str(record.github_repository_id)+'-*.processed.json'),reverse=True):
+            if check_target(root,path)!=path or path.stat().st_size>500000: continue
+            packet=json.loads(path.read_text(encoding='utf-8'))
+            if packet.get('autonomous_opportunity',{}).get('source_pin')!=op['source']['revision']: continue
+            evidence=EnrichmentEvidence(**packet['repository_evidence'])
+            if _queue(root,db,record,evidence,snapshot,cycle,'DISCOVERY',op['workflow'],checkpoint):
+                result['queued']+=1;capacity-=1;active.add(record.github_repository_id)
+            break
     reconsidered=checkpoint.setdefault('history_reconsiderations',{}).setdefault(REVIEW_POLICY,{})
     fresh,history=[],[]
     for record in db.list_repositories():
@@ -456,6 +475,10 @@ def run_cycle(root, limit=None, now=None, *, collect_new=True):
         checkpoint = json.loads(checkpoint_path.read_text(encoding='utf-8')) if checkpoint_path.exists() else {}
         budget=acquisition_budget(root)
         review_cap=min(budget['model_calls'],max(1,int(limit))) if limit is not None else budget['model_calls']
+        # Leave room for source selection, contract and independent inspection;
+        # actual unused review capacity remains available to preparation.
+        if budget['model_calls']>=4:
+            review_cap=min(review_cap,max(1,budget['model_calls']//2))
         with db._connect() as c:
             completed = {r[0] for r in c.execute("SELECT packet_name FROM stage_b_packet_state WHERE state='COMPLETE'")}
         for name,job in checkpoint.get('jobs',{}).items():
@@ -494,12 +517,15 @@ def run_cycle(root, limit=None, now=None, *, collect_new=True):
         _save(root,checkpoint_path,checkpoint)
         from .autonomous_trial import run_auto_trial
         automatic_trial = run_auto_trial(root,db,now,time_budget_seconds=budget['trial_seconds'],
-                                        max_trials=budget['trials'],max_preparations=budget['preparations'])
+                                        max_trials=budget['trials'],max_preparations=budget['preparations'],
+                                        model_budget=max(0,budget['model_calls']-reviewed.get('codex_invocations',0)))
         loop_status = ('PARTIAL_FAILURE' if collected['failures'] or frontier['failures'] or backlog['failures'] or runner_exit_code(reviewed)
-                       or automatic_trial['status'] in {'RUNTIME_UNAVAILABLE','PREPARATION_UNAVAILABLE','EXECUTION_INCOMPLETE'} else
+                       or automatic_trial.get('infrastructure_failure',automatic_trial['status']=='RUNTIME_UNAVAILABLE') else
                        'SUCCESS' if collected_now or results or automatic_trial['trials_run']
                        or frontier['status'] in {'SUCCESS','NOT_MODIFIED'} else 'IDLE')
         receipt = {'cycle_id':cycle,'started_at':now,'completed_at':utc_now(),'loop_status':loop_status,
+                   'growth_policy':'AUTONOMOUS_CAPABILITY_GROWTH_V1',
+                   'execution_origin':'DEVELOPMENT' if not collect_new else 'CLI_OR_SCHEDULER_UNVERIFIED',
                    'collection':collected,'frontier_collection':frontier,'backlog':backlog,'acquisition_budget':budget,'review':reviewed,
                    'opportunities_created':sum(x['observation_created'] for x in results),
                    'renewals_created':sum(x['origin']=='RENEWAL' and x['observation_created'] for x in results),

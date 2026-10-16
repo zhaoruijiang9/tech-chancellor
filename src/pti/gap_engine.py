@@ -140,6 +140,14 @@ def personal_capability_profile(connection, bindings=()):
                         scoped=contract['scope']
             except (OSError,ValueError,KeyError,TypeError):
                 scoped=None
+            if scoped and not contracts:
+                # A retained verified scope already is an operational contract.
+                # Autonomous adoption must not require editing product config.
+                contracts=[{**scoped,'implementation_id':implementation['implementation_id'],
+                    'consumer':'PROJECT_WORKFLOW','adapter_type':'BOUNDED_SCOPED',
+                    'invoke_entrypoint':'pti.capability_invocation.invoke_scoped',
+                    'when_not_to_use':'Private/credentialled or untested paths; model-native sufficient.',
+                    'usage_evidence_policy':'Separate real downstream consumption required.'}]
             uses = [v for v in invocations if v['implementation_id'] == implementation['implementation_id']]
             tools.append({'implementation_id': implementation['implementation_id'], 'source': source,
                           'personal_states': sorted({s['state'] for s in own_tool}),

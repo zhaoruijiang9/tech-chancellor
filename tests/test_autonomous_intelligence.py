@@ -25,6 +25,26 @@ def interpretation():
 
 
 class AutonomousTests(unittest.TestCase):
+    def test_stale_trial_opportunity_reenters_stage_b_with_pinned_evidence_without_network(self):
+        from pti.autonomous_intelligence import queue_observed_backlog,acquisition_budget
+        self.packet['repository_evidence'].update(level='STANDARD',latest_commit={'sha':'a'*40})
+        self.enqueue()
+        with patch('pti.opportunity_review.CodexOpportunityReviewer.__call__',return_value=interpretation()):
+            run_stage_b(self.root,limit=1)
+        cached=self.root/'chancellor_pending/opportunity-7-cached.processed.json'
+        cached.write_text(json.dumps(self.packet),encoding='utf-8')
+        with self.db._connect() as c:
+            c.execute("INSERT INTO methods(method_id,name) VALUES('profile-change','new method')")
+        self.assertEqual(list_opportunities(self.root)['items'][0]['next_action'],'RECOMPARE')
+        with patch('pti.github_api.GitHubClient') as github:
+            result=queue_observed_backlog(self.root,self.db,{},'next-cycle',1,acquisition_budget(self.root))
+        self.assertEqual(result['queued'],1)
+        github.return_value.enrich_repository.assert_not_called()
+        with patch('pti.opportunity_review.CodexOpportunityReviewer.__call__',return_value=interpretation()):
+            reviewed=run_stage_b(self.root,limit=1)
+        self.assertEqual(reviewed['processed'],1)
+        self.assertEqual(list_opportunities(self.root)['items'][0]['next_action'],'TRIAL_RECOMMENDED')
+
     def test_new_discovery_gets_review_slots_ahead_of_known_filename_order_without_adoption(self):
         import copy
         (self.root/'chancellor_pending/000-known.json').write_text(json.dumps(self.packet))
@@ -127,6 +147,13 @@ class AutonomousTests(unittest.TestCase):
         self.assertEqual(trial_policy(data)['action'],'HUMAN_REVIEW')
         data['recommendation']='NO_ACTION'; data['material_delta']='LOW'
         self.assertFalse(attention_required(data))
+        from pti.health import growth_projection
+        loop={'growth_policy':'AUTONOMOUS_CAPABILITY_GROWTH_V1','execution_origin':'DEVELOPMENT',
+              'loop_status':'SUCCESS','automatic_trial':{'items':[{'activation':None},{'activation':{'status':'AVAILABLE'}}]}}
+        with patch('pti.health.subprocess.run') as os_query:
+            growth=growth_projection(self.root,loop)
+        self.assertTrue(growth['implemented']);self.assertFalse(growth['naturally_proven'])
+        os_query.assert_not_called()
 
     def test_invalid_review_has_bounded_retry_and_no_journal_entry(self):
         self.enqueue()

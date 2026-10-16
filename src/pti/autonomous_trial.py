@@ -83,7 +83,7 @@ def automatic_trial_progress(root, op):
         return None
 
 
-def _run_auto_trial_one(root, db, now=None, *, activate=True):
+def _run_auto_trial_one(root, db, now=None, *, activate=True, excluded=(), budget=None):
     """Called under the autonomous-cycle lock. No adoption or usage projection."""
     from .autonomous_intelligence import due
     root, now = Path(root).absolute(), now or utc_now()
@@ -91,7 +91,10 @@ def _run_auto_trial_one(root, db, now=None, *, activate=True):
     # Quiet advice controls notifications, not eligibility: a useful small tool
     # must not need STRONG_POTENTIAL merely to receive a cheap bounded trial.
     opportunities = list_opportunities(root,500,include_no_action=True)['items']
+    opportunities.sort(key=lambda o:(o.get('capability_type')!='ADDITIVE',o['observed_at']),reverse=False)
     for op in opportunities:
+        if op['opportunity_id'] in excluded:
+            continue
         if op['next_action'] not in {'TRIAL_RECOMMENDED','RUNTIME_UNAVAILABLE','PREPARATION_UNAVAILABLE'} or op['risk']['tier'] >= 3:
             continue
         from .capability_flow import history_reason
@@ -104,14 +107,15 @@ def _run_auto_trial_one(root, db, now=None, *, activate=True):
         repository_id, review = _prepared_review(root,op)
         if review is None:
             from .trial_preparation import prepare_opportunity
-            preparation=prepare_opportunity(root,db,op,now=now)
+            preparation=prepare_opportunity(root,db,op,now=now,budget=budget)
             report['preparation']=preparation
             repository_id, review = _prepared_review(root,op)
             if review is None:
                 report['skipped'].append({'opportunity_id':op['opportunity_id'],
                                           'reason':preparation['status'],'detail':preparation.get('reason','')})
-                if preparation.get('preparation_invoked'):
+                if preparation.get('preparation_invoked') or preparation.get('infrastructure_failure'):
                     report['status']=preparation['status']
+                    report['infrastructure_failure']=preparation.get('infrastructure_failure',False)
                     return report
                 continue
         try:
@@ -141,6 +145,7 @@ def _run_auto_trial_one(root, db, now=None, *, activate=True):
             except RuntimeUnavailable:
                 _write(root,claim,{'status':'RUNTIME_UNAVAILABLE','at':now,'opportunity_id':op['opportunity_id']})
                 report['status']='RUNTIME_UNAVAILABLE'
+                report['infrastructure_failure']=True
                 report['items'].append({'opportunity_id':op['opportunity_id'],'status':'RUNTIME_UNAVAILABLE',
                                         'candidate_execution':False,'outcome':'UNKNOWN'})
                 return report
@@ -176,28 +181,42 @@ def _run_auto_trial_one(root, db, now=None, *, activate=True):
                     try:
                         result, evaluation = evaluate_trial_result(plan,result)
                         from .trial_semantics import apply_semantic_check
-                        evaluation=apply_semantic_check(root,plan,outputs[spec.expected_outputs[0]],evaluation)
+                        evaluation=apply_semantic_check(root,plan,outputs[spec.expected_outputs[0]],evaluation,budget=budget)
                         outcome = {'IMPROVED':'USEFUL_DELTA','MARGINAL':'MARGINAL','NEGATIVE':'NEGATIVE',
                                    'UNKNOWN':'UNKNOWN'}.get(evaluation['outcome'],'NO_DELTA')
                     except SandboxRejected as error:
                         evaluation, outcome = {'outcome':'FAILED','reason':str(error)}, 'NEGATIVE'
                     status = 'SANDBOX_EVALUATED'
+                    if evaluation.get('functional',{}).get('status')=='INCOMPLETE':
+                        status='TRIAL_FAILED'
                 else:
                     evaluation, outcome, status = {'outcome':'INCOMPLETE'}, 'UNKNOWN', 'TRIAL_FAILED'
+                if (result.get('cleanup')!='CONTAINER_DESTROYED'
+                        or result.get('artifact_cleanup') not in {'REMOVED','NOT_CREATED'}
+                        or result.get('filesystem_input_unchanged') is not True):
+                    report['infrastructure_failure']=True
                 semantic=evaluation.get('semantic',{})
+                if semantic.get('reason') in {'ReviewFailure','TimeoutExpired'}:
+                    report['infrastructure_failure']=True
                 if semantic:
                     comparison['net_value']=semantic.get('reason','')+' '+semantic.get('gain','')+'; '+outcome
                 if outcome != 'USEFUL_DELTA':
                     comparison.update(decision='KEEP_CURRENT')
                     if not semantic:
                         comparison['net_value']='No verified net gain; '+outcome
-                receipt = {**context,**result,'observed_at':now,'status':status,'outcome':outcome,
+                receipt = {**context,**result,'source_snapshot_digest':review['source_snapshot_digest'],
+                           'observed_at':now,'status':status,'outcome':outcome,
                            'candidate_execution':candidate_execution,'outputs':outputs,'evaluation':evaluation,
                            'comparison':comparison,'automatic_trial':True,'admission':admission}
+                if review.get('scope'):
+                    receipt.update(tested_capability=plan['target_capability'],tested_path=review['scope']['verified_scope'],
+                        capability_type=plan['evaluation']['capability_type'],untested_paths=review['scope']['untested_paths'])
                 _write(root,receipt_path,receipt)
-                record_trial(root,db,repository_id,None,spec.source_pin,receipt_path.relative_to(root))
+                saved=record_trial(root,db,repository_id,None,spec.source_pin,receipt_path.relative_to(root))
+                receipt['evidence_digest']=saved['evidence_digest']
                 activation=None
-                if activate and outcome=='USEFUL_DELTA' and review.get('prepared_by')=='BOUNDED_DECLARATIVE_PREPARER_V1':
+                prepared=review.get('prepared_by') in {'BOUNDED_DECLARATIVE_PREPARER_V1','BOUNDED_CANDIDATE_CONTRACT_V1'}
+                if activate and outcome=='USEFUL_DELTA' and prepared:
                     from .activation_worker import activate_completed_trial
                     try:
                         activation=activate_completed_trial(root,db,repository_id,review,receipt)
@@ -207,8 +226,9 @@ def _run_auto_trial_one(root, db, now=None, *, activate=True):
                                   'opportunity_id':op['opportunity_id'],'outcome':outcome,'activation':activation})
                 report['items'].append({'opportunity_id':op['opportunity_id'],'status':status,'outcome':outcome,
                                        'receipt':str(receipt_path.relative_to(root)),'activation':activation,
+                                       'evidence_digest':saved['evidence_digest'],
                                        **({'_activation':{'repository_id':repository_id,'review':review}}
-                                          if not activate and outcome=='USEFUL_DELTA' and review.get('prepared_by')=='BOUNDED_DECLARATIVE_PREPARER_V1' else {})})
+                                          if not activate and outcome=='USEFUL_DELTA' and prepared else {})})
             except (SandboxRejected,OSError,ValueError,KeyError,subprocess.TimeoutExpired) as error:
                 # The executor always tears down. Without a returned execution
                 # receipt, value is UNKNOWN; dependency/provider glue is not a
@@ -221,6 +241,10 @@ def _run_auto_trial_one(root, db, now=None, *, activate=True):
                           'opportunity_id':op['opportunity_id'],'reason':type(error).__name__}
                 _write(root,claim,failed)
                 report['status']=failed['status']
+                if not preparation_failed and not str(error).startswith('RUNTIME_FAILED:'):
+                    # No executor receipt: containment/transport/cleanup must be
+                    # investigated, never recast as a harmless candidate result.
+                    report['infrastructure_failure']=True
                 report['items'].append(failed)
             return report
         except (OSError,ValueError,KeyError,TypeError) as error:
@@ -228,18 +252,21 @@ def _run_auto_trial_one(root, db, now=None, *, activate=True):
     return report
 
 
-def run_auto_trial(root, db, now=None, *, time_budget_seconds=600, max_trials=4, max_preparations=6):
+def run_auto_trial(root, db, now=None, *, time_budget_seconds=600, max_trials=4, max_preparations=6, model_budget=12):
     """Reuse the one-shot worker sequentially; one failed recipe cannot starve all others."""
     started=time.monotonic()
     report={'status':'IDLE','trials_run':0,'items':[],'skipped':[]}
     preparations=0
+    excluded=set()
+    budget={'remaining':max(0,int(model_budget)),'deadline':started+max(1,float(time_budget_seconds))}
     for _ in range(max(1,min(int(max_trials)+int(max_preparations),16))):
         if (time.monotonic()-started >= max(1,float(time_budget_seconds))
                 or report['trials_run'] >= max(1,min(int(max_trials),8))
                 or preparations >= max(1,min(int(max_preparations),8))):
             report['budget_stop']=True
             break
-        one=_run_auto_trial_one(root,db,now,activate=False)
+        one=_run_auto_trial_one(root,db,now,activate=False,excluded=excluded,budget=budget)
+        excluded.update(x['opportunity_id'] for x in [*one['items'],*one['skipped']] if x.get('opportunity_id'))
         report['trials_run'] += one['trials_run']
         report['items'].extend(one['items'])
         report['skipped'].extend(one['skipped'])
@@ -251,11 +278,16 @@ def run_auto_trial(root, db, now=None, *, time_budget_seconds=600, max_trials=4,
             report['status']=one['status']
         # An infrastructure failure or uncertain claimed execution must not be
         # retried to consume the remaining quota. Its existing receipt is truth.
-        if one['status'] in {'RUNTIME_UNAVAILABLE','EXECUTION_INCOMPLETE','PREPARATION_UNAVAILABLE'}:
+        if one.get('infrastructure_failure'):
+            report['infrastructure_failure']=True
+            break
+        if one['status']=='BUDGET_STOP':
+            report['budget_stop']=True
             break
         if not one['trials_run'] and not (preparation and preparation.get('preparation_invoked')):
             break
-    if report['trials_run'] and report['status'] not in {'RUNTIME_UNAVAILABLE','EXECUTION_INCOMPLETE'}:
+    report['model_calls']=max(0,int(model_budget))-budget['remaining']
+    if not report.get('infrastructure_failure') and (report['trials_run'] or preparations):
         report['status']='COMPLETED'
     for item in report['items']:
         pending=item.pop('_activation',None)
@@ -263,7 +295,15 @@ def run_auto_trial(root, db, now=None, *, time_budget_seconds=600, max_trials=4,
             from .activation_worker import activate_completed_trial
             try:
                 receipt=_read(Path(root).absolute(),Path(root).absolute()/item['receipt'],2_000_000)
+                receipt['evidence_digest']=item['evidence_digest']
                 item['activation']=activate_completed_trial(root,db,pending['repository_id'],pending['review'],receipt)
             except (ValueError,OSError,subprocess.TimeoutExpired,SandboxRejected) as error:
                 item['activation']={'status':'ACTIVATION_PENDING','reason':str(error)[:200]}
+            # Keep the one-shot claim in sync with the completed activation;
+            # a receipt replay must not reinstall or create usage.
+            review=pending['review']
+            key=_digest([pending['repository_id'],review['plan_digest'],review['source_snapshot_digest']])
+            claim=Path(root).absolute()/'state/automatic-trials'/(key+'.json')
+            if claim.exists():
+                _write(Path(root).absolute(),claim,{**_read(Path(root).absolute(),claim),'activation':item.get('activation')})
     return report

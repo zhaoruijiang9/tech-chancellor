@@ -146,6 +146,21 @@ def validate_plan(plan: dict) -> dict:
     if not isinstance(plan, dict) or set(plan) != {'execution', 'target_capability', 'evaluation'}:
         raise SandboxRejected('EXPLICIT_BOUNDED_EXECUTION_PLAN_REQUIRED')
     spec = ExecutionContract.from_dict(plan['execution'])
+    evaluation = plan['evaluation']
+    if isinstance(evaluation,dict) and evaluation.get('kind')=='BOUNDED_CAPABILITY_CONTRACT':
+        if (set(evaluation)!={'kind','input_text','expected_output','baseline_output','criterion','capability_type',
+                              'baseline_coverage','unique_capability'}
+                or not re.fullmatch(r'[A-Z][A-Z0-9_]{2,80}',plan['target_capability'])
+                or evaluation['capability_type'] not in {'ADDITIVE','REPLACEMENT'}
+                or evaluation['baseline_coverage'] not in {'ABSENT','PARTIAL','PRESENT'}
+                or len(spec.expected_outputs)!=1
+                or any(not isinstance(evaluation[k],str) or not 1<=len(evaluation[k].encode())<=60000
+                       for k in ('input_text','expected_output','baseline_output','criterion','unique_capability'))):
+            raise SandboxRejected('INVALID_CANDIDATE_SPECIFIC_CONTRACT')
+        for key in ('input_text','expected_output'):
+            if not isinstance(json.loads(evaluation[key]),(dict,list)):
+                raise SandboxRejected('STRUCTURED_CAPABILITY_INPUT_OUTPUT_REQUIRED')
+        return {**plan,'execution':spec.to_dict()}
     if plan['target_capability'] not in {'CONTEXT_COMPRESSION', 'DOCUMENT_TEXT_PROCESSING',
                                        'CODE_BLOCK_EXTRACTION', 'WEB_TEXT_EXTRACTION'}:
         raise SandboxRejected('NO_EXECUTABLE_EVALUATOR_FOR_TARGET_CAPABILITY')
@@ -273,6 +288,22 @@ def evaluate_trial_result(plan, result):
     result = dict(result)
     output = result.pop('outputs')[spec.expected_outputs[0]]
     task = plan['evaluation']
+    if task['kind']=='BOUNDED_CAPABILITY_CONTRACT':
+        try: parsed=json.loads(output);passed=parsed==json.loads(task['expected_output'])
+        except ValueError: parsed=None;passed=False
+        # A caller may serialize an import/SDK exception and exit zero. That is
+        # an incomplete workflow, not evidence that the candidate has no value.
+        incomplete=isinstance(parsed,dict) and parsed.get('ok') is False and isinstance(parsed.get('error'),str)
+        evaluation={'outcome':'UNKNOWN' if incomplete else 'IMPROVED' if passed else 'NEGATIVE',
+            'metric':'DECLARED_CAPABILITY_FUNCTIONAL_CONTRACT',
+            'capability_type':task['capability_type'],
+            'functional':{'status':'INCOMPLETE' if incomplete else 'COMPLETE','passed':passed,
+                'baseline_coverage':task['baseline_coverage'],
+                'unique_capability':task['unique_capability'],'cost_acceptable':True,
+                'criterion':task['criterion'],'output_sha256':hashlib.sha256(output.encode()).hexdigest()}}
+        if incomplete:evaluation['reason']='ADAPTER_OR_DEPENDENCY_INCOMPLETE'
+        result.update(output_sha256=hashlib.sha256(output.encode()).hexdigest(),upstream_code_executed=True)
+        return result,evaluation
     if task['kind']=='BOUNDED_TRANSFORM_COMPARISON':
         evaluation={'outcome':'SEMANTIC_REVIEW_REQUIRED','metric':'BOUNDED_DIRECT_TRANSFORM_COMPARISON',
                     'baseline_bytes':len(task['baseline_output'].encode()),'candidate_bytes':len(output.encode()),

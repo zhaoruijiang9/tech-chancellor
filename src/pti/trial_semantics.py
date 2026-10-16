@@ -93,14 +93,15 @@ def _obvious_losses(source, candidate):
 
 def comparison_packet(task,output):
     source=task['input_text']
-    operation=task.get('operation','TEXT_COMPRESSION')
+    operation=task.get('operation',task.get('kind','TEXT_COMPRESSION'))
     reference=direct_text(source) if operation.startswith('HTML_') else source
     baseline=task.get('baseline_output',reference)
     return {'semantic_contract_version':2,'operation':operation,'source':source,'reference_text':reference,
+            **({'criterion':task['criterion'],'unique_capability':task['unique_capability']} if 'criterion' in task else {}),
             'baseline':baseline,'candidate':output}
 
 
-def compare_text(root, task, output, *, reviewer=None):
+def compare_text(root, task, output, *, reviewer=None, budget=None):
     root=Path(root).absolute()
     packet=comparison_packet(task,output)
     source,operation,reference,baseline=(packet[k] for k in ('source','operation','reference_text','baseline'))
@@ -130,7 +131,11 @@ def compare_text(root, task, output, *, reviewer=None):
     try:
         if any(len(value.encode()) > 65536 for value in (source,baseline,output)):
             raise ValueError('SEMANTIC_INPUT_TOO_LARGE_NO_TRUNCATION')
-        assessment=dict(reviewer.review_json(packet,_schema(),prompt))
+        if budget is None:
+            assessment=dict(reviewer.review_json(packet,_schema(),prompt))
+        else:
+            from .trial_preparation import _model
+            assessment=dict(_model(reviewer,packet,_schema(),prompt,budget))
         if (set(assessment) != set(_schema()['properties'])
                 or assessment['status'] not in {'COMPLETE','UNKNOWN'}
                 or assessment['value'] not in {'USEFUL','MARGINAL','NONE','NEGATIVE','UNKNOWN'}
@@ -196,10 +201,13 @@ def adoption_allowed(evaluation):
             and semantic.get('material_loss') is False and bool(semantic.get('packet_digest')))
 
 
-def apply_semantic_check(root, plan, output, evaluation):
+def apply_semantic_check(root, plan, output, evaluation, *, budget=None):
+    if evaluation.get('metric')=='DECLARED_CAPABILITY_FUNCTIONAL_CONTRACT':
+        if evaluation['capability_type']=='ADDITIVE' or evaluation['outcome']!='IMPROVED':
+            return evaluation
     if evaluation['metric']=='EXACT_GOLDEN_TEXT_ON_DECLARED_SYNTHETIC_TASK':
         return evaluation
-    semantic=compare_text(root,plan['evaluation'],output)
+    semantic=compare_text(root,plan['evaluation'],output,**({'budget':budget} if budget is not None else {}))
     outcome={'USEFUL':'IMPROVED','MARGINAL':'MARGINAL','NONE':'NO_MEANINGFUL_DELTA',
              'NEGATIVE':'NEGATIVE','UNKNOWN':'UNKNOWN'}[semantic['value']]
     return {**evaluation,'outcome':outcome,'semantic':semantic,

@@ -615,6 +615,19 @@ def activate_completed_trial(root,db,repository_id,review,receipt):
     from .capability_intelligence import CapabilityStore
     root=Path(root).absolute()
     plan=load_execution_plan(root,repository_id)
+    if review.get('prepared_by')=='BOUNDED_CANDIDATE_CONTRACT_V1':
+        if (not plan or plan_digest(plan)!=review.get('plan_digest')
+                or not review.get('preparation_evidence',{}).get('inspection',{}).get('approved')
+                or not adoption_allowed(receipt.get('evaluation',{}))):
+            return {'status':'NOT_ADOPTED','reason':'VERIFIED_SCOPED_VALUE_REQUIRED'}
+        spec=ExecutionContract.from_dict(plan['execution'])
+        if not automatic_admission(spec,review,trial_facts(db,repository_id))['trial_eligible']:
+            raise SandboxRejected('AUTOMATIC_ACTIVATION_PERMISSION_CHANGED')
+        # Execution already bound the then-current profile. Sequential activation
+        # may have expanded it; the scoped promoter checks additive collisions.
+        _opportunity_context(root,db,repository_id,spec,review,execution=False)
+        return activate_scoped_trial(root,db,receipt['evidence_digest'],
+            root/'state/activation_work'/str(review['run_id'])/'source',review['scope'],review)
     if (not plan or review.get('prepared_by')!='BOUNDED_DECLARATIVE_PREPARER_V1'
             or plan_digest(plan)!=review.get('plan_digest')
             or not adoption_allowed(receipt.get('evaluation',{}))):
@@ -697,7 +710,7 @@ def activate_scoped_trial(root, db, receipt_digest, source, scope, review):
     root=Path(root).absolute()
     receipt=next((r for r in opportunity_trial_history(root)['items']
                   if r['evidence_digest']==receipt_digest),None)
-    if (not receipt or receipt.get('capability_type')!='ADDITIVE'
+    if (not receipt or receipt.get('capability_type') not in {'ADDITIVE','REPLACEMENT'}
             or not adoption_allowed(receipt.get('evaluation',{}))):
         raise SandboxRejected('VERIFIED_SCOPED_FUNCTIONAL_VALUE_REQUIRED')
     repository_id=receipt['repository_id'];spec=ExecutionContract.from_dict(receipt['execution_contract'])

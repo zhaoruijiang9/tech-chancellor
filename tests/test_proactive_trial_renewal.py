@@ -76,7 +76,7 @@ class ProactiveTrialTests(unittest.TestCase):
 
     def test_scoped_promotion_requires_bound_functional_output_and_uses_quarantine_job_path(self):
         import hashlib
-        from pti.activation_worker import activate_scoped_trial
+        from pti.activation_worker import activate_scoped_trial,activate_completed_trial
         from pti.capability_invocation import invoke_scoped
         from pti.capability_intelligence import CapabilityStore
         from pti.policy_facts import set_policy_facts
@@ -100,14 +100,29 @@ class ProactiveTrialTests(unittest.TestCase):
                 'rollback':'Remove pointer','evidence':'Bound functional output'}}
         path=self.root/'scoped.json';path.write_text(json.dumps(receipt),encoding='utf-8')
         saved=record_trial(self.root,self.db,7,None,self.spec.source_pin,'scoped.json')
+        from pti.execution_adapter import plan_digest
+        plan={'execution':self.spec.to_dict(),'target_capability':scope['capability_id'],
+            'evaluation':{'kind':'BOUNDED_CAPABILITY_CONTRACT','input_text':'{}','expected_output':output,
+                'baseline_output':'Manual state files','criterion':'Resumption preserves state',
+                'capability_type':'ADDITIVE','baseline_coverage':'ABSENT','unique_capability':'Typed state query'}}
+        plans=self.root/'state/secure_execution/plans';plans.mkdir(parents=True)
+        (plans/'repo-7.json').write_text(json.dumps(plan),encoding='utf-8')
+        self.review.update(automatic_trial=True,input_scope='PUBLIC_SYNTHETIC',run_id=12,
+            prepared_by='BOUNDED_CANDIDATE_CONTRACT_V1',scope=scope,plan_digest=plan_digest(plan),
+            preparation_evidence={'inspection':{'approved':True}})
         with patch('pti.activation_worker.DockerWSL2Backend'),patch('pti.activation_worker.load_profile'):
             with self.assertRaises(SandboxRejected):
                 activate_scoped_trial(self.root,self.db,saved['evidence_digest'],self.source,scope | {'verified_scope':'other'},self.review)
-            result=activate_scoped_trial(self.root,self.db,saved['evidence_digest'],self.source,scope,self.review)
+            result=activate_completed_trial(self.root,self.db,7,self.review,saved)
         self.assertEqual(result['status'],'AVAILABLE')
         self.assertEqual(self.db.get_activation(7)['activation_state'],'TRIAL_ENABLED')
         store=CapabilityStore(self.db.path)
         self.assertFalse(any(s['state']=='USED' for s in store.get_capability(scope['capability_id'])['personal_states']))
+        from pti.gap_engine import gap_projection
+        profile=gap_projection(self.root)['profile']
+        owned=next(c for c in profile['capabilities'] if c['capability_id']==scope['capability_id'])
+        self.assertEqual(owned['implementations'][0]['task_scope'][0]['adapter_type'],'BOUNDED_SCOPED')
+        self.assertFalse((self.root/'config/capability_consumers.json').exists())
         public=self.root/'state/public-inputs/one.json';public.parent.mkdir(parents=True);public.write_text('{}')
         with patch('pti.common_runtime.prepare_trial_runtime') as runtime:
             backend=runtime.return_value
@@ -192,8 +207,9 @@ class AutoTrialTests(unittest.TestCase):
 
     def test_unsupported_preparation_does_not_starve_multiple_trials_and_budget_stops_batch(self):
         from pti.autonomous_trial import run_auto_trial
-        unsupported={'status':'NOT_AUTO_PREPARABLE','trials_run':0,'items':[],'skipped':[],
-                     'preparation':{'status':'NOT_AUTO_PREPARABLE','preparation_invoked':True}}
+        unsupported={'status':'PREPARATION_UNAVAILABLE','trials_run':0,'items':[],'skipped':[
+                     {'opportunity_id':'blocked','reason':'PREPARATION_UNAVAILABLE'}],
+                     'preparation':{'status':'PREPARATION_UNAVAILABLE','preparation_invoked':True}}
         executed={'status':'COMPLETED','trials_run':1,'items':[{'outcome':'MARGINAL'}],'skipped':[]}
         with patch('pti.autonomous_trial._run_auto_trial_one',side_effect=[unsupported,executed,executed]) as worker:
             batch=run_auto_trial(self.root,self.db,max_trials=2,max_preparations=3)
@@ -201,6 +217,12 @@ class AutoTrialTests(unittest.TestCase):
         self.assertEqual(batch['trials_run'],2)
         self.assertTrue(batch['budget_stop'])
         self.assertFalse(any(x.get('activation') for x in batch['items']))
+        self.assertEqual(batch['status'],'COMPLETED')
+        self.assertIn('blocked',worker.call_args_list[1].kwargs['excluded'])
+        with patch('pti.autonomous_trial._run_auto_trial_one',return_value={
+                'status':'RUNTIME_UNAVAILABLE','infrastructure_failure':True,'trials_run':0,'items':[],'skipped':[]}) as worker:
+            failed=run_auto_trial(self.root,self.db)
+        self.assertTrue(failed['infrastructure_failure']);self.assertEqual(worker.call_count,1)
 
     def prepare(self):
         from pti.execution_adapter import plan_digest

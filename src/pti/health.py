@@ -5,10 +5,62 @@ import time
 import os
 import shutil
 import base64
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .packet_lifecycle import active_pending_count
+
+
+def growth_projection(root, loop):
+    """Implementation evidence is separate from OS-proven autonomous adoption."""
+    policy='AUTONOMOUS_CAPABILITY_GROWTH_V1'
+    result={'implemented':True,'naturally_proven':False,'policy':policy,
+        'latest_origin':loop.get('execution_origin','LEGACY_UNVERIFIED'),
+        'next_condition':'Natural Scheduler chain + matching successful wrapper/cycle + scoped AVAILABLE adoption'}
+    adoptions=[x for x in loop.get('automatic_trial',{}).get('items',[])
+               if (x.get('activation') or {}).get('status')=='AVAILABLE']
+    if (os.name!='nt' or loop.get('growth_policy')!=policy or not adoptions
+            or loop.get('loop_status')!='SUCCESS' or loop.get('execution_origin')=='DEVELOPMENT'):
+        return result
+    try:
+        run_id=loop['review']['run_id']
+        path=Path(root)/'state/background-runner.jsonl'
+        from .protected_roots import check_target
+        if check_target(root,path)!=path.absolute(): return result
+        # Existing wrapper records identify the process that Scheduler ran.
+        if path.stat().st_size>4_000_000: return result
+        records=[json.loads(line.lstrip('\ufeff')) for line in path.read_text(encoding='utf-8').splitlines() if line.strip()]
+        record=next((r for r in reversed(records) if r.get('run_id')==run_id
+                     and r.get('reason_code')=='RUNNER_COMPLETE' and r.get('process_exit')==0),None)
+        if not record: return result
+        started=datetime.fromisoformat(loop['started_at'].replace('Z','+00:00')).timestamp()
+        ended=datetime.fromisoformat(record['at'].replace('Z','+00:00')).timestamp()
+        # Numeric timestamps only are interpolated into the read-only OS query.
+        script=r'''$ErrorActionPreference='Stop'
+$xpath="*[System[TimeCreated[@SystemTime>='SINCE']]] and *[EventData[Data[@Name='TaskName']='\PersonalTechIntelligence\PTI-Chancellor']]"
+$rows=@(Get-WinEvent -LogName 'Microsoft-Windows-TaskScheduler/Operational' -FilterXPath $xpath -MaxEvents 100 | ForEach-Object {
+ $x=[xml]$_.ToXml();$d=@{};foreach($v in $x.Event.EventData.Data){$d[[string]$v.Name]=[string]$v.'#text'}
+ @{id=$_.Id;time=([DateTimeOffset]$_.TimeCreated).ToUnixTimeMilliseconds()/1000;instance=$(if($d.InstanceId){$d.InstanceId}else{$d.TaskInstanceId});result=$d.ResultCode}
+});ConvertTo-Json -InputObject $rows -Compress
+'''.replace('SINCE',datetime.fromtimestamp(started-600,timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z'))
+        completed=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-EncodedCommand',
+            base64.b64encode(script.encode('utf-16-le')).decode('ascii')],capture_output=True,text=True,
+            encoding='utf-8',timeout=15,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        if completed.returncode: return result
+        events=json.loads(completed.stdout)
+        for event in events:
+            if event['id']!=201 or str(event.get('result'))!='0' or not ended<=event['time']<=ended+30: continue
+            chain=[e for e in events if e.get('instance')==event['instance'] and event['instance']]
+            ids={e['id'] for e in chain}
+            starts=[e['time'] for e in chain if e['id']==200]
+            if ({100,200,201,102}<=ids and ids&{107,114,118} and starts
+                    and min(starts)<=started<=ended):
+                result.update(naturally_proven=True,instance=event['instance'],cycle_id=loop['cycle_id'],
+                              event_ids=sorted(ids),adoptions=len(adoptions))
+                break
+    except (OSError,ValueError,KeyError,TypeError,subprocess.TimeoutExpired):
+        result['verification']='OS_CHAIN_NOT_CONFIRMED'
+    return result
 
 
 def _task(name: str) -> dict:
@@ -315,6 +367,7 @@ def health_report(root: str | Path) -> dict:
                           'attention_items':len(loop['attention_items'])}
             frontier=loop.get('frontier_collection',{})
             autonomous['frontier_source']={k:frontier.get(k) for k in ('status','family','signals_seen','queued','requests')}
+            autonomous['capability_growth']=growth_projection(root,loop)
             if loop['loop_status']=='PARTIAL_FAILURE':
                 issues.append('AUTONOMOUS_LOOP_PARTIAL_FAILURE')
                 background_issues.append('AUTONOMOUS_LOOP_PARTIAL_FAILURE')
