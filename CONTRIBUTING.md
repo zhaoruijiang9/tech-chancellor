@@ -1,6 +1,11 @@
 # Contributing to TechChancellor
 
-TechChancellor is a personal, safety-focused project for AI-assisted technical intelligence and capability reuse. Small, concrete contributions are welcome.
+TechChancellor is a local-first personal technical capability evolution system.
+Contributions should help users discover useful options, make them callable,
+consume them in real tasks, or improve current routes using evidence. See the
+[approved V1 design](docs/design/TECHCHANCELLOR_V1_PRODUCT_ARCHITECTURE.md) and
+[current development state](README.md#current-development-state). Small, concrete
+contributions are welcome.
 
 ## What to share
 

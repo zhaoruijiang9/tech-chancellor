@@ -1,43 +1,64 @@
 # TechChancellor
 
-**Discover what could make your AI and workflows better, compare it with what you already have, and try, adopt and maintain useful capabilities.**
+**A local-first personal technical capability evolution system.**
 
-TechChancellor is a local capability control center, not another GitHub bookmark list or an automatic installer. It keeps evidence for what was reviewed, what is usable, and what has actually been used.
+TechChancellor turns changes in the technology ecosystem into callable capabilities
+and better ways of working, then uses real task results to maintain your personal
+capability portfolio. It aims to reduce the work of finding, preparing and keeping
+useful options current, including possibilities you have not yet thought to ask for.
 
-[中文](README.zh-CN.md) · [Quick Start](#quick-start-windows) · [User Guide](docs/USAGE.md) · [Release Notes](docs/releases/v0.2.0.md)
+[中文](README.zh-CN.md) · [Quick Start](#quick-start-windows) · [User Guide](docs/USAGE.md) · [Product Design](docs/design/TECHCHANCELLOR_V1_PRODUCT_ARCHITECTURE.md)
+
+## Current Development State
+
+The development branch contains work **beyond the published v0.2.0 release**.
+The existing release and tag remain unchanged; this is not a V1 release.
+
+- Implemented: bounded discovery and review, supported low-risk preparation and
+  trials, scoped activation, portfolio/usage evidence, and advisory renewal.
+- **Host Bridge ready:** an explicit Codex/local-workflow entry can select native
+  processing, an existing delivery, an adopted method, or a combination, and bind
+  completed downstream work to a usage result. See the [host contract](docs/CAPABILITY_ROUTING.md).
+- **V1 Stage 1: PENDING_REAL_EXTERNAL_USE.** Native task delivery and bridge
+  contracts have been checked; a naturally appropriate real task still needs to
+  consume an external delivery through the bridge. Execution alone is not use;
+  consumption does not imply benefit or preferred status.
+- Autonomous growth is implemented for supported paths. Reliable unattended
+  operation across machine conditions, broad automatic acquisition, and frequent
+  beneficial use of all available capabilities are not established claims.
+
+The approved design baseline is the [Product Reset / Architecture Review](TECHCHANCELLOR_PRODUCT_RESET_AND_V1_ARCHITECTURE_REVIEW.md)
+and [TechChancellor V1 Product Architecture](docs/design/TECHCHANCELLOR_V1_PRODUCT_ARCHITECTURE.md).
+Their original design-time status and code references are preserved as historical
+context. They define direction and acceptance criteria, not completed V1 behavior.
 
 ![TechChancellor Control Center, clean installation](docs/images/control-center.jpg)
 
 ## The Loop
 
-**Discover → Understand → Verify → Activate → Reuse → Keep Fresh**
+**Observe → Understand → Compare → Acquire & Verify → Activate → Use → Renew**
 
-Radar proactively finds external technology opportunities. Gap-directed discovery
-also responds to evidenced needs; a confirmed Gap is not the prerequisite for
-finding or adopting a useful capability. Chancellor compares potential value,
-cost and actual permission risk against your current capabilities, implementations
-and methods. Supported low-risk paths can be tried and made available; production
-consumers record real use. Both acquisition channels reuse the same value, review
-and activation boundaries.
+Two paths run in parallel: proactive discovery of new capabilities and versions,
+and consumption in real user tasks. Neither an existing Gap, a current task nor
+GitHub popularity is a prerequisite for exploration. Sources include repository
+signals and bounded skills, research, method and official release observations;
+coverage depends on the configured adapters.
 
-The [opportunity workflow](docs/PROACTIVE_INTELLIGENCE.md) records what is new,
-what it enables, personal delta, community evidence and a bounded trial proposal.
-The home page shows at most three curated opportunities, separate from owned
-capabilities. The existing Radar supplies repository signals; cited research,
-model and method observations can also enter this workflow without fake repos or
-gaps. New source crawlers and automatic promotion are not implied.
+The [opportunity workflow](docs/PROACTIVE_INTELLIGENCE.md) compares what a change
+enables with existing routes, costs and actual permissions. A useful new option
+can qualify through a representative bounded trial; replacing a route needs a
+scoped improvement case. AVAILABLE records readiness, not proven daily benefit.
 
-Reviewed opportunities can share the contained trial backend without a fake Gap.
-[Capability renewal](docs/CAPABILITY_RENEWAL.md) compares challengers against the
-current workflow, including overlapping tools and methods. Replacement remains
-evidence-backed advice; automatic upgrades and retirement are disabled.
+At task time, the host supplies the goal, selected inputs and current authorization.
+The bridge uses existing bounded executors when a delivery fits, or keeps work on
+the native route. Results must enter a real downstream delivery before usage is
+recorded. [Renewal](docs/CAPABILITY_RENEWAL.md) compares current implementations
+with challengers; automatic replacement and retirement remain disabled.
 
-The [background intelligence loop](docs/AUTONOMOUS_INTELLIGENCE.md) now rotates
-bounded Radar queries, searches for due challengers, and writes formal reviewed
-opportunities automatically. Low-delta results stay quiet; trial execution still
-requires a reviewed fixed adapter and contract.
-The same pipeline also reads one [official model/platform release feed](docs/FRONTIER_SIGNALS.md)
-and compares native capability changes without inventing GitHub repositories.
+The [background loop](docs/AUTONOMOUS_INTELLIGENCE.md) reuses existing discovery,
+review and supported acquisition paths. Its work is bounded; low-value observations
+can stay quiet. The [V1 roadmap](docs/design/TECHCHANCELLOR_V1_PRODUCT_ARCHITECTURE.md#j-实施阶段迁移优先级与停止条件)
+keeps discovery independent of the first real-use validation.
 
 A **source** is where evidence comes from; an **implementation** is one way to deliver it; a **capability** is what you can do. One repository may provide several capabilities, and several repositories may implement the same capability. A bookmark is not proof of ownership or usefulness.
 
@@ -86,7 +107,7 @@ Runtime SQLite, approvals, installed versions, pointers, usage receipts, caches 
 ## Optional Components
 
 - Secure execution: optional Docker Desktop/WSL2 Linux backend for explicitly reviewed, pinned, bounded offline plans. Real local containment qualification is required; clean installations remain UNCONFIGURED. No Docker is needed for the base product. See [scope and limitations](docs/SECURE_EXECUTION.md).
-- Codex CLI: required for formal Stage B and semantic delta review, not for initialization or the dashboard. Model priority: `PTI_STAGE_B_MODEL` → ignored `config/stage_b.local.json` → legacy ignored `config/stage_b.json` → Codex CLI default. See [configuration](docs/USAGE.md#codex-and-models).
+- Codex CLI: required for formal Stage B and semantic delta review, not for initialization or the dashboard. Model priority: `PTI_STAGE_B_MODEL` → ignored `config/stage_b.local.json` → legacy ignored `config/stage_b.json` → Codex CLI default. See [configuration](docs/USAGE.md#codex-and-models). The optional [host skill template](integrations/codex/personal-tech-intelligence/SKILL.md) needs its local PTI path adapted before use; initialization does not install it globally.
 - GitHub authentication: optional higher public API limits through process environment `GH_TOKEN` or `GITHUB_TOKEN`; never commit a credential.
 - Windows Scheduler: explicit opt-in deployment, not an installation requirement. See [scheduling](docs/USAGE.md#scheduling).
 - Obsidian: optional Markdown reader; the Control Center includes its own document view.

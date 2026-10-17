@@ -1,5 +1,15 @@
 # Documentation
 
+## Approved product baseline and current development
+
+- [Product Reset / Architecture Review](../TECHCHANCELLOR_PRODUCT_RESET_AND_V1_ARCHITECTURE_REVIEW.md): diagnosis of the existing system and the shift to personal capability evolution.
+- [V1 Product Architecture](design/TECHCHANCELLOR_V1_PRODUCT_ARCHITECTURE.md): approved objects, lifecycle, automation boundaries, value criteria and migration roadmap. Original design-time metadata is preserved.
+- [Current development state](../README.md#current-development-state): development beyond v0.2.0; Host Bridge ready, **V1 Stage 1 = PENDING_REAL_EXTERNAL_USE**. No V1 release or unattended-operation guarantee.
+- [Host consumption bridge](CAPABILITY_ROUTING.md): explicit task entry, existing deliveries, native/method routes, downstream consumption and replay. A real external-delivery task is still required for Stage 1 acceptance.
+- [Codex host integration template](../integrations/codex/personal-tech-intelligence/SKILL.md): optional local integration; adapt the local project path before use.
+
+## Running and operating the existing system
+
 - [Capability flow and test diet](CAPABILITY_FLOW.md): concrete pending plans,
   conditional watches, one-use method adoption and Markdown code extraction.
 
@@ -14,4 +24,7 @@
 - [Git Policy](PERSONAL_CODEX_GIT_POLICY_OVERRIDE.md)
 - [Future Usage Evidence Design](design/CAPABILITY_USAGE_EVENT_FUTURE.md)
 
-Personal development reports, installation receipts and architecture outputs remain local. Historical public releases remain accessible through their tags; release cleanup does not rewrite them.
+The two approved product design baselines above are public. Personal development
+reports, machine-specific state snapshots, installation receipts and generated
+architecture outputs remain local. Historical public releases remain accessible
+through their tags; development does not rewrite them.

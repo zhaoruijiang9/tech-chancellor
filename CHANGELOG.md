@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased development beyond v0.2.0
+
+- Approved the Product Reset and V1 architecture baseline: local-first personal capability evolution, with proactive discovery and task consumption in parallel.
+- Added bounded discovery recall and frontier sampling, scoped low-risk acquisition, and reusable trial preparation for supported paths.
+- Added scoped computational, speech and public-research delivery paths; actual installed/AVAILABLE state remains local and is not seeded into new installations.
+- Connected the explicit Codex/local Host Consumption Bridge to existing routing, executors and downstream-use evidence, including native processing and adopted methods.
+- **V1 Stage 1 remains PENDING_REAL_EXTERNAL_USE.** Bridge readiness and autonomous-growth implementation do not establish complete V1, stable unattended operation or widespread beneficial use.
+
+This section describes development commits, not a new release or tag. The approved
+[V1 design](docs/design/TECHCHANCELLOR_V1_PRODUCT_ARCHITECTURE.md) defines the remaining roadmap.
+
 ## v0.2.0
 
 - Human Control Center: local desktop/browser views, capability details, meaningful review states and bounded human decisions.

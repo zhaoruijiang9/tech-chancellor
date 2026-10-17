@@ -1,35 +1,54 @@
 # 技术丞相 · TechChancellor
 
-**发现能让 AI 和工作流变得更好的技术，与已有能力比较，试用、采用并持续维护真正有价值的能力。**
+**一个 local-first 的个人技术能力进化系统。**
 
-技术丞相是本地能力控制中心，不只是 GitHub 收藏夹，也不是自动安装器。它分别记录“已经评审”“现在可用”“确实用过”，让能力积累有证据、可追踪。
+技术丞相持续把外部技术变化转化为可调用的新能力与更好的工作方式，
+再通过真实任务结果更新个人能力组合。它希望减少寻找、准备和维护有用技术的人工工作，
+也发现用户尚未意识到的新可能。
 
-[English](README.md) · [使用文档](docs/USAGE.md) · [v0.2.0 发布说明](docs/releases/v0.2.0.md)
+[English](README.md) · [使用文档](docs/USAGE.md) · [V1 产品设计](docs/design/TECHCHANCELLOR_V1_PRODUCT_ARCHITECTURE.md)
+
+## 当前开发状态
+
+当前开发分支包含大量 **v0.2.0 发布之后的开发提交**。
+已有 release 和 tag 保持不动；当前没有发布 V1。
+
+- 已实现：有界发现和评审、受支持的低风险准备与试用、有限范围激活、能力与使用证据，以及建议式续新。
+- **Host Bridge 已就绪**：Codex／本地工作流可通过显式入口，选择原生处理、已有 delivery、
+  已采用方法或组合，并关联真实下游交付与使用结果。见[宿主消费契约](docs/CAPABILITY_ROUTING.md)。
+- **V1 Stage 1 = PENDING_REAL_EXTERNAL_USE**：原生任务交付与桥接契约已经验证，
+  仍需一个自然适合现有 external delivery 的真实任务完成消费。
+  执行成功不等于消费，消费不等于有帮助，有帮助也不等于 preferred。
+- Autonomous growth 已在受支持路径实现；尚不能据此声称稳定无人值守、广泛自动获取，
+  或所有 AVAILABLE 能力都在高频、有效地使用。
+
+当前批准的设计基线是 [Product Reset / Architecture Review](TECHCHANCELLOR_PRODUCT_RESET_AND_V1_ARCHITECTURE_REVIEW.md)
+和 [TechChancellor V1 Product Architecture](docs/design/TECHCHANCELLOR_V1_PRODUCT_ARCHITECTURE.md)。
+两份文档保留当时的设计状态与代码定位，用于解释设计方向和验收条件，不代表 V1 已经完成。
 
 ![技术丞相控制中心：独立空白安装](docs/images/control-center.jpg)
 
 ## 核心闭环
 
-**发现 → 理解 → 验证 → 激活 → 复用 → 持续刷新**
+**观察变化 → 理解 → 比较 → 获取与验证 → 激活 → 使用 → 续新**
 
-Radar 主动发现外部技术机会；Gap-directed discovery 则响应有证据的需求。
-发现、试用建议或采用有价值的能力不以 confirmed Gap 为前提。
-Chancellor 比较当前个人能力、实现、方法与工作流，判断增量、成本和实际权限风险。
-两条 acquisition 路径在价值判断、评审、受控试用和激活处复用现有组件。
-受支持的实现经验证后成为 AVAILABLE；正式消费者的真实使用证据使它成为 USED。
+主动演进与真实任务消费并行：一条发现新能力和新版本，一条让已有路线参与用户工作。
+当前 Gap、任务和 GitHub 热度都不是探索的前置条件。
+现有来源覆盖仓库信号，以及有界的技能、研究、方法和官方发布观察；具体覆盖取决于已配置适配器。
 
-[主动技术情报](docs/PROACTIVE_INTELLIGENCE.md)记录“新在哪里、能改善什么、相对我已有能力的增量、社区证据、成本和试用方案”。
-首页最多显示三项经过比较的机会，与已经拥有的能力分开。
-现有 Radar 提供 GitHub 信号，也可以接收有出处的研究、模型和方法观察；无需伪造仓库或 Gap。
-机会记录不会自动授予执行权限或产生采用证据。
+[主动技术情报](docs/PROACTIVE_INTELLIGENCE.md)比较新变化能提供什么、已有路线、成本与真实权限。
+新增一种有用工作方式，可以通过一次有代表性的有界试验有限保留；替代已有路线则需要范围明确的改善证据。
+AVAILABLE 表示可用范围，不直接证明日常收益。
 
-经过明确评审的机会可以不经 Gap，复用现有受控试用底座。
-[能力续新](docs/CAPABILITY_RENEWAL.md)比较当前方案与挑战者，包含已有功能的改进、替代和方法变化。
-替换与停用仍是有证据的建议；自动升级和自动卸载保持关闭。
+真实任务进入时，宿主提供目标、选定输入和当前授权。
+适合已有 delivery 时复用受控执行器；原生处理更合适时保留原生路线。
+结果实际进入后续交付，才形成消费记录。
+[能力续新](docs/CAPABILITY_RENEWAL.md)继续比较当前实现与挑战者；自动替换和淘汰仍未开放。
 
-[自主情报循环](docs/AUTONOMOUS_INTELLIGENCE.md)已将增量 Radar、到期 challenger 检索和正式机会评审接入现有后台任务。
-低增量结果安静保留；自动评审不会直接运行候选或改变已拥有的能力。
-现在也会读取一类[官方模型／平台发布信号](docs/FRONTIER_SIGNALS.md)，无需 GitHub 仓库即可进入原生能力续新比较。
+[后台循环](docs/AUTONOMOUS_INTELLIGENCE.md)复用现有发现、评审和受支持的获取路径，
+在有界范围内工作，低价值观察可以安静结束。
+[V1 路线图](docs/design/TECHCHANCELLOR_V1_PRODUCT_ARCHITECTURE.md#j-实施阶段迁移优先级与停止条件)
+不会让首次真实消费验收阻塞正常主动发现。
 
 **来源不等于实现，实现不等于能力。** 一个仓库可以提供多项能力，多种实现也可以提供相同能力。收藏项目不是“拥有能力”的证明。
 
@@ -78,7 +97,7 @@ python -m venv .venv
 ## 可选配置
 
 - 安全执行：可选 Docker Desktop / WSL2 Linux 底座，仅支持经评审的离线、有界任务。新安装默认未配置，必须完成本机真实隔离验证；基础产品不要求安装 Docker。详见[边界和限制](docs/SECURE_EXECUTION.md)。
-- Codex CLI：正式 Stage B 和上游语义复审需要它；基础页面不需要。模型优先级为环境变量 → 本地忽略配置 → CLI 默认，不绑定作者的模型名。
+- Codex CLI：正式 Stage B 和上游语义复审需要它；基础页面不需要。模型优先级为环境变量 → 本地忽略配置 → CLI 默认，不绑定作者的模型名。可选[宿主技能模板](integrations/codex/personal-tech-intelligence/SKILL.md)使用前需调整本地 PTI 路径；初始化不会全局安装技能。
 - GitHub 认证：可用进程环境变量提高公开 API 额度，不要把 token 写入仓库。
 - Windows 计划任务：明确、可撤销的可选部署，初始化不会创建。
 - Obsidian：可选 Markdown 阅读器，控制中心自身也能阅读文档。

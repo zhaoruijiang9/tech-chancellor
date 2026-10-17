@@ -4,7 +4,7 @@
 设计日期：2026-10-17，Asia/Shanghai（承接2026-10-16完成的产品审查）  
 设计基线：`28842793194e2c4bc8a8e71d429f5e334e8a040a`，master。
 
-本设计承接 [Product Reset / Architecture Review](D:/personal-tech-intelligence/TECHCHANCELLOR_PRODUCT_RESET_AND_V1_ARCHITECTURE_REVIEW.md)。前一份报告回答“发生了什么、哪里有问题”；本文决定“V1 应如何工作、先做什么、哪些复杂度退出”。不重复审计所有历史，也不将设计建议冒充已实现行为。
+本设计承接 [Product Reset / Architecture Review](../../TECHCHANCELLOR_PRODUCT_RESET_AND_V1_ARCHITECTURE_REVIEW.md)。前一份报告回答“发生了什么、哪里有问题”；本文决定“V1 应如何工作、先做什么、哪些复杂度退出”。不重复审计所有历史，也不将设计建议冒充已实现行为。
 
 本轮只读核对代码与 profile：**14 项用户能力 + 3 项基础设施、4 项历史 USED、2 项采用方法**；38 张非 SQLite 内部表，51 个测试文件、458 个测试方法。数量只是迁移基线。没有运行测试、候选搜索、trial 或后台任务；没有修改代码、数据库、调度器、secret 或版本标签。原审查报告保持不变。
 
@@ -511,13 +511,13 @@ V1不建novelty模型、analytics warehouse或通用social crawler。先用可�
 
 | 决定 | 当前事实依据 | 本设计取舍 |
 |---|---|---|
-| Capability/Delivery为主，repo为来源 | [storage.py:135](D:/personal-tech-intelligence/src/pti/storage.py:135)、[worker:698](D:/personal-tech-intelligence/src/pti/activation_worker.py:698)仍repo-keyed；概念层已有多对多 | 迁身份，不重写executor |
-| 三意图与正交生命周期 | [trial_semantics.py:181](D:/personal-tech-intelligence/src/pti/trial_semantics.py:181)、[opportunity_review.py:44](D:/personal-tech-intelligence/src/pti/opportunity_review.py:44)已有ADDITIVE修正，IMPROVEMENT未独立 | 保留修正，分离功能与默认切换 |
-| 主动探索独立于任务 | [discovery配置](D:/personal-tech-intelligence/config/discovery.json)、[sampling](D:/personal-tech-intelligence/src/pti/review_queue.py:95)已有frontier与新实体机会；非repo路径仍窄 | 保留有效发现修复，补变化/方法语义而非榜单扩张 |
-| 成功获取知识要复用 | [增长报告](D:/personal-tech-intelligence/docs/AUTONOMOUS_CAPABILITY_GROWTH_V1_20261016.md)承认manual依赖/制品组装，自动准备仍有小闭包限制 | delivery描述沉淀；不建立通用installer |
-| 消费不能等于全文复制 | [routing:189](D:/personal-tech-intelligence/src/pti/capability_routing.py:189)当前限定本项目交付文本包含输出 | 宿主任务/制品关系证据，保留trial≠use |
-| 真实权限为唯一执行权威 | [risk_policy.py](D:/personal-tech-intelligence/src/pti/risk_policy.py)、[activation_policy.py](D:/personal-tech-intelligence/src/pti/activation_policy.py)双层含义与检查叠加 | 合并重复判断，保留实际边界 |
-| renewal必须能改变路线 | [capability_renewal.py](D:/personal-tech-intelligence/src/pti/capability_renewal.py)当前advisory；无自动升级/退休 | 按情境并存/切换与rollback，分期开放 |
+| Capability/Delivery为主，repo为来源 | [storage.py:135](https://github.com/zhaoruijiang9/tech-chancellor/blob/28842793194e2c4bc8a8e71d429f5e334e8a040a/src/pti/storage.py#L135)、[worker:698](https://github.com/zhaoruijiang9/tech-chancellor/blob/28842793194e2c4bc8a8e71d429f5e334e8a040a/src/pti/activation_worker.py#L698)仍repo-keyed；概念层已有多对多 | 迁身份，不重写executor |
+| 三意图与正交生命周期 | [trial_semantics.py:181](https://github.com/zhaoruijiang9/tech-chancellor/blob/28842793194e2c4bc8a8e71d429f5e334e8a040a/src/pti/trial_semantics.py#L181)、[opportunity_review.py:44](https://github.com/zhaoruijiang9/tech-chancellor/blob/28842793194e2c4bc8a8e71d429f5e334e8a040a/src/pti/opportunity_review.py#L44)已有ADDITIVE修正，IMPROVEMENT未独立 | 保留修正，分离功能与默认切换 |
+| 主动探索独立于任务 | [discovery配置](https://github.com/zhaoruijiang9/tech-chancellor/blob/28842793194e2c4bc8a8e71d429f5e334e8a040a/config/discovery.json)、[sampling](https://github.com/zhaoruijiang9/tech-chancellor/blob/28842793194e2c4bc8a8e71d429f5e334e8a040a/src/pti/review_queue.py#L95)已有frontier与新实体机会；非repo路径仍窄 | 保留有效发现修复，补变化/方法语义而非榜单扩张 |
+| 成功获取知识要复用 | [增长报告](https://github.com/zhaoruijiang9/tech-chancellor/blob/28842793194e2c4bc8a8e71d429f5e334e8a040a/docs/AUTONOMOUS_CAPABILITY_GROWTH_V1_20261016.md)承认manual依赖/制品组装，自动准备仍有小闭包限制 | delivery描述沉淀；不建立通用installer |
+| 消费不能等于全文复制 | [routing:189](https://github.com/zhaoruijiang9/tech-chancellor/blob/28842793194e2c4bc8a8e71d429f5e334e8a040a/src/pti/capability_routing.py#L189)当前限定本项目交付文本包含输出 | 宿主任务/制品关系证据，保留trial≠use |
+| 真实权限为唯一执行权威 | [risk_policy.py](https://github.com/zhaoruijiang9/tech-chancellor/blob/28842793194e2c4bc8a8e71d429f5e334e8a040a/src/pti/risk_policy.py)、[activation_policy.py](https://github.com/zhaoruijiang9/tech-chancellor/blob/28842793194e2c4bc8a8e71d429f5e334e8a040a/src/pti/activation_policy.py)双层含义与检查叠加 | 合并重复判断，保留实际边界 |
+| renewal必须能改变路线 | [capability_renewal.py](https://github.com/zhaoruijiang9/tech-chancellor/blob/28842793194e2c4bc8a8e71d429f5e334e8a040a/src/pti/capability_renewal.py)当前advisory；无自动升级/退休 | 按情境并存/切换与rollback，分期开放 |
 | 不按数量证明价值 | 前次审查的14+3/4/2、DSH correction、真实自然失败、51文件测试审查 | 原始证据保持，指标转向任务效果与人工成本 |
 
 ## 本轮交付边界
