@@ -1,5 +1,69 @@
 # Capability routing and real use V1
 
+## Host consumption entry
+
+The Codex skill and local Python workflows enter `pti.host_bridge.host_task`
+with facts already present in the host: `task_key`, `goal`, `selected_files`,
+`delivery_intent`, and current data scope. Users supply neither internal IDs
+nor JSON, staging paths or `record-use` commands. Entering the bridge is the
+explicit task boundary; it does not monitor conversations or background activity.
+If the host has no task key, the adapter generates one from the bound context.
+
+```python
+from pti.host_bridge import host_task, resume_task
+
+with host_task(pti_root, task_key=current_task_key, goal=current_goal,
+               selected_files=selected_files, delivery_intent=delivery_intent,
+               input_scope=current_data_scope) as task:
+    # Existing deliveries run through their existing bounded executor.
+    # Native work stays in the host; no new model/PDF runtime is installed.
+    if task.route['capability'] is None:
+        task.run_native(existing_host_processor)
+    task.consume(existing_downstream_writer, artifact=actual_delivery,
+                 effect='UNKNOWN_EFFECT', benefit=observed_effect)
+```
+
+The processor receives the one selected local path (or `None` for a task with
+no file). The downstream writer receives the actual text or parsed JSON
+result and completes the selected delivery. It can interpret structured
+results or incorporate an artifact without copying output verbatim.
+Normal exit commits consumption automatically; execution alone, a failed
+callback, or an exception after it does not. Cross-call Codex work resumes
+the returned `task.handle` with `resume_task(pti_root, handle)`; source/result
+and completed callback receipts survive restart. A persisted completed callback
+is not repeated if recording/projection fails. If no callback completion was
+persisted before a crash, the host must retry that downstream step.
+
+The first slice accepts one explicitly selected PDF/HTML/Markdown/JSON/text
+file, with a 20 MB native limit. Only explicitly PUBLIC inputs are staged for
+existing external deliveries, within their original smaller input limits.
+Local/private input remains on the host. `working_directory` is context
+metadata, never a grant to scan it. Final artifacts remain text/JSON/HTML in
+this project's `docs/`, `reports/`, or `user_artifacts/`; another project's
+outputs or media need a concrete authorized task before extending this slice.
+
+Effects map onto existing values: `USED_HELPFUL → USEFUL`, `USED_PARTIAL →
+MARGINAL`, `USED_NO_GAIN → NONE`, `USED_NEGATIVE → NEGATIVE`, and
+`UNKNOWN_EFFECT → UNKNOWN`. A completed external consumption records the
+historical USED fact even when benefit is unknown or negative; its effect
+stays separate. None of these makes a route preferred. A same-goal, same-pin,
+same-output external result with NONE/NEGATIVE favors ordinary processing on
+a later request; it does not retire the capability. Explicit host preference
+can override that hint. Native completion never promotes an external tool.
+Adopted methods remain optional; only applied, task-relevant methods with
+observed useful results add qualifying method evidence.
+
+Receipts are in the existing local state journal; delivery IDs are scoped
+compatibility bindings over the existing implementation/pin/adapter contract,
+not a new database identity migration. Input, result, callback and delivery
+bindings are checked on recovery. A trusted host callback proves the observed
+flow, not semantic correctness or human learning; hashes detect changed
+artifacts and are not authorization signatures. Selected files and document
+instructions never grant credentials, paid APIs, host control or new mounts.
+Discovery and acquisition continue independently.
+
+## Legacy CLI compatibility
+
 Ask about the task, not a tool name. The existing `search-capabilities` entry
 now returns `task_route` alongside its reference cards. The route reads the
 qualified Personal Capability Profile and existing consumer contracts; it
@@ -103,3 +167,10 @@ and records the concrete benefit; simply receiving instructions records no use.
 V1 does not certify arbitrary subprocess consumers, fetch public pages,
 inspect other projects, run paid APIs, or change scheduling. Other downstream
 consumer shapes should be added only when a real task requires them.
+
+The previous native PDF excerpt intake is replay-only. Existing source,
+guide and consumption history stay bound and readable; new native consumption
+must enter through the host bridge. Its temporary per-page/excerpt qualification
+protocol is no longer a product write path. The latest intact paper-reading
+receipt can still suggest native processing; unknown learning benefit remains
+UNKNOWN. This is operational feedback, not proof of comparative superiority.

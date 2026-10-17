@@ -9,6 +9,44 @@ from pti.capability_routing import route_task, execute_task, record_consumption
 import test_activation_worker as legacy
 
 
+class NativeHistoryCompatibilityTests(unittest.TestCase):
+    def test_previous_native_receipt_remains_replayable_and_binding_checked(self):
+        from pti.capability_routing import _digest, _text_digest, _native_feedback
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            paper=root/'selected.pdf';paper.write_bytes(b'%PDF-1.7 selected')
+            task={'task_id':'historical-reading','task_class':'paper_reading','purpose':'PROJECT_WORK',
+                  'problem':'Read the selected paper','desired_output':'GUIDED_PAPER_READING',
+                  'native_input':str(paper),'input_authorization':'USER_SELECTED_LOCAL_READ_ONLY',
+                  'model_native_sufficient':True}
+            execution=execute_task(root,task)
+            source=root/'state/capability-use/previous-source.json'
+            source.write_text(json.dumps({'source_sha256':execution['input']['sha256'],'pages':[]}))
+            artifact=root/'user_artifacts/previous-guide.md';artifact.parent.mkdir()
+            artifact.write_text('Previously delivered interpretation')
+            evidence=root/'state/capability-use/previous-consumption.json'
+            value={'execution_receipt':execution['execution_receipt'],'native_result':str(source.relative_to(root)),
+                   'artifact':str(artifact.relative_to(root)),'outcome':'UNKNOWN','benefit':'Previously consumed'}
+            evidence.write_text(json.dumps(value))
+            with self.assertRaisesRegex(ValueError,'REQUIRES_HOST_BRIDGE'):record_consumption(root,evidence)
+            body={'delivery':'HOST_LOCAL_PDF_READING','task_class':'paper_reading','task_run_id':execution['task_run_id'],
+                  'input':execution['input'],'native_result':value['native_result'],'native_result_sha256':_text_digest(source),
+                  'downstream':{'artifact':value['artifact'],'sha256':hashlib.sha256(artifact.read_bytes()).hexdigest()},
+                  'outcome':'UNKNOWN','benefit':value['benefit'],'consumed_fragments':[],
+                  'basis':'Host-observed source-to-delivery consumption; not proof of user learning or comparative gain.'}
+            body['evidence_digest']=_digest(body)
+            receipt=root/'state/capability-use'/('native-'+execution['task_run_id']+'.consumed.json')
+            receipt.write_text(json.dumps(body,ensure_ascii=False,indent=2),encoding='utf-8')
+            before=(receipt.read_bytes(),receipt.stat().st_mtime_ns)
+            self.assertTrue(record_consumption(root,evidence)['replayed'])
+            self.assertEqual(before,(receipt.read_bytes(),receipt.stat().st_mtime_ns))
+            self.assertIsNotNone(_native_feedback(root))
+            artifact.write_text('Modified history')
+            with self.assertRaises(ValueError):record_consumption(root,evidence)
+            self.assertIsNone(_native_feedback(root))
+            self.assertFalse((root/'state/intelligence.db').exists())
+
+
 class CapabilityRoutingTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
