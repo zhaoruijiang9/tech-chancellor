@@ -44,11 +44,12 @@ class ReleaseSafetyTests(unittest.TestCase):
             def commit(message):
                 audit.git(root, "add", ".")
                 audit.git(root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-                          "-c", "commit.gpgSign=false", "commit", "-q", "-m", message)
+                          "-c", "core.hooksPath=.git/empty-hooks", "-c", "commit.gpgSign=false",
+                          "commit", "-q", "-m", message)
             audit.git(root, "init", "-q")
             (root / "base").write_bytes(b"base")
             commit("base")
-            audit.git(root, "tag", "v0.1.0")
+            audit.git(root, "-c", "tag.gpgSign=false", "tag", "v0.1.0")
             (root / "binary").write_bytes(b"\0\n" * 64000)
             (root / "empty").write_bytes(b"")
             token = "ghp_" + "Z" * 36

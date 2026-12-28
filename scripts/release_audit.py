@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import re
 import subprocess
 from collections import Counter
@@ -69,7 +70,9 @@ def config_leaks(path, text):
 
 
 def git(root, *args):
-    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True,
+    # On Windows a restored empty environment value may be missing from
+    # the native environment block. Pass Git all indexed config pairs.
+    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, env=dict(os.environ),
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
 
 
@@ -94,7 +97,7 @@ def audit(root, history_base="v0.1.0", revision=None):
     # Stream one object at a time in a single process, including non-blob
     # records in rev-list. Process startup dominates the audit on Windows.
     command = ["git", "-C", str(root), "cat-file", "--batch"]
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=dict(os.environ),
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
         try:
             result = _scan(Path(root), history_base, revision, process)
