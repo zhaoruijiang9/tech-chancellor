@@ -48,7 +48,7 @@ Model precedence:
 
 Copy `config/stage_b.example.json` to `config/stage_b.local.json` and set `model` only if an override is necessary. Missing CLI is reported as `CODEX_NOT_CONFIGURED`. Authentication, model and service failures preserve the pending packet and expose the actual error; no fallback fabricates a final decision.
 
-GitHub CLI is not required for public reads. `GH_TOKEN` or `GITHUB_TOKEN` may be supplied through the environment. Health distinguishes anonymous reads and configured authentication without disclosing credentials.
+Scheduled public reads can opt into GitHub CLI credentials with `PTI_USE_GH_AUTH=1`. Without that opt-in the wrappers do not request a token from `gh`. Explicit environment tokens take precedence. `GH_TOKEN` or `GITHUB_TOKEN` may be supplied through the environment. Health distinguishes anonymous reads and configured authentication without disclosing credentials.
 
 ## Local State
 
@@ -58,13 +58,15 @@ Readiness is read from the current SQLite `activation_readiness` state. `python 
 
 ## Scheduling
 
-Windows Scheduler is optional. The scheduled scripts do not register tasks themselves. To opt in, create a Windows Task Scheduler task explicitly and set its working directory to your checkout. For a windowless action use `%SystemRoot%\System32\wscript.exe` with arguments `//B //NoLogo "<checkout>\scripts\run_hidden.vbs" run_scheduled_scan.ps1` (or `run_scheduled_chancellor.ps1`, `run_scheduled_activation.ps1`, `run_scheduled_upstream.ps1`). This tracked launcher derives the checkout root, permits only those four entrypoints and preserves their exit codes. The wrappers use local `.venv\Scripts\pythonw.exe` or `pythonw` from PATH, with redirected logs and hidden child processes. Choose your own schedule and account. Disable or delete that task to revoke scheduling.
+Windows Scheduler is optional. The scheduled scripts do not register tasks themselves. To opt in, create a Windows Task Scheduler task explicitly and set its working directory to your checkout. For a windowless action use `%SystemRoot%\System32\wscript.exe` with arguments `//B //NoLogo "<checkout>\scripts\run_hidden.vbs" run_scheduled_scan.ps1` (or `run_scheduled_chancellor.ps1`, `run_scheduled_activation.ps1`, `run_scheduled_upstream.ps1`). This tracked launcher derives the checkout root, permits only those four entrypoints and preserves their exit codes. The wrappers prefer the windowless base Python recorded by the checkout's virtual environment, with its site-packages and source paths, and otherwise use the local `.venv\Scripts\pythonw.exe` or `pythonw` from PATH. They redirect UTF-8 logs and keep child processes hidden. Choose your own schedule and account. Disable or delete that task to revoke scheduling.
 
 Keep exported task definitions as local configuration outside Git. The versioned launcher/wrappers plus those definitions and the configured Python runtime reproduce the installed action; no author machine path or schedule is a product default. Neither restoring a definition nor checking health runs a task.
 
+To check only the launcher, run `cscript.exe //NoLogo scripts/run_hidden.vbs run_scheduled_chancellor.ps1 --probe` (also accepts the other three named wrappers). This uses the same hidden child-process path to execute `run.py --version`; it does not run discovery, semantic review, activation or any candidate code. It writes a receipt to `state/scheduler-probe.log`. Startup errors are logged separately in `state/scheduler-startup.error.log`. A successful probe is not a successful scheduled cycle or natural validation.
+
 Review script side effects first: a scheduled scan may trigger the separately installed Chancellor task, and Chancellor may invoke the bounded activation worker. Do not create tasks on first install merely to make health appear green. Missing tasks are `NOT_INSTALLED`, not a base-product failure.
 
-Chancellor also picks up already-admitted local backlog through the existing packet builder. `run_scheduled_chancellor.ps1 -Limit 1` bounds a manual recovery to one packet; the scheduled default remains three. No-work, concurrent-runner and completed human/terminal business outcomes exit successfully. Review, output-contract, persistence and projection failures return nonzero, including partial failures.
+Chancellor also picks up already-admitted local backlog through the existing packet builder. `run_scheduled_chancellor.ps1 -Limit 1` bounds a manual recovery to one packet; the scheduled default follows the configured review budget. No-work, concurrent-runner and completed human/terminal business outcomes exit successfully. Review, output-contract, persistence and projection failures return nonzero, including partial failures.
 
 Review retries are persisted in `stage_b_packet_state`: at most three attempts per packet, with 60/120-second backoff before another attempt. Exhausted packets and evidence are retained for diagnosis, not deleted or silently completed. A replay reuses the authoritative decision for the same packet and scan, then reconciles projections without adding a second decision. Runner summaries are written to ignored `state/background-runner.jsonl`.
 
@@ -144,10 +146,10 @@ For a known historical handoff problem, first run `python run.py repair-stranded
 deliberately unsupported in this version. Health also reports bounded runtime
 probes for Codex egress and the Docker daemon, plus the last runner heartbeat.
 
-`scripts/backup_state.ps1 -Destination D:\pti-backup` copies `state/`, local
-config, installed capabilities, user artifacts and local reports to a directory
+`scripts/backup_state.ps1 -Destination D:\pti-backup` copies `state/`, `chancellor_pending/`, local
+config, installed capabilities, user artifacts and local reports to a new directory
 outside the checkout, exports both scheduled-task definitions, and writes the
-source commit plus the database SHA256 to `MANIFEST.txt`. It never deletes the
+source commit plus the copied database SHA256 to `MANIFEST.txt`. Stop writers first for a consistent snapshot. It never deletes the
 source or an existing backup.
 
 ## Evidence-backed capability gaps
@@ -190,3 +192,42 @@ git diff --check
 ```
 
 Node is optional for JS syntax checks, not the Python dashboard runtime. Publication audit checks the indexed or specified committed tree and all blobs introduced since v0.1.0; findings contain locations, never secret values.
+
+## Local capability maintenance
+
+These optional observers are off on a fresh checkout. On Windows, copy
+[the example](../config/local_inventory.example.json) to
+`config/local_inventory.json` and set `enabled` to the JSON boolean `true`.
+Keep that file private. It is ignored by Git and rejected by the publication
+audit. Set `enabled` to `false` to stop both observers.
+
+```powershell
+python run.py local-inventory
+python run.py official-release-watch
+python run.py personal-profile
+```
+
+The first command queries the native Windows npm Codex CLI with `initialize`
+and `skills/list` for the HOME scope. It compares registered skills with local
+entries, aliases and plugin caches. It does not run skill scripts, install
+packages, enable plugins or change the registry. A listed skill can still fail
+at runtime. Host-managed entries missing from the HOME listing are counted
+separately. A partial observation leaves the last complete baseline intact.
+`protected_skills` and `retired_intentionally` are optional lists of names.
+Each `official_pins` entry maps a skill to a pinned GitHub tree `url` and
+a `files` map of relative filenames to Git blob IDs. Pins are compared locally.
+
+The second command makes one anonymous request to the npm registry, bounded
+to 128 KiB, and compares the published stable version with the last local
+observation. Set `release_notes` to `true` to also request the corresponding
+`openai/codex` GitHub release by its exact stable tag (512 KiB limit).
+The reader rejects redirects, draft releases and mismatched tags. Release
+notes are untrusted publisher claims. A notes failure is recorded separately
+and leaves the version comparison available. No binaries are downloaded.
+
+Manual observer commands refresh immediately. The existing `autonomous-cycle`
+checks once per local calendar day before discovery. No new task is installed.
+Inspect `state/local-inventory/maintenance.md` and `latest.json`, or
+`official-release-latest.json` for release highlights. The system view and
+`personal-profile` expose summaries. Observations never count as adoption,
+end-to-end use or a measured benefit.

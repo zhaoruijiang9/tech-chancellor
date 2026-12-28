@@ -62,6 +62,13 @@ keeps discovery independent of the first real-use validation.
 
 A **source** is where evidence comes from; an **implementation** is one way to deliver it; a **capability** is what you can do. One repository may provide several capabilities, and several repositories may implement the same capability. A bookmark is not proof of ownership or usefulness.
 
+## Maintenance
+
+The System view shows scheduler results, review backlog and runtime health.
+[Local inventory and Codex release checks](docs/USAGE.md#local-capability-maintenance)
+are opt-in. [Host review](docs/REVIEW_HANDOFF.md) imports available decisions
+first and leaves unanswered requests in the queue.
+
 ## Quick Start (Windows)
 
 Requires Python 3.11+ and Git. Python runtime dependencies are standard-library only. Codex CLI, authenticated GitHub reads, and scheduled tasks are optional.

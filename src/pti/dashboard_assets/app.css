@@ -301,7 +301,11 @@ html[data-theme=dark] .surface, html[data-theme=dark] .detail-hero, html[data-th
 .activity-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 7px; }
 .activity-meta time { color: var(--muted); font-size: 10px; }
 .machine { font: 10px Consolas, monospace; }
-.system-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(250px, .6fr); gap: 18px; }
+.system-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(340px, 1fr); align-items: start; gap: 18px; }
+.system-side { min-width: 0; }
+.system-side .issue-row details[open] { grid-column: 2 / -1; overflow-wrap: anywhere; }
+.system-side .issue-row p, .runtime-panel .runtime-row p { font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.system-side .issue-row strong, .runtime-panel .runtime-row strong { font-size: 13px; }
 .runtime-panel, .issue-panel { padding: 22px; }
 .runtime-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 11px; padding: 14px 0; border-top: 1px solid var(--line); }
 .runtime-row:first-of-type { border-top: 0; }
@@ -310,7 +314,7 @@ html[data-theme=dark] .surface, html[data-theme=dark] .detail-hero, html[data-th
 .runtime-row p { margin: 3px 0 0; color: var(--muted); font-size: 10px; }
 .runtime-result { color: var(--muted); font-size: 10px; }
 .system-summary { display: grid; grid-template-rows: repeat(3, 1fr); border: 1px solid rgba(255, 255, 255, .58); background: var(--paper); box-shadow: var(--shadow); overflow: hidden; }
-.system-summary div { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 15px 18px; border-top: 1px solid var(--line); }
+.system-summary div { display: grid; row-gap: 4px; grid-template-columns: 1fr auto; align-items: center; padding: 15px 18px; border-top: 1px solid var(--line); }
 .system-summary div:first-child { border-top: 0; }
 .system-summary span, .system-summary small { color: var(--muted); font-size: 10px; }
 .system-summary strong { grid-row: 1 / 3; grid-column: 2; font: 550 25px Georgia, serif; }
@@ -388,6 +392,10 @@ body[data-current-view="home"] .capability-gallery { animation: stage-intro .32s
   .system-summary div:first-child { border-left: 0; }
 }
 @media (max-width: 640px) {
+  .runtime-panel .runtime-row { grid-template-columns: 32px minmax(0, 1fr); gap: 7px 10px; }
+  .runtime-panel .runtime-row > :nth-child(3) { grid-column: 2; justify-self: start; }
+  .system-side .issue-row details { grid-column: 2 / -1; }
+  .system-side .issue-row { grid-template-columns: 25px minmax(0, 1fr); gap: 7px 10px; }
   .app-chrome { padding: 9px 12px; }
   .brand small, .rail-health, .theme-control { display: none; }
   .nav { width: 100%; min-width: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; overflow: hidden; }

@@ -358,7 +358,15 @@ def health_report(root: str | Path) -> dict:
             status = "DEGRADED"
     codex = os.environ.get("PTI_CODEX_EXE") or shutil.which("codex")
     codex_available = bool(codex and (Path(codex).is_file() or shutil.which(codex)))
-    automatable_pending = sum(item['classification'] in {'VALID_WAITING', 'RETRYABLE_FAILURE'} for item in queue_inventory)
+    from .host_review import review_mode
+    from .local_inventory import manifest_summary
+    from .official_release_watch import release_summary
+    reviewer = review_mode(root)
+    host_waiting = sum(bool(item.get('awaiting_host')) for item in queue_inventory) if reviewer == 'HOST' else 0
+    automatable_pending = sum(item['classification'] in {'VALID_WAITING', 'RETRYABLE_FAILURE'}
+                              for item in queue_inventory) - host_waiting
+    local_observation = manifest_summary(root)
+    local_observation.pop('report', None)
     background_issues = [issue for issue in issues if issue != 'LEGACY_DUPLICATE_HISTORY_PRESERVED']
     autonomous = {'status':'NOT_RUN','last_cycle':None}
     loop_path = state/'autonomous-loop/latest.json'
@@ -377,7 +385,9 @@ def health_report(root: str | Path) -> dict:
                           'renewals_created':loop['renewals_created'],'trials_run':loop['trials_run'],
                           'attention_items':len(loop['attention_items'])}
             frontier=loop.get('frontier_collection',{})
-            autonomous['frontier_source']={k:frontier.get(k) for k in ('status','family','signals_seen','queued','requests')}
+            autonomous['frontier_source']={k:frontier.get(k) for k in ('status','family','signals_seen','queued','requests','failures')}
+            autonomous['collection_failures'] = loop['collection'].get('failures', [])
+            autonomous['trial_status'] = loop.get('automatic_trial', {}).get('status')
             autonomous['capability_growth']=growth_projection(root,loop)
             if loop['loop_status']=='PARTIAL_FAILURE':
                 issues.append('AUTONOMOUS_LOOP_PARTIAL_FAILURE')
@@ -408,7 +418,8 @@ def health_report(root: str | Path) -> dict:
     from .secure_execution import secure_execution_status
     probes["secure_execution"] = secure_execution_status(root)
     return {"status": status, "active_pending": active, "pipeline_stalled": stalled, "locks": locks, "tasks": tasks,
-            'autonomous_intelligence':autonomous,
+            'autonomous_intelligence':autonomous, 'reviewer': reviewer, 'host_waiting': host_waiting,
+            'local_observation': local_observation, 'official_release': release_summary(root),
             'background_processing_health': 'DEGRADED' if background_issues else 'HEALTHY',
             'automatable_pending': automatable_pending, 'automatable_stalled': len(stalled) + len(stale_processing),
             'human_waiting': human_waiting, 'terminal_explained': terminal_explained,
