@@ -179,7 +179,11 @@ def collect(root, db, checkpoint, now, cycle):
         raise ValueError('AUTONOMOUS_CONFIG_LINK_REJECTED')
     config = json.loads(config_path.read_text(encoding='utf-8'))
     exploration = config.get('exploration', {})
-    client = GitHubClient(budget=RequestBudget(max(1,min(int(config.get('request_budget',20)),60))))
+    metadata_limit = acquisition_budget(root)['metadata_requests']
+    # Reserve monitoring capacity without increasing the total acquisition budget.
+    reserve = min(10, metadata_limit // 4)
+    client = GitHubClient(budget=RequestBudget(max(1, min(
+        int(config.get('request_budget', 20)), 60, metadata_limit - reserve))))
     queries = [(g.get('domain','GENERAL'),q,g.get('sort','stars'),g.get('lane','UNSPECIFIED'),g.get('recency','pushed'))
                for g in config.get('query_groups',[]) for q in g.get('queries',[])]
     if not queries:
@@ -227,7 +231,8 @@ def collect(root, db, checkpoint, now, cycle):
         result['capability_invocations'] = getattr(radar,'capability_invocations',[])
         snapshot = personal_snapshot(root)
         result['signals_seen'] += result['exploration'].get('raw_unique_entities',len(radar.decisions))
-        result['failures'] += [{'stage':'RADAR','code':x['code']} for x in radar.failures]
+        result['failures'] += [{'stage':'RADAR','code':x['code'],
+                                **({'source':x['source']} if x.get('source') else {})} for x in radar.failures]
         seen = checkpoint.setdefault('source_fingerprints',{})
         from .review_queue import select_discovery_samples
         ordered = select_discovery_samples([x for x in radar.decisions
@@ -308,7 +313,7 @@ def collect(root, db, checkpoint, now, cycle):
                                           'assessment':result['renewal_search_assessment']}
         store = CapabilityStore(db.path)
         sources = due_sources(store, now)
-        monitor = check_upstream(_BoundedMonitor(store,sources[:2]),GitHubFingerprintProvider(budget=10),now=now)
+        monitor = check_upstream(_BoundedMonitor(store,sources[:2]),GitHubFingerprintProvider(budget=min(10, metadata_limit - client.budget.used)),now=now)
         result['known_source_check'] = monitor
         if monitor['failures']:
             result['failures'].append({'stage':'KEEP_FRESH','code':'SOURCE_MONITOR_PARTIAL'})
@@ -477,6 +482,18 @@ def run_cycle(root, limit=None, now=None, *, collect_new=True):
             raise ValueError('AUTONOMOUS_DATABASE_LINK_REJECTED')
         db.initialize()
         checkpoint = json.loads(checkpoint_path.read_text(encoding='utf-8')) if checkpoint_path.exists() else {}
+        # Local maintenance is inexpensive, independent of network/model availability.
+        # Its result is advisory and cannot activate or retire a capability.
+        from .local_inventory import refresh as refresh_local_inventory
+        try:
+            local_inventory = refresh_local_inventory(root,now) if collect_new else {'status':'FROZEN_FOR_BACKLOG_VALIDATION'}
+        except (OSError,ValueError,KeyError,TypeError) as error:
+            local_inventory = {'status':'OBSERVATION_FAILED','reason':type(error).__name__}
+        from .official_release_watch import refresh as refresh_official_release
+        try:
+            official_release = refresh_official_release(root,now) if collect_new else {'status':'FROZEN_FOR_BACKLOG_VALIDATION'}
+        except (OSError,ValueError,KeyError,TypeError) as error:
+            official_release = {'status':'OBSERVATION_FAILED','reason':type(error).__name__}
         budget=acquisition_budget(root)
         review_cap=min(budget['model_calls'],max(1,int(limit))) if limit is not None else budget['model_calls']
         # Leave room for source selection, contract and independent inspection;
@@ -535,7 +552,7 @@ def run_cycle(root, limit=None, now=None, *, collect_new=True):
         receipt = {'cycle_id':cycle,'started_at':now,'completed_at':utc_now(),'loop_status':loop_status,
                    'growth_policy':'AUTONOMOUS_CAPABILITY_GROWTH_V1',
                    'execution_origin':'DEVELOPMENT' if not collect_new else 'CLI_OR_SCHEDULER_UNVERIFIED',
-                   'collection':collected,'frontier_collection':frontier,'backlog':backlog,'acquisition_budget':budget,'review':reviewed,
+                   'local_inventory':local_inventory,'official_release':official_release,'collection':collected,'frontier_collection':frontier,'backlog':backlog,'acquisition_budget':budget,'review':reviewed,
                    'opportunities_created':sum(x['observation_created'] for x in results),
                    'renewals_created':sum(x['origin']=='RENEWAL' and x['observation_created'] for x in results),
                    'trials_run':automatic_trial['trials_run'],'automatic_trial':automatic_trial,
@@ -546,7 +563,7 @@ def run_cycle(root, limit=None, now=None, *, collect_new=True):
         _save(root,root/'state/autonomous-loop/latest.json',receipt)
         beat(root, 'AUTONOMOUS_DONE', cycle=cycle, loop_status=loop_status)
         return {**reviewed,'status':'CHANCELLOR_NOT_EVALUATED' if loop_status=='PARTIAL_FAILURE' else reviewed['status'],
-                'cycle_id':cycle,'loop_status':loop_status,'collection':collected,
+                'cycle_id':cycle,'loop_status':loop_status,'local_inventory':local_inventory,'official_release':official_release,'collection':collected,
                 'frontier_collection':frontier,'backlog':backlog,'acquisition_budget':budget,
                 'opportunities_created':receipt['opportunities_created'],'renewals_created':receipt['renewals_created'],
                 'trials_run':receipt['trials_run'],'automatic_trial':automatic_trial,

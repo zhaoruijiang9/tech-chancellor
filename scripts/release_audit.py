@@ -16,7 +16,7 @@ SECRET_PATTERNS = {
 }
 LOCAL_CONFIGS = {
     "config/activation_readiness_audit.json", "config/human_capability_usage.json",
-    "config/stage_b.json", "config/local_capability_profile.json",
+    "config/stage_b.json", "config/local_capability_profile.json", "config/local_inventory.json",
 }
 RUNTIME_PREFIXES = ("state/", "quarantine/", "managed_capabilities/", "user_artifacts/",
                     "chancellor_pending/", "inbox/", "library/generated/")

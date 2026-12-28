@@ -37,6 +37,7 @@ managed_capabilities/**
 
 # User choices and generated audits are not product defaults.
 config/*.local.json
+config/local_inventory.json
 config/stage_b.json
 config/local_capability_profile.json
 config/activation_readiness_audit.json

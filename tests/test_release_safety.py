@@ -28,7 +28,7 @@ class ReleaseSafetyTests(unittest.TestCase):
         self.assertEqual(audit.config_leaks("config/policy.json", '{"automatic_actions_allowed":["STATIC_ANALYSIS_ONLY"]}'), [])
 
     def test_runtime_location_classification_covers_arbitrary_installations(self):
-        for path in ("managed_capabilities/new-tool/active.json", "state/usage.db", "user_artifacts/new/receipt.json", "config/anything.local.json"):
+        for path in ("managed_capabilities/new-tool/active.json", "state/usage.db", "user_artifacts/new/receipt.json", "config/anything.local.json", "config/local_inventory.json"):
             self.assertEqual(audit.classify(path), "PERSONAL_RUNTIME")
         self.assertEqual(audit.classify("templates/tool.example.json"), "PUBLIC_TEMPLATE_EXAMPLE")
 

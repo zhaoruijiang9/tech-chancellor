@@ -1,6 +1,5 @@
 import argparse
 import json
-import sys
 from pathlib import Path
 
 
@@ -26,7 +25,7 @@ from pti import __version__
 def main(project_root: Path | None = None) -> int:
     parser = argparse.ArgumentParser(description="TechChancellor local technical intelligence")
     parser.add_argument("--version", action="version", version=__version__)
-    parser.add_argument("action", nargs="?", choices=["route-task", "use-task", "record-use", "prepare-runtime", "transform-text", "extract-code", "method-use", "autonomous-cycle", "opportunities", "opportunity-record", "personal-profile", "gap-detect", "gap-list", "gap-observe", "gap-confirm", "gap-intent", "gap-discover", "gap-select", "gap-activate", "init", "scan", "stage-b", "host-review", "repair-stranded-candidates", "activation-run", "activation-status", "activation-search", "activation-readiness", "risk-readiness", "feedback", "pending-count", "health", "prune", "build-library", "my-capabilities", "search-capabilities", "dashboard", "install-shortcut", "migrate-capabilities", "check-upstream", "review-upstream", "review-delta"], default="scan")
+    parser.add_argument("action", nargs="?", choices=["official-release-watch", "local-inventory", "route-task", "use-task", "record-use", "prepare-runtime", "transform-text", "extract-code", "method-use", "autonomous-cycle", "opportunities", "opportunity-record", "personal-profile", "gap-detect", "gap-list", "gap-observe", "gap-confirm", "gap-intent", "gap-discover", "gap-select", "gap-activate", "init", "scan", "stage-b", "host-review", "repair-stranded-candidates", "activation-run", "activation-status", "activation-search", "activation-readiness", "risk-readiness", "feedback", "pending-count", "health", "prune", "build-library", "my-capabilities", "search-capabilities", "dashboard", "install-shortcut", "migrate-capabilities", "check-upstream", "review-upstream", "review-delta"], default="scan")
     parser.add_argument("repo", nargs="?")
     parser.add_argument("label", nargs="?")
     parser.add_argument("note", nargs="?", default="")
@@ -62,6 +61,16 @@ def main(project_root: Path | None = None) -> int:
     guard = validate_output_root(root)
     if not guard.allowed:
         parser.error(guard.reason)
+    if args.action == 'official-release-watch':
+        from pti.official_release_watch import refresh
+        result = refresh(root, force=True)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result['status'] == 'OBSERVED' else 1
+    if args.action == 'local-inventory':
+        from pti.local_inventory import refresh
+        result = refresh(root, force=True)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result['status'] == 'OBSERVED' else 1
     if args.action in {'route-task','use-task','record-use'}:
         from pti.capability_routing import read_task, route_task, execute_task, record_consumption
         if not args.evidence_file:
@@ -121,6 +130,10 @@ def main(project_root: Path | None = None) -> int:
             result = gap_projection(root)
             if args.action == 'personal-profile':
                 result = result['profile']
+                from pti.local_inventory import manifest_summary
+                from pti.official_release_watch import release_summary
+                result['local_observation'] = manifest_summary(root)
+                result['official_release'] = release_summary(root)
         else:
             db = Database(root / 'state/intelligence.db')
             db.initialize()
@@ -229,7 +242,8 @@ def main(project_root: Path | None = None) -> int:
     if args.action == "dashboard":
         if args.host != "127.0.0.1":
             parser.error("dashboard only permits localhost binding: 127.0.0.1")
-        return serve_dashboard(root, host=args.host, port=args.port, open_browser=not args.no_browser,
+        return serve_dashboard(root, host=args.host, port=args.port,
+                               open_browser=not args.no_browser,
                                desktop=not args.browser, open_obsidian=args.open_obsidian)
     if args.action == "install-shortcut":
         result = install_desktop_shortcut(root)
