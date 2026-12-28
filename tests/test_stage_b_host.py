@@ -60,5 +60,44 @@ class HostStageBTests(unittest.TestCase):
         self.assertTrue((self.root / "state/host-review/ledger.jsonl").is_file())
 
 
+    def test_waiting_does_not_monopolize_slots_and_answer_beats_new_work(self):
+        db = Database(self.root / "state/intelligence.db")
+        for number in (2, 3):
+            name = f"example/project-{number}"
+            db.upsert_repository(RepositoryRecord(number, name, "https://github.com/" + name))
+            packet = json.loads(self.packet.read_text(encoding="utf-8"))
+            packet["repository_identity"].update(github_repository_id=number,
+                                                  canonical_owner_repo=name, url="https://github.com/" + name)
+            self.packet.with_name(f"{number}.json").write_text(json.dumps(packet), encoding="utf-8")
+        first = run_stage_b(self.root, limit=1)
+        second = run_stage_b(self.root, limit=1)
+        self.assertEqual(first["host_reviews"][0]["packet"], "1.json")
+        self.assertEqual(second["host_reviews"][0]["packet"], "2.json")
+        answer = self.root / "state/host-review/decisions/2.json"
+        answer.parent.mkdir()
+        answer.write_text(json.dumps(decision()), encoding="utf-8")
+        applied = run_stage_b(self.root, limit=1)
+        self.assertEqual((applied["processed"], applied["host_waiting"]), (1, 1))
+        self.assertTrue(self.packet.with_name("2.processed.json").exists())
+        run_stage_b(self.root, limit=1)
+        idle = run_stage_b(self.root, limit=1)
+        self.assertEqual(idle["status"], "CHANCELLOR_HOST_REVIEW_REQUIRED")
+        self.assertEqual((idle["claimed"], idle["host_waiting"]), (0, 2))
+        self.assertEqual(idle["codex_invocations"], 0)
+
+    def test_changed_evidence_cannot_consume_old_answer(self):
+        run_stage_b(self.root, limit=1)
+        answer = self.root / "state/host-review/decisions/1.json"
+        answer.parent.mkdir()
+        answer.write_text(json.dumps(decision()), encoding="utf-8")
+        packet = json.loads(self.packet.read_text(encoding="utf-8"))
+        packet["repository_evidence"] = {"readme": "different"}
+        self.packet.write_text(json.dumps(packet), encoding="utf-8")
+        result = run_stage_b(self.root, limit=1)
+        self.assertEqual(result["processed"], 0)
+        self.assertEqual(result["failures"][0]["code"], "HOST_REQUEST_STALE")
+        self.assertFalse((self.root / "state/host-review/ledger.jsonl").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

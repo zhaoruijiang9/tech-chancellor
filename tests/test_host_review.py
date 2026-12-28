@@ -24,6 +24,12 @@ class HostReviewModeTests(unittest.TestCase):
 
 
 class FormalHostReviewTests(unittest.TestCase):
+    def test_request_lookup_stays_inside_queue(self):
+        from pti.host_review import show
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "HOST_REVIEW_KEY_REQUIRED"):
+                show(directory, "../outside.json")
+
     def test_request_then_decision_is_attributed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

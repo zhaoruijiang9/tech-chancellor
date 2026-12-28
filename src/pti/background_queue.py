@@ -93,6 +93,7 @@ def inventory(root, connection):
             classification = 'HISTORICAL_ARTIFACT'
         records.append({'packet': name, 'repository_id': repo, 'repository': canonical_name,
                         'classification': classification, 'attempt_count': state.get('attempt_count', 0),
+                        'awaiting_host': state.get('state') == 'AWAITING_HOST_REVIEW' and classification == 'VALID_WAITING',
                         'last_error': state.get('last_error'), 'next_attempt_at': state.get('next_attempt_at', 0),
                         'eligible_now': classification in {'VALID_WAITING', 'RETRYABLE_FAILURE'} and not processing
                             and state.get('next_attempt_at', 0) <= time.time(),

@@ -53,7 +53,12 @@ python run.py stage-b --limit 3
 
    Packets that need review are restored to their canonical filenames, marked
    `AWAITING_HOST_REVIEW`, and do **not** consume a retry attempt. The run exits
-   0 with `status = CHANCELLOR_HOST_REVIEW_REQUIRED` and lists `host_reviews`.
+   0 with `status = CHANCELLOR_HOST_REVIEW_REQUIRED` when only host input
+   is needed. `host_reviews` lists newly requested packets. The next pass
+   imports answers first, then uses spare slots for new work. Existing unanswered
+   requests count toward `host_waiting` and consume no slots. The queue listing
+   below includes previous requests as well. When the packet or its capability
+   snapshot has changed, an old decision cannot be applied to the new evidence.
 
 2. Inspect the queue:
 
@@ -132,7 +137,8 @@ state/host-review/
 ```
 
 - `ledger.jsonl` records `reviewer: HOST_AGENT`, packet/digest, decision digest,
-  and timestamp.
+  and timestamp. A `DECISION_READ` entry records input to validation. Check the
+  completed packet and projection to verify successful application.
 - Opportunity review caches record `provider: HOST_AGENT` instead of
   `CODEX_STAGE_B`.
 - Database schemas and downstream projections are unchanged. A host decision is

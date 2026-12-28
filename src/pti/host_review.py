@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .models import utc_now
+from .protected_roots import check_target
 
 MODE_VALUES = {"CODEX", "HOST"}
 OPPORTUNITY_FIELDS = (
@@ -49,14 +50,33 @@ def review_mode(root: str | Path) -> str:
 
 
 def _root(root: str | Path) -> Path:
-    return Path(root).resolve() / "state" / "host-review"
+    root = Path(root).resolve()
+    base = root / "state" / "host-review"
+    if check_target(root, base) != base:
+        raise ValueError("HOST_REVIEW_LINK_REJECTED")
+    return base
+
+
+def _checked(base: Path, directory: str, name: str) -> Path:
+    if (not name or name in {".", ".."} or any(c in name for c in "/\\:")
+            or Path(name).name != name):
+        raise ValueError("HOST_REVIEW_KEY_REQUIRED")
+    target = base / directory / name
+    if check_target(base.parent.parent, target) != target:
+        raise ValueError("HOST_REVIEW_LINK_REJECTED")
+    return target
 
 
 def _write_json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(temporary, path)
+    from tempfile import NamedTemporaryFile
+    with NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as fp:
+        temporary = Path(fp.name)
+        json.dump(value, fp, ensure_ascii=False, indent=2)
+    try:
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _read_json(path: Path) -> dict:
@@ -67,16 +87,14 @@ def _read_json(path: Path) -> dict:
 
 
 def _ledger(root: str | Path, entry: dict) -> None:
-    path = _root(root) / "ledger.jsonl"
-    record = {"at": datetime.now(timezone.utc).isoformat(), "reviewer": "HOST_AGENT", **entry}
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-    except OSError:
-        return
+    path = _checked(_root(root), "", "ledger.jsonl")
+    record = {"at": datetime.now(timezone.utc).isoformat(), "reviewer": "HOST_AGENT",
+              "event": "DECISION_READ", **entry}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
 
 
 def _digest(value: dict) -> str:
@@ -86,7 +104,45 @@ def _digest(value: dict) -> str:
 
 def _formal_paths(root: str | Path, packet_name: str) -> tuple[Path, Path]:
     base = _root(root)
-    return base / "requests" / packet_name, base / "decisions" / packet_name
+    return _checked(base, "requests", packet_name), _checked(base, "decisions", packet_name)
+
+
+def _opportunity_paths(root, digest):
+    base = _root(root)
+    return (_checked(base, "opportunities", digest + ".request.json"),
+            _checked(base, "opportunities", digest + ".decision.json"))
+
+
+def _validate_request(path, packet):
+    if not path.is_file():
+        raise ValueError("HOST_REQUEST_MISSING")
+    request = _read_json(path)
+    digest = _digest(packet)
+    if (request.get("packet_digest", request.get("digest")) != digest
+            or _digest(request.get("packet")) != digest):
+        raise ValueError("HOST_REQUEST_STALE")
+
+
+def prioritize_pending(root, paths, queue, snapshot):
+    """Only in HOST mode. Ready decisions precede new work. Waiting costs no slot."""
+    ready, new, waiting = [], [], []
+    for path in paths:
+        if not queue[path.name].get("awaiting_host"):
+            new.append(path)
+            continue
+        packet = _read_json(path)
+        packet["personal_capability_snapshot"] = snapshot
+        if packet.get("autonomous_opportunity"):
+            request, decision = _opportunity_paths(root, _digest(packet))
+        else:
+            request, decision = _formal_paths(root, path.name)
+        if decision.is_file():
+            ready.append(path)
+        elif request.is_file():
+            waiting.append(path)
+        else:
+            new.append(path)
+    return ready, new, waiting
 
 
 def resolve_formal_decision(root: str | Path, packet_name: str, packet: dict,
@@ -94,6 +150,7 @@ def resolve_formal_decision(root: str | Path, packet_name: str, packet: dict,
     """Return a host decision or leave a request and raise HostReviewPending."""
     request_path, decision_path = _formal_paths(root, packet_name)
     if decision_path.is_file():
+        _validate_request(request_path, packet)
         decision = _read_json(decision_path)
         _ledger(root, {"kind": "FORMAL_CHANCELLOR", "packet": packet_name,
                        "packet_digest": _digest(packet),
@@ -130,10 +187,9 @@ class HostOpportunityReviewer:
 
     def __call__(self, packet: dict) -> dict:
         digest = _digest(packet)
-        base = _root(self.root) / "opportunities"
-        request_path = base / (digest + ".request.json")
-        decision_path = base / (digest + ".decision.json")
+        request_path, decision_path = _opportunity_paths(self.root, digest)
         if decision_path.is_file():
+            _validate_request(request_path, packet)
             decision = _read_json(decision_path)
             self.runner_evidence = {"provider": "HOST_AGENT", "tools_used": 0,
                                     "decision_digest": _digest(decision)}
@@ -177,20 +233,28 @@ def inventory(root: str | Path) -> dict:
     entries = []
     for kind, directory in (("FORMAL_CHANCELLOR", base / "requests"),
                             ("OPPORTUNITY", base / "opportunities")):
-        for path in sorted(directory.glob("*")) if directory.is_dir() else []:
+        if check_target(Path(root).resolve(), directory) != directory:
+            raise ValueError("HOST_REVIEW_LINK_REJECTED")
+        for path in sorted(directory.glob("*.json")) if directory.is_dir() else []:
+            if check_target(Path(root).resolve(), path) != path:
+                continue
             if path.name.endswith(".decision.json") or path.suffix not in {".json"}:
                 continue
             try:
-                value = json.loads(path.read_text(encoding="utf-8"))
+                value = _read_json(path)
             except (OSError, ValueError):
                 continue
             if path.name.endswith(".request.json"):
                 digest = str(value.get("digest") or "")
-                decision = (directory / (digest + ".decision.json")).is_file()
+                if digest + ".request.json" != path.name:
+                    continue
+                decision = _opportunity_paths(root, digest)[1].is_file()
                 key = digest
             else:
                 key = str(value.get("packet_name") or path.name)
-                decision = (base / "decisions" / key).is_file()
+                if key != path.name:
+                    continue
+                decision = _formal_paths(root, key)[1].is_file()
             entries.append({"kind": kind, "key": key, "created_at": value.get("created_at"),
                             "decision_present": decision, "request": str(path)})
     return {"status": "OK", "root": str(base), "count": len(entries),
@@ -200,7 +264,7 @@ def inventory(root: str | Path) -> dict:
 
 def show(root: str | Path, key: str) -> dict:
     base = _root(root)
-    for candidate in (base / "requests" / key, base / "opportunities" / (key + ".request.json")):
+    for candidate in (_checked(base, "requests", key), _checked(base, "opportunities", key + ".request.json")):
         if candidate.is_file():
             return json.loads(candidate.read_text(encoding="utf-8"))
     raise ValueError(f"host review request not found: {key}")
