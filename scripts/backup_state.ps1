@@ -11,12 +11,13 @@ if ($dest -eq $root -or $dest.StartsWith($prefix, [StringComparison]::OrdinalIgn
     throw 'Backup destination must be outside the checkout.'
 }
 
-New-Item -ItemType Directory -Path $dest -Force | Out-Null
+if (Test-Path -LiteralPath $dest) { throw 'Choose a new backup directory.' }
+New-Item -ItemType Directory -Path $dest | Out-Null
 $log = Join-Path $dest '_robocopy.log'
-foreach ($name in @('state', 'config', 'managed_capabilities', 'user_artifacts', 'library', 'reports')) {
+foreach ($name in @('state', 'config', 'chancellor_pending', 'managed_capabilities', 'user_artifacts', 'library', 'reports')) {
     $source = Join-Path $root $name
     if (-not (Test-Path $source)) { continue }
-    robocopy $source (Join-Path $dest $name) /E /R:1 /W:1 /NFL /NDL /NP /MT:8 /LOG+:$log | Out-Null
+    robocopy $source (Join-Path $dest $name) /E /XJ /R:1 /W:1 /NFL /NDL /NP /MT:8 /LOG+:$log | Out-Null
     if ($LASTEXITCODE -ge 8) { throw ('robocopy failed for ' + $name + ' (' + $LASTEXITCODE + ')') }
 }
 
@@ -32,7 +33,7 @@ foreach ($task in @('\PersonalTechIntelligence\PTI-Radar-Scan', '\PersonalTechIn
 
 $commit = (& git -C $root log -1 --format='%H %ci %s')
 $commit | Set-Content -LiteralPath (Join-Path $dest 'SOURCE_COMMIT.txt') -Encoding utf8
-$db = Join-Path $root 'state\intelligence.db'
+$db = Join-Path $dest 'state\intelligence.db'
 $hash = if (Test-Path $db) { (Get-FileHash $db -Algorithm SHA256).Hash } else { 'MISSING' }
 @(
     'created=' + (Get-Date).ToString('o')

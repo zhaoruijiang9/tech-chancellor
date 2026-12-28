@@ -1,8 +1,17 @@
+param([switch]$Probe)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '.')).Path
 $state = Join-Path $root 'state'
-$python = if (Test-Path (Join-Path $root '.venv\Scripts\pythonw.exe')) { Join-Path $root '.venv\Scripts\pythonw.exe' } elseif (Get-Command pythonw -ErrorAction SilentlyContinue) { (Get-Command pythonw).Source } else { throw 'Windowless Python 3 is required.' }
-$env:PYTHONUTF8 = '1'
+New-Item -ItemType Directory -Force -Path $state | Out-Null
+try {
+    . (Join-Path $root 'scripts/scheduled_runtime.ps1')
+    $python = Initialize-PtiScheduledRuntime $root
+    if ($Probe) { exit (Invoke-PtiScheduledProbe $root $python 'upstream') }
+} catch {
+    [ordered]@{ at = [DateTime]::UtcNow.ToString('o'); launcher = 'upstream'; error = $_.Exception.GetType().Name } |
+        ConvertTo-Json -Compress | Out-File -LiteralPath (Join-Path $state 'scheduler-startup.error.log') -Append -Encoding utf8
+    exit 1
+}
 
 function Invoke-UpstreamAction([string]$action, [string]$stdout, [string]$stderr, [string]$token) {
     $psi = [Diagnostics.ProcessStartInfo]::new()
@@ -12,6 +21,8 @@ function Invoke-UpstreamAction([string]$action, [string]$stdout, [string]$stderr
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
     $psi.Arguments = '"' + (Join-Path $root 'run.py') + '" ' + $action
     $psi.EnvironmentVariables['PYTHONUNBUFFERED'] = '1'
     if (-not [string]::IsNullOrWhiteSpace($token)) {
@@ -31,26 +42,10 @@ function Invoke-UpstreamAction([string]$action, [string]$stdout, [string]$stderr
 }
 
 try {
-    $token = $null
-    $gh = Get-Command gh -ErrorAction SilentlyContinue
-    if ($gh) {
-        $psi = [Diagnostics.ProcessStartInfo]::new()
-        $psi.FileName = $gh.Source
-        $psi.Arguments = 'auth token'
-        $psi.UseShellExecute = $false
-        $psi.CreateNoWindow = $true
-        $psi.RedirectStandardOutput = $true
-        $psi.RedirectStandardError = $true
-        $process = [Diagnostics.Process]::Start($psi)
-        $out = $process.StandardOutput.ReadToEndAsync()
-        $err = $process.StandardError.ReadToEndAsync()
-        if (-not $process.WaitForExit(30000)) {
-            & taskkill.exe /PID $process.Id /T /F 2>$null | Out-Null
-        } elseif ($process.ExitCode -eq 0) { $token = $out.Result.Trim() }
-    }
+    $token = Get-PtiGitHubToken
     $checkExit = Invoke-UpstreamAction 'check-upstream' 'upstream-check.log' 'upstream-check.error.log' $token
     if ($checkExit -ne 0) { exit $checkExit }
-    $reviewExit = Invoke-UpstreamAction 'review-upstream' 'upstream-review.log' 'upstream-review.error.log' $token
+    $reviewExit = Invoke-UpstreamAction 'review-upstream' 'upstream-review.log' 'upstream-review.error.log' $null
     exit $reviewExit
 } catch {
     $_.Exception.Message | Out-File -LiteralPath (Join-Path $state 'upstream-check.error.log') -Append -Encoding utf8

@@ -255,6 +255,8 @@ class BackgroundRecoveryTests(unittest.TestCase):
     def test_real_wrapper_preserves_no_work_and_engineering_exit_semantics(self):
         wrapper = Path(__file__).resolve().parents[1] / 'run_scheduled_chancellor.ps1'
         shutil.copy2(wrapper, self.root / wrapper.name)
+        (self.root / 'scripts').mkdir(exist_ok=True)
+        shutil.copy2(wrapper.parent / 'scripts/scheduled_runtime.ps1', self.root / 'scripts/scheduled_runtime.ps1')
         (self.root / 'run_scheduled_activation.ps1').write_text('exit 0')
         for status, code, expected in [('CHANCELLOR_SUCCESS_NO_PENDING', 0, 0), ('CHANCELLOR_SUCCESS_NO_WORK', 0, 0),
                 ('CHANCELLOR_NOT_EVALUATED', 1, 1), ('INVALID', 0, 1)]:

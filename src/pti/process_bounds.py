@@ -16,7 +16,7 @@ def _kill_tree(pid: int) -> None:
     if os.name == "nt":
         subprocess.run(
             ["taskkill", "/T", "/F", "/PID", str(pid)],
-            capture_output=True, text=True, check=False,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=10,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         return
@@ -30,8 +30,6 @@ def run_with_tree_timeout(args, *, timeout, input_text=None, env=None, cwd=None,
                           encoding="utf-8", errors="replace"):
     """Run a command and guarantee the entire process tree is gone on timeout."""
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    if os.name != "nt":
-        creationflags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     process = subprocess.Popen(
         args,
         stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
@@ -40,6 +38,7 @@ def run_with_tree_timeout(args, *, timeout, input_text=None, env=None, cwd=None,
         env=env,
         cwd=cwd,
         creationflags=creationflags,
+        start_new_session=os.name != "nt",
     )
     payload = input_text.encode(encoding, errors) if input_text is not None else None
     decode = lambda value: value.decode(encoding, errors) if value else ""
@@ -48,7 +47,10 @@ def run_with_tree_timeout(args, *, timeout, input_text=None, env=None, cwd=None,
         return subprocess.CompletedProcess(args, process.returncode,
                                            decode(stdout), decode(stderr))
     except subprocess.TimeoutExpired:
-        _kill_tree(process.pid)
+        try:
+            _kill_tree(process.pid)
+        except (OSError, subprocess.TimeoutExpired):
+            process.kill()
         stdout = stderr = b""
         try:
             stdout, stderr = process.communicate(timeout=10)

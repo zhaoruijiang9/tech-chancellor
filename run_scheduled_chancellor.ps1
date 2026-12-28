@@ -1,8 +1,18 @@
-param([ValidateRange(0, 24)][int]$Limit = 0)
+param([ValidateRange(0, 24)][int]$Limit = 0, [switch]$Probe)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '.')).Path
 $state = Join-Path $root 'state'
 New-Item -ItemType Directory -Force -Path $state | Out-Null
+try {
+    . (Join-Path $root 'scripts/scheduled_runtime.ps1')
+    $python = Initialize-PtiScheduledRuntime $root
+    if ($Probe) { exit (Invoke-PtiScheduledProbe $root $python 'chancellor') }
+} catch {
+    [ordered]@{ at = [DateTime]::UtcNow.ToString('o'); launcher = 'chancellor'; error = $_.Exception.GetType().Name } |
+        ConvertTo-Json -Compress | Out-File -LiteralPath (Join-Path $state 'scheduler-startup.error.log') -Append -Encoding utf8
+    exit 1
+}
+
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $stage = 'START'
 $runId = $null
@@ -21,13 +31,15 @@ function Protect-ErrorText([string]$Text) {
 try {
     $stage = 'STAGE_B'
     $psi = [Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = if (Test-Path (Join-Path $root '.venv\Scripts\pythonw.exe')) { Join-Path $root '.venv\Scripts\pythonw.exe' } elseif (Get-Command pythonw -ErrorAction SilentlyContinue) { (Get-Command pythonw).Source } else { throw 'PYTHON_NOT_CONFIGURED' }
+    $psi.FileName = $python
     $psi.WorkingDirectory = $root
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.EnvironmentVariables['PYTHONUNBUFFERED'] = '1'
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
     $psi.Arguments = '"' + (Join-Path $root 'run.py') + '" autonomous-cycle'
     if ($Limit -gt 0) { $psi.Arguments += ' --limit ' + $Limit }
     $process = [Diagnostics.Process]::Start($psi)
