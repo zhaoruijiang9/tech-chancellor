@@ -48,6 +48,7 @@ def main(project_root: Path | None = None) -> int:
     parser.add_argument("--open-obsidian", action="store_true")
     parser.add_argument("--force-upstream", action="store_true")
     parser.add_argument("--review-id", type=int)
+    parser.add_argument("--review-digest", help="digest of the local upstream review packet")
     parser.add_argument("--review-outcome", default="")
     parser.add_argument("--review-evidence", default="")
     parser.add_argument('--gap-id')
@@ -221,9 +222,32 @@ def main(project_root: Path | None = None) -> int:
             if args.review_id is None:
                 parser.error("review-delta requires --review-id")
             from pti.models import utc_now
-            store.complete_delta_review(args.review_id, args.review_outcome, args.review_evidence, utc_now())
+            from pti.host_review import review_mode
+            evidence = args.review_evidence.strip()
+            if args.review_digest or review_mode(root) == "HOST":
+                from pti.upstream_review import host_delta_queue
+                if not args.review_digest or not evidence:
+                    parser.error("host review requires --review-digest and --review-evidence")
+                try:
+                    packet = host_delta_queue(store, review_id=args.review_id)
+                except ValueError as error:
+                    parser.error(str(error))
+                if packet["review_digest"] != args.review_digest:
+                    parser.error("the upstream packet changed since inspection")
+                evidence = f"HOST_REVIEW {args.review_digest} {evidence}"
+            store.complete_delta_review(args.review_id, args.review_outcome, evidence, utc_now())
             print(json.dumps({"status": "REVIEW_RECORDED", "review_id": args.review_id}, ensure_ascii=False))
             return 0
+        if args.action == "review-upstream":
+            from pti.host_review import review_mode
+            if args.review_id is not None or review_mode(root) == "HOST":
+                from pti.upstream_review import host_delta_queue
+                try:
+                    result = host_delta_queue(store, args.limit, args.review_id)
+                except ValueError as error:
+                    parser.error(str(error))
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+                return 1 if result["status"] == "PENDING_ATTENTION" else 0
         migration = store.migrate_reviewed_sources()
         if args.action == "migrate-capabilities":
             print(json.dumps({"status": "MIGRATION_COMPLETE", **migration}, ensure_ascii=False, indent=2))
@@ -231,7 +255,7 @@ def main(project_root: Path | None = None) -> int:
         if args.action == "review-upstream":
             result = review_pending_deltas(store, CodexDeltaReviewer(root), limit=args.limit)
             print(json.dumps(result, ensure_ascii=False, indent=2))
-            return 0 if result["failed"] == 0 and result["skipped_exhausted"] == 0 else 1
+            return 0 if not (result["failed"] or result["skipped_exhausted"] or result.get("skipped_stale")) else 1
         result = check_upstream(store, GitHubFingerprintProvider(), force=args.force_upstream)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result["failures"] == 0 else 1

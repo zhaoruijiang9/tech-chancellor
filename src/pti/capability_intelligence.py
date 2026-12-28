@@ -676,29 +676,43 @@ class CapabilityStore:
                 "CHANGE_DETECTED" if changed else "NO_CHANGE",
                 source_id,
             ))
-            if not queue_review:
+            pending = connection.execute("""
+                SELECT * FROM delta_review_queue
+                WHERE source_id=? AND status IN ('PENDING','PROCESSING')
+            """, (source_id,)).fetchone()
+            if not queue_review and pending is None:
                 return False
-            cursor = connection.execute("""
-                INSERT OR IGNORE INTO delta_review_queue(
-                    source_id,old_head_sha,new_head_sha,old_release_tag,new_release_tag,
-                    trigger_reason,suggested_outcome,change_summary)
-                VALUES(?,?,?,?,?,?,?,?)
-            """, (
-                source_id, old["current_head_sha"], fingerprint.head_sha,
-                old["current_release_tag"], fingerprint.release_tag,
-                trigger_reason, review_outcome, change_summary[:5000],
-            ))
-            if cursor.rowcount == 0:
+            # A released version can acquire more commits while awaiting review.
+            # Keep the original comparison baseline and never reuse a review ID
+            # for a new target. Late answers then cannot close a newer change.
+            before_sha, before_tag = old["current_head_sha"], old["current_release_tag"]
+            attempts, error = 0, None
+            if pending:
+                if (pending["new_head_sha"] == fingerprint.head_sha
+                        and pending["new_release_tag"] == fingerprint.release_tag):
+                    return False
+                before_sha, before_tag = pending["old_head_sha"], pending["old_release_tag"]
+                if not queue_review:
+                    # A minor follow-up is not a fresh allowance for model retries.
+                    attempts, error = pending["review_attempts"], pending["review_error"]
+                    trigger_reason, review_outcome = pending["trigger_reason"], pending["suggested_outcome"]
+                    prior = pending["change_summary"] or ""
+                    change_summary = (prior if not change_summary or change_summary in prior else
+                                      prior[:3600] + "\nFollow-up at " + fingerprint.head_sha + ": " + change_summary)
                 connection.execute("""
-                    UPDATE delta_review_queue SET new_head_sha=?,new_release_tag=?,
-                    trigger_reason=?,suggested_outcome=?,change_summary=?,
-                    review_attempts=0,review_error=NULL,updated_at=CURRENT_TIMESTAMP
-                    WHERE source_id=? AND status IN ('PENDING','PROCESSING')
-                """, (
-                    fingerprint.head_sha, fingerprint.release_tag,
-                    trigger_reason, review_outcome, change_summary[:5000], source_id,
-                ))
-            return cursor.rowcount == 1
+                    UPDATE delta_review_queue SET status='SUPERSEDED',updated_at=?
+                    WHERE id=? AND status IN ('PENDING','PROCESSING')
+                """, (checked_at, pending["id"]))
+            connection.execute("""
+                INSERT INTO delta_review_queue(
+                    source_id,old_head_sha,new_head_sha,old_release_tag,new_release_tag,
+                    trigger_reason,suggested_outcome,change_summary,review_attempts,review_error)
+                VALUES(?,?,?,?,?,?,?,?,?,?)
+            """, (
+                source_id, before_sha, fingerprint.head_sha, before_tag, fingerprint.release_tag,
+                trigger_reason, review_outcome, change_summary[:5000], attempts, error,
+            ))
+            return True
 
     def record_source_failure(
         self, source_id: str, checked_at: str, failure_class: str, failure_code: str
@@ -724,6 +738,19 @@ class CapabilityStore:
                     "SELECT * FROM delta_review_queue WHERE status=? ORDER BY id", (status,)
                 ).fetchall()
             return [dict(row) for row in rows]
+
+    def delta_targets(self, review_id: int | None = None) -> list[dict[str, Any]]:
+        """Return pending targets, or an exact ID for verifying a projection retry."""
+        with self._connect() as connection:
+            return [dict(row) for row in connection.execute("""
+                SELECT q.*, s.github_repository_id, s.canonical_name,
+                       (f.current_head_sha IS NOT NULL AND f.current_head_sha=q.new_head_sha
+                        AND f.current_release_tag IS q.new_release_tag) AS target_current
+                FROM delta_review_queue q JOIN capability_sources s USING(source_id)
+                LEFT JOIN source_freshness f USING(source_id)
+                WHERE (q.status='PENDING' AND ? IS NULL) OR q.id=?
+                ORDER BY q.id
+            """, (review_id, review_id))]
 
     def complete_delta_review(
         self, review_id: int, outcome: str, evidence: str, reviewed_at: str

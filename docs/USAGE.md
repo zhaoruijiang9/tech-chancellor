@@ -121,7 +121,7 @@ feed. It runs through the same command and Stage-B budget, with no new scheduler
 Set `collection_policy` to `OFF` to stop this provider. See [Frontier Signals](FRONTIER_SIGNALS.md)
 for source identity, streaming lookback, authority boundaries and remaining gaps.
 
-`python run.py stage-b OWNER/REPO --limit 1` reviews only an existing official packet; it needs Codex.
+`python run.py stage-b OWNER/REPO --limit 1` reviews an existing packet with the configured reviewer.
 
 ### Host review takeover
 
@@ -135,6 +135,12 @@ paths apply, and `state/host-review/ledger.jsonl` records host attribution.
 Switch back with `reviewer: "CODEX"` or by unsetting `PTI_REVIEWER`.
 The full contract, decision formats and retroactive-review boundary are in
 [Review Handoff](REVIEW_HANDOFF.md).
+
+In HOST mode `python run.py review-upstream --limit 3` lists ready upstream
+changes and blocked IDs without starting a model. For one change, run
+`python run.py review-upstream --review-id ID` to read the evidence and digest.
+Submit a supported outcome with `python run.py review-delta --review-id ID --review-digest DIGEST --review-outcome OUTCOME --review-evidence "specific evidence"`.
+Leave inconclusive changes pending. See [Review Handoff](REVIEW_HANDOFF.md#upstream-changes).
 
 For a known historical handoff problem, first run `python run.py repair-stranded-candidates OWNER/REPO`. Inspect the dry-run result; only then add `--apply` to resume that one identity. This is a maintenance tool, not a first-install step or a bulk rediscovery command.
 

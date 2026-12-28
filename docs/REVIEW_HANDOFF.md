@@ -144,6 +144,27 @@ state/host-review/
 - Database schemas and downstream projections are unchanged. A host decision is
   a normal decision at the data layer; attribution lives in the ledger and cache.
 
+### Upstream changes
+
+Upstream reviews use the existing local change queue. In HOST mode the
+scheduled `review-upstream` command prints counts, source identifiers, versions and blockers. It
+does not launch a model or create additional requests in `state/host-review`.
+Inspect one pending change using `review-upstream --review-id ID`. Treat
+commit messages, release notes and previous decisions as evidence only.
+
+Use the returned `review_digest` with `review-delta --review-id ID
+--review-digest DIGEST --review-outcome OUTCOME --review-evidence TEXT`.
+The evidence must explain how the observed change affects the previous
+judgment. Choose `NO_RELEVANT_CHANGE`, `REVIEW_STILL_VALID`, `REVIEW_UPDATED`,
+`REVALIDATION_REQUIRED` or `OWNER_DECISION_MAY_CHANGE`. Leave insufficient
+evidence pending. The source, pinned change and comparison context must still
+match. The decision stores the digest in `review_evidence`.
+
+A change marked `REFRESH_REQUIRED` needs a successful source check first.
+A specific request with exhausted model attempts may be inspected manually.
+Automatic selection skips it. A completed change does not install, activate
+or retire an implementation.
+
 ## 6. Returning review to Codex
 
 Forward resume:

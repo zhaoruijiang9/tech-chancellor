@@ -49,13 +49,13 @@ def _packet(store: CapabilityStore, review: dict[str, Any]) -> dict[str, Any]:
         states = [dict(row) for row in connection.execute("""
             SELECT i.implementation_id,p.state FROM capability_implementations i
             JOIN personal_states p ON p.subject_type='IMPLEMENTATION' AND p.subject_id=i.implementation_id
-            WHERE i.source_id=? ORDER BY p.state
+            WHERE i.source_id=? ORDER BY p.state,i.implementation_id
         """, (review["source_id"],))]
         mappings = [dict(row) for row in connection.execute("""
             SELECT c.capability_id,c.name,m.delta_kind FROM capability_implementations i
             JOIN implementation_capabilities m USING(implementation_id)
             JOIN capabilities c USING(capability_id)
-            WHERE i.source_id=? ORDER BY c.capability_id
+            WHERE i.source_id=? ORDER BY c.capability_id,i.implementation_id
         """, (review["source_id"],))]
         return {
             "source": {"source_id": source["source_id"], "repository": source["canonical_name"],
@@ -72,6 +72,38 @@ def _packet(store: CapabilityStore, review: dict[str, Any]) -> dict[str, Any]:
         connection.close()
 
 
+def delta_candidates(store):
+    """Skipped items stay visible without consuming the next review slots."""
+    candidates, blocked = [], []
+    for row in store.delta_targets():
+        if not row["target_current"]:
+            blocked.append({"review_id": row["id"], "reason": "REFRESH_REQUIRED"})
+        elif row["review_attempts"] >= 3:
+            blocked.append({"review_id": row["id"], "reason": "RETRIES_EXHAUSTED"})
+        else:
+            candidates.append(row)
+    return candidates, blocked
+
+
+def host_delta_queue(store, limit=3, review_id=None):
+    """List local changes without emitting the full evidence into scheduler logs."""
+    from .opportunity_intelligence import _digest
+    if review_id is not None:
+        # An explicit manual review can take over an exhausted model request.
+        review = next(iter(store.delta_targets(review_id)), None)
+        if not review or review["status"] != "PENDING" or not review["target_current"]:
+            raise ValueError("A pending review matching the current source is required")
+        packet = _packet(store, review)
+        return {"status": "HOST_REVIEW_REQUIRED", "review_id": review_id,
+                "review_digest": _digest(packet), "packet": packet}
+    candidates, blocked = delta_candidates(store)
+    return {"status": "HOST_REVIEW_REQUIRED" if candidates else "PENDING_ATTENTION" if blocked else "NO_PENDING",
+            "pending": len(candidates) + len(blocked), "blocked": blocked,
+            "ready": [{"review_id": r["id"], "repository": r["canonical_name"],
+                       "head": r["new_head_sha"], "tag": r["new_release_tag"]}
+                      for r in candidates[:max(0, min(limit, 10))]]}
+
+
 def review_pending_deltas(
     store: CapabilityStore,
     reviewer: Callable[[dict[str, Any]], dict[str, str]],
@@ -81,12 +113,11 @@ def review_pending_deltas(
 ) -> dict[str, Any]:
     now = now or datetime.now(timezone.utc).isoformat()
     result = {"status": "NO_PENDING", "reviewed": 0, "failed": 0, "skipped_exhausted": 0, "pending": 0}
-    pending = store.list_delta_reviews("PENDING")
-    result["pending"] = len(pending)
+    pending, blocked = delta_candidates(store)
+    result["pending"] = len(pending) + len(blocked)
+    result["skipped_exhausted"] = sum(r["reason"] == "RETRIES_EXHAUSTED" for r in blocked)
+    result["skipped_stale"] = len(blocked) - result["skipped_exhausted"]
     for review in pending[:max(0, min(limit, 10))]:
-        if review["review_attempts"] >= 3:
-            result["skipped_exhausted"] += 1
-            continue
         try:
             decision = reviewer(_packet(store, review))
             outcome = decision.get("outcome", "")
@@ -101,7 +132,7 @@ def review_pending_deltas(
         except Exception as error:
             store.record_delta_review_failure(review["id"], type(error).__name__)
             result["failed"] += 1
-    result["status"] = "PARTIAL_FAILURE" if result["failed"] else "REVIEWED" if result["reviewed"] else "PENDING_ATTENTION" if result["skipped_exhausted"] else "NO_PENDING"
+    result["status"] = "PARTIAL_FAILURE" if result["failed"] else "REVIEWED" if result["reviewed"] else "PENDING_ATTENTION" if blocked else "NO_PENDING"
     return result
 
 

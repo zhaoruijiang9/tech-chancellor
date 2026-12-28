@@ -187,6 +187,50 @@ class AutonomousTests(unittest.TestCase):
             review_packet(self.root,self.packet)
             self.assertEqual(reviewer.call_count,1)
 
+    def test_delta_slot_rotates_and_binds_source_release_and_exact_packet(self):
+        from pti.autonomous_intelligence import _queue_delta
+        from pti.capability_intelligence import CapabilityStore
+        from pti.models import EnrichmentEvidence
+        from pti.opportunity_review import review_packet
+        from pti.upstream_intelligence import Fingerprint
+        from unittest.mock import Mock
+        store = CapabilityStore(self.db.path)
+        self.db.upsert_repository(RepositoryRecord(8, 'example/next', 'https://github.com/example/next'))
+        for rid, name in ((7, 'example/tool'), (8, 'example/next')):
+            source = f'github:{rid}'
+            store.upsert_source(source, 'GITHUB_REPOSITORY', name, 'https://github.com/' + name, rid)
+            before = Fingerprint('a'*40, 'v1', None, None, None, None)
+            after = Fingerprint('b'*40, 'v2', None, None, None, None)
+            store.record_source_baseline(source, before, '2026-09-01T00:00:00Z')
+            store.record_source_check(source, after, '2026-09-02T00:00:00Z', True, True,
+                                      'REVIEW_UPDATED', 'RELEASE_TAG', 'new release')
+        checkpoint, client = {}, Mock()
+        client.budget = SimpleNamespace(used=0, maximum=4)
+        client.enrich_repository.side_effect = [
+            EnrichmentEvidence('STANDARD', readme='public', latest_commit={'sha':'b'*40}, release={'tag_name':tag})
+            for tag in ('v3', 'v2')]
+        args = (self.root, self.db, store, client, personal_snapshot(self.root), 'cycle', checkpoint)
+        self.assertEqual(_queue_delta(*args)['reason'], 'REFRESH_REQUIRED')
+        self.assertEqual(_queue_delta(*args)['queued'], 1)
+        self.assertEqual(client.enrich_repository.call_count, 2)
+        queued, = (self.root/'chancellor_pending').glob('*.json')
+        packet = json.loads(queued.read_text(encoding='utf-8'))
+        self.assertEqual(packet['repository_identity']['github_repository_id'], 8)
+        first, second = store.list_delta_reviews('PENDING')
+        mismatch = {**packet, 'autonomous_opportunity': {**packet['autonomous_opportunity'],
+                                                          'delta_review_id': first['id']}}
+        reviewer = Mock(return_value=interpretation(), provider='TEST', runner_evidence={})
+        with self.assertRaisesRegex(ValueError, 'UPSTREAM_DELTA_TARGET_CHANGED'):
+            review_packet(self.root, mismatch, reviewer=reviewer)
+        reviewer.assert_not_called()
+        self.assertTrue(review_packet(self.root, packet, reviewer=reviewer)['observation_created'])
+        self.assertFalse(review_packet(self.root, packet, reviewer=reviewer)['observation_created'])
+        with self.assertRaisesRegex(ValueError, 'UPSTREAM_DELTA_ALREADY_REVIEWED'):
+            review_packet(self.root, dict(packet, scan_run_id='other'), reviewer=reviewer)
+        self.assertEqual(reviewer.call_count, 1)
+        self.assertEqual(store.list_delta_reviews('PENDING'), [first])
+        self.assertEqual(store.list_delta_reviews('REVIEWED')[0]['id'], second['id'])
+
     def test_fast_and_stable_cadence_requests_challenger_search_not_retirement(self):
         from pti.autonomous_intelligence import due, renewal_subjects, challenger_query
         self.assertTrue(due('2026-09-26T00:00:00Z',7,'2026-10-05T00:00:00Z'))
@@ -309,6 +353,29 @@ class AutonomousTests(unittest.TestCase):
         run_cycle(self.root,now='2026-10-05T01:00:00Z')
         state=json.loads((self.root/'state/autonomous-intelligence.json').read_text())
         self.assertEqual(state['renewal_reviews']['subject']['at'],'2026-10-05T00:00:00Z')
+
+    def test_loop_receipt_omits_private_inventory_and_untrusted_release_prose(self):
+        from pti.autonomous_intelligence import run_cycle
+        inventory = {'status': 'OBSERVED', 'report': 'private-path',
+                     'summary': {'enabled': 2, 'home': 'private-home'},
+                     'actionable': [{'subject': 'local-skill'}],
+                     'historical_evidence': {'items': ['private-history']}}
+        release = {'status': 'OBSERVED', 'comparison': 'REVIEW_AVAILABLE_VERSION',
+                   'published': {'version': '1.2.3'}, 'automatic_upgrade': False,
+                   'notes': {'status': 'OBSERVED', 'highlights': {'CLI': 'external-prose'}}}
+        (self.root/'state/autonomous-intelligence.json').write_text(
+            '{"last_collection":"2026-10-05T00:00:00Z"}', encoding='utf-8')
+        with patch('pti.local_inventory.refresh', return_value=inventory), \
+             patch('pti.official_release_watch.refresh', return_value=release):
+            result = run_cycle(self.root, now='2026-10-05T00:01:00Z')
+        receipt = json.loads((self.root/'state/autonomous-loop/latest.json').read_text(encoding='utf-8'))
+        for output in (result, receipt):
+            self.assertEqual(output['local_inventory']['review_candidates'], 1)
+            self.assertEqual(output['local_inventory']['summary'], {'enabled': 2})
+            self.assertEqual(output['official_release']['published_version'], '1.2.3')
+            self.assertEqual(output['official_release']['notes_status'], 'OBSERVED')
+            for item in ('private-path', 'private-home', 'local-skill', 'private-history', 'external-prose'):
+                self.assertNotIn(item, json.dumps(output))
 
     def test_collection_exception_is_visible_and_retains_retry_backoff(self):
         from pti.autonomous_intelligence import run_cycle

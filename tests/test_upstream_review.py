@@ -7,7 +7,7 @@ from unittest.mock import patch
 from pti.capability_intelligence import CapabilityStore
 from pti.github_api import ApiResult
 from pti.upstream_intelligence import Fingerprint, check_upstream
-from pti.upstream_review import CodexDeltaReviewer, review_pending_deltas
+from pti.upstream_review import CodexDeltaReviewer, host_delta_queue, review_pending_deltas
 
 
 class Provider:
@@ -58,6 +58,64 @@ class UpstreamReviewTests(unittest.TestCase):
         states = self.store.get_implementation("impl:tool")["personal_states"]
         self.assertEqual([row["state"] for row in states], ["VALIDATION_FAILED"])
         self.assertEqual(review_pending_deltas(self.store, reviewer)["reviewed"], 0)
+
+    def test_followup_preserves_baseline_and_rejects_a_late_answer(self):
+        previous = self.store.list_delta_reviews("PENDING")[0]
+        self.store.record_delta_review_failure(previous["id"], "TIMEOUT")
+        minor = Fingerprint("e" * 40, "v2", None, "d" * 40, None, None, commit_message="fix typo")
+        checked = check_upstream(self.store, Provider(minor), force=True)
+        self.assertEqual(checked["reviews_queued"], 1)
+        archived, current = self.store.list_delta_reviews()
+        self.assertEqual(archived["status"], "SUPERSEDED")
+        self.assertEqual(archived["review_attempts"], 1)
+        self.assertEqual(current["review_attempts"], 1)
+        self.assertEqual(current["old_head_sha"], previous["old_head_sha"])
+        self.assertEqual(current["new_head_sha"], minor.head_sha)
+        self.assertIn("worktree isolation", current["change_summary"])
+        self.assertIn("fix typo", current["change_summary"])
+        self.assertEqual(check_upstream(self.store, Provider(minor), force=True)["reviews_queued"], 0)
+        with self.assertRaisesRegex(ValueError, "pending delta"):
+            self.store.complete_delta_review(previous["id"], "REVIEW_UPDATED", "old answer", "today")
+        self.assertEqual(self.store.list_delta_reviews("PENDING"), [current])
+
+    def test_exhausted_and_stale_changes_do_not_block_a_later_review(self):
+        first = self.store.list_delta_reviews("PENDING")[0]
+        for _ in range(3):
+            self.store.record_delta_review_failure(first["id"], "TIMEOUT")
+        for n in (2, 3):
+            key = f"github:{n}"
+            self.store.upsert_source(key, "GITHUB_REPOSITORY", f"owner/tool{n}", f"https://github.com/owner/tool{n}", n)
+            base = Fingerprint("a"*40, "v1", None, None, None, None)
+            new = Fingerprint("d"*40, "v2", None, None, None, None)
+            self.store.record_source_baseline(key, base, "2026-09-29T01:00:00Z")
+            self.store.record_source_check(key, new, "2026-09-29T02:00:00Z", True, True,
+                                           "REVIEW_UPDATED", "RELEASE_TAG", "new release")
+        with self.store._connect() as c:
+            c.execute("UPDATE source_freshness SET current_head_sha='moved' WHERE source_id='github:2'")
+        queue = host_delta_queue(self.store, 1)
+        self.assertEqual([r["reason"] for r in queue["blocked"]], ["RETRIES_EXHAUSTED", "REFRESH_REQUIRED"])
+        self.assertEqual(queue["ready"][0]["repository"], "owner/tool3")
+        self.assertNotIn("packet", queue)
+        seen = []
+        def review(packet):
+            seen.append(packet["source"]["repository"])
+            return {"outcome": "REVIEW_UPDATED", "evidence": "release notes inspected"}
+        result = review_pending_deltas(self.store, review, limit=1)
+        self.assertEqual((result["reviewed"], result["skipped_exhausted"], result["skipped_stale"]), (1, 1, 1))
+        self.assertEqual(seen, ["owner/tool3"])
+        self.assertEqual(self.store.list_delta_reviews("PENDING")[0]["review_attempts"], 3)
+
+    def test_change_during_review_cannot_close_or_charge_the_successor(self):
+        def reviewer(packet):
+            later = Fingerprint("e"*40, "v3", None, None, None, None)
+            check_upstream(self.store, Provider(later), force=True)
+            return {"outcome": "REVIEW_UPDATED", "evidence": "reviewed v2 only"}
+        result = review_pending_deltas(self.store, reviewer)
+        self.assertEqual((result["failed"], result["reviewed"]), (1, 0))
+        current, = self.store.list_delta_reviews("PENDING")
+        self.assertEqual((current["new_release_tag"], current["review_attempts"]), ("v3", 0))
+        self.assertIsNone(current["review_evidence"])
+        self.assertEqual(self.store.get_source_freshness("github:1")["review_freshness"], "STALE")
 
     def test_insufficient_evidence_stays_pending(self):
         result = review_pending_deltas(self.store, lambda packet: {

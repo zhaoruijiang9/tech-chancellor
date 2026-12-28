@@ -168,6 +168,51 @@ class _BoundedMonitor:
         return getattr(self.store,name)
 
 
+def _queue_delta(root, db, store, client, snapshot, cycle, checkpoint):
+    """Rotate one enrichment slot even if the upstream has moved again."""
+    from .upstream_review import delta_candidates
+    candidates, blocked = delta_candidates(store)
+    status = {'eligible': len(candidates), 'blocked': blocked, 'queued': 0}
+    if not candidates:
+        return status
+    if client.budget.used + 4 > getattr(client.budget, 'maximum', 20):
+        return {**status, 'reason': 'BUDGET_DEFERRED'}
+    cursor = checkpoint.get('delta_cursor', 0)
+    candidates.sort(key=lambda d: (d['id'] <= cursor, d['id']))
+    for delta in candidates:
+        rid = delta['github_repository_id']
+        record = db.get_repository(rid) if rid else None
+        if record is None or record.canonical_owner_repo.lower() != delta['canonical_name'].lower():
+            continue
+        # The regular Stage-B queue already owns this change, including backoff.
+        active = False
+        for path in (root / 'chancellor_pending').glob(f'opportunity-{rid}-*.json'):
+            if '.processed' in path.stem or check_target(root, path) != path or path.stat().st_size > 500000:
+                continue
+            try:
+                packet = json.loads(path.read_text(encoding='utf-8'))
+                if packet.get('autonomous_opportunity', {}).get('delta_review_id') == delta['id']:
+                    active = True
+                    break
+            except (ValueError, OSError, AttributeError):
+                continue
+        if active:
+            continue
+        checkpoint['delta_cursor'] = delta['id']
+        status['review_id'] = delta['id']
+        owner, repository = record.canonical_owner_repo.split('/', 1)
+        evidence = client.enrich_repository(owner, repository, 'STANDARD', text_limit=6000)
+        if not evidence.readme or not evidence.latest_commit:
+            return {**status, 'reason': 'EVIDENCE_UNAVAILABLE'}
+        if (evidence.latest_commit.get('sha') != delta['new_head_sha']
+                or (evidence.release or {}).get('tag_name') != delta['new_release_tag']):
+            return {**status, 'reason': 'REFRESH_REQUIRED'}
+        status['queued'] = int(_queue(root, db, record, evidence, snapshot, cycle, 'SOURCE_DELTA',
+                                      '已知来源变化：' + record.canonical_owner_repo, checkpoint, delta=delta['id']))
+        return status
+    return {**status, 'reason': 'NO_NEW_PACKET'}
+
+
 def collect(root, db, checkpoint, now, cycle):
     from .github_api import GitHubClient, RequestBudget, BudgetExceeded, classify_failures
     from .discovery import run_discovery
@@ -317,19 +362,8 @@ def collect(root, db, checkpoint, now, cycle):
         result['known_source_check'] = monitor
         if monitor['failures']:
             result['failures'].append({'stage':'KEEP_FRESH','code':'SOURCE_MONITOR_PARTIAL'})
-        # Reuse pending known-source delta queue, never alter implementation pins.
-        for delta in store.list_delta_reviews('PENDING')[:1]:
-            if client.budget.used+4 > getattr(client.budget,'maximum',20):
-                break
-            source = next((s for s in store.list_monitor_sources() if s['source_id']==delta['source_id']),None)
-            if source is None:
-                continue
-            record = db.get_repository(source['github_repository_id'])
-            owner, repository = record.canonical_owner_repo.split('/',1)
-            evidence = client.enrich_repository(owner,repository,'STANDARD',text_limit=6000)
-            if evidence.readme and evidence.latest_commit and evidence.latest_commit.get('sha') == delta['new_head_sha']:
-                result['queued'] += int(_queue(root,db,record,evidence,snapshot,cycle,'SOURCE_DELTA',
-                                              '已知来源变化：'+record.canonical_owner_repo,checkpoint,delta=delta['id']))
+        result['delta_selection'] = _queue_delta(root, db, store, client, snapshot, cycle, checkpoint)
+        result['queued'] += result['delta_selection']['queued']
         result['requests'] = client.budget.used + monitor['request_count'] + result['exploration'].get('community_requests',0)
         result['github_requests'] = client.budget.used + monitor['request_count']
         # A failing query/feed must not pin every later domain behind it.
@@ -457,6 +491,25 @@ def queue_observed_backlog(root, db, checkpoint, cycle, capacity, budget):
     return result
 
 
+def _observation_summary(value):
+    """Keep local paths, skill histories and release prose out of scheduled logs."""
+    result = {k: value[k] for k in ('status', 'observed_at', 'observation_status', 'reason',
+              'comparison', 'installed_version', 'changed_from_previous_observation',
+              'automatic_upgrade') if k in value}
+    if isinstance(value.get('summary'), dict):
+        result['summary'] = {key: n for key, n in value['summary'].items()
+                             if key in {'registered', 'enabled', 'local_entries', 'aliases',
+                                        'cached_plugins', 'integrity_missing', 'managed_unlisted'}
+                             and (n is None or type(n) is int)}
+    if value.get('status') == 'OBSERVED' and isinstance(value.get('actionable'), list):
+        result['review_candidates'] = len(value['actionable'])
+    if isinstance(value.get('published'), dict):
+        result['published_version'] = value['published'].get('version')
+    if isinstance(value.get('notes'), dict):
+        result['notes_status'] = value['notes'].get('status')
+    return result
+
+
 def run_cycle(root, limit=None, now=None, *, collect_new=True):
     from .stage_b import run_stage_b, runner_exit_code
     root = Path(root).absolute()
@@ -487,13 +540,15 @@ def run_cycle(root, limit=None, now=None, *, collect_new=True):
         from .local_inventory import refresh as refresh_local_inventory
         try:
             local_inventory = refresh_local_inventory(root,now) if collect_new else {'status':'FROZEN_FOR_BACKLOG_VALIDATION'}
-        except (OSError,ValueError,KeyError,TypeError) as error:
+        except (OSError,ValueError,KeyError,TypeError,AttributeError) as error:
             local_inventory = {'status':'OBSERVATION_FAILED','reason':type(error).__name__}
         from .official_release_watch import refresh as refresh_official_release
         try:
             official_release = refresh_official_release(root,now) if collect_new else {'status':'FROZEN_FOR_BACKLOG_VALIDATION'}
-        except (OSError,ValueError,KeyError,TypeError) as error:
+        except (OSError,ValueError,KeyError,TypeError,AttributeError) as error:
             official_release = {'status':'OBSERVATION_FAILED','reason':type(error).__name__}
+        local_inventory = _observation_summary(local_inventory)
+        official_release = _observation_summary(official_release)
         budget=acquisition_budget(root)
         review_cap=min(budget['model_calls'],max(1,int(limit))) if limit is not None else budget['model_calls']
         # Leave room for source selection, contract and independent inspection;

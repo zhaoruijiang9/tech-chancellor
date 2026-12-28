@@ -417,7 +417,12 @@ def refresh(root: Path, now: str | None = None, *, force: bool = False) -> dict:
     latest=root/STATE/"latest.json"
     baseline=root/STATE/"last-complete.json"
     def read(path):
-        return json.loads(_read(root,path,(root,),8_000_000).decode("utf-8")) if path.exists() else None
+        if not path.exists():
+            return None
+        value = json.loads(_read(root,path,(root,),8_000_000).decode("utf-8"))
+        if not isinstance(value,dict):
+            raise ValueError("INVENTORY_STATE_OBJECT_REQUIRED")
+        return value
     last=read(latest)
     now=now or utc_now()
     from .autonomous_intelligence import collection_day_due
@@ -457,5 +462,5 @@ def manifest_summary(root: Path) -> dict:
         return {"status":value["status"],"observed_at":value["observed_at"],
                 "summary":value["summary"],"review_candidates":sum(r["action"]!="PRESERVE_CUSTOM" for r in value["recommendations"]),
                 "report":str(root/STATE/"maintenance.md"),"activation_evidence":False}
-    except (OSError,ValueError,TypeError,KeyError):
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
         return {"status":"OBSERVATION_UNAVAILABLE"}

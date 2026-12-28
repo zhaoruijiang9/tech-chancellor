@@ -37,14 +37,27 @@ model/platform/research/method signals can also request reassessment. The adviso
 freshness helper's ninety-day default is separate from worker cadence. No age
 rule replaces or retires anything.
 
-Collection permits forty-six GitHub requests plus a ten-request known-source check,
-two public community pages, and the existing one official feed request. There
-are still at most three Stage-B reviews per invocation; two slots are reserved
-for newly discovered entities. Failed collection backs off
-four hours; ordinary collection runs once per local calendar day. A wake-up
-earlier than yesterday's catch-up does not skip today's discovery. Packet failures reuse the existing
-three-attempt, 60/120-second retry ledger. Successful renewal dates are recorded
-once, so idle replay cannot postpone the next review forever.
+Discovery, known-source monitoring and backlog enrichment share the GitHub
+metadata budget (48 by default). The discovery client reserves a quarter of that
+budget, capped at ten requests, for monitoring. Monitoring uses at most ten of
+the remaining requests. Community pages and the official feed have separate
+limits. If local observations are enabled, the release watcher also reads one
+npm metadata response and optionally one matching GitHub release.
+
+An autonomous cycle defaults to six Stage-B slots out of twelve model calls.
+An explicit `--limit` can lower that cap. Ready host decisions go first and
+unanswered requests leave the slots available. Up to two of the remaining slots
+go to new entities. Collection runs once per local calendar day, with four hours
+of backoff after a failed attempt. Packet retries use the existing three-attempt
+ledger with delays of 60 and 120 seconds. Replaying a completed renewal leaves
+its original review date intact.
+
+The source-delta slot rotates across eligible repositories. A stale observation,
+an exhausted request or an outstanding packet cannot monopolize it. Each target
+commit and release pair has its own review ID. If the source changes during
+review, the old row remains visible as `SUPERSEDED` and a late answer cannot
+update the replacement. Minor follow-up commits retain the original baseline
+and retry count. A completed review changes freshness only.
 
 ## Formal review and attention
 

@@ -183,12 +183,31 @@ def review_packet(root, packet, on_model=None, timeout_seconds=300, reviewer=Non
             raise ValueError('OPPORTUNITY_SOURCE_IDENTITY_MISMATCH')
         source = {'type':'GITHUB','name':repo['canonical_owner_repo'],'url':repo['url'],
                   'revision':origin['source_pin']}
+    delta = None
+    if origin.get('delta_review_id') is not None:
+        from .capability_intelligence import CapabilityStore
+        store = CapabilityStore(db.path)
+        delta = next(iter(store.delta_targets(origin['delta_review_id'])), None)
+        evidence = packet.get('repository_evidence', {})
+        if (not delta or not delta['target_current'] or record is None
+                or delta['status'] not in {'PENDING', 'REVIEWED'}
+                or delta['github_repository_id'] != record.github_repository_id
+                or delta['new_head_sha'] != origin['source_pin']
+                or (evidence.get('latest_commit') or {}).get('sha') != delta['new_head_sha']
+                or (evidence.get('release') or {}).get('tag_name') != delta['new_release_tag']):
+            raise ValueError('UPSTREAM_DELTA_TARGET_CHANGED')
     # Exact packet and profile bind replay; no inference from latest mutable decision.
     key = _digest(packet)
     cache = root/'state/opportunity-reviews'/(key+'.json')
     if check_target(root,cache) != cache:
         raise ValueError('OPPORTUNITY_REVIEW_LINK_REJECTED')
     saved = _cached_interpretation(cache, key)
+    if delta and delta['status'] == 'REVIEWED':
+        # Only replay a review projected by this path. An independently
+        # completed upstream review cannot authorize a new opportunity.
+        if saved is None or not re.match(r'opportunity:[0-9a-f]{64}; packet:' + key + r';',
+                                         delta.get('review_evidence') or ''):
+            raise ValueError('UPSTREAM_DELTA_ALREADY_REVIEWED')
     if saved is not None:
         review, observed_at, invoked = saved['interpretation'], saved['observed_at'], False
     else:
@@ -234,17 +253,12 @@ def review_packet(root, packet, on_model=None, timeout_seconds=300, reviewer=Non
                        'interpretation':review,'interpretation_digest':_digest(review),
                        'runner_evidence':getattr(reviewer,'runner_evidence',{})},handle,ensure_ascii=False,indent=2)
     observation, created = record_opportunity(root,data,return_created=True)
-    if origin.get('delta_review_id') is not None:
-        from .capability_intelligence import CapabilityStore
-        store = CapabilityStore(db.path)
-        delta = next((d for d in store.list_delta_reviews() if d['id']==origin['delta_review_id']),None)
-        if delta is None:
-            raise ValueError('UPSTREAM_DELTA_REVIEW_MISSING')
-        if delta['status'] == 'PENDING':
-            store.complete_delta_review(delta['id'],
-                'OWNER_DECISION_MAY_CHANGE' if data['attention'] else 'NO_RELEVANT_CHANGE'
-                if data['recommendation']=='NO_ACTION' else 'REVIEW_UPDATED',
-                'opportunity:'+observation['evidence_digest']+'; '+data['personal_delta']['expected_improvement'],observed_at)
+    if delta and delta['status'] == 'PENDING':
+        store.complete_delta_review(delta['id'],
+            'OWNER_DECISION_MAY_CHANGE' if data['attention'] else 'NO_RELEVANT_CHANGE'
+            if data['recommendation']=='NO_ACTION' else 'REVIEW_UPDATED',
+            'opportunity:'+observation['evidence_digest']+'; packet:'+key+'; '+
+            data['personal_delta']['expected_improvement'], observed_at)
     return {'opportunity_id':observation['opportunity_id'],'evidence_digest':observation['evidence_digest'],
             'origin':origin['origin'],'incumbent':origin.get('incumbent'),
             'recommendation':data['recommendation'],'renewal_decision':review['renewal_decision'],
