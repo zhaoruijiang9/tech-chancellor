@@ -116,4 +116,11 @@ python -m venv .venv
 - [公开讨论：GitHub Discussions](https://github.com/zhaoruijiang9/tech-chancellor/discussions)
 - 私下联系：**2565455406@qq.com**
 
-[Apache-2.0](LICENSE)。这是早期开发者工具，不声称企业级完备或盈利能力。[更新记录](CHANGELOG.md) · [贡献说明](CONTRIBUTING.md) · [文档索引](docs/README.md)
+## 许可协议
+
+当前开发版采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)，源码可见。
+第 2 条将 Anthropic, PBC 及条款中定义的相关方排除在授权范围外。
+独立用户使用工具的条件见第 2(c) 条。
+[v0.2.0](https://github.com/zhaoruijiang9/tech-chancellor/blob/v0.2.0/LICENSE) 及更早发布版本保留原许可。
+
+这是早期开发者工具，不声称企业级完备或盈利能力。[更新记录](CHANGELOG.md) · [贡献说明](CONTRIBUTING.md) · [文档索引](docs/README.md)

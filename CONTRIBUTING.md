@@ -19,6 +19,9 @@ contributions are welcome.
 
 Keep changes focused, explain the user value, preserve the safety boundaries, and include or update tests when behavior changes. Do not add credentials, tokens, recovery information, personal runtime databases, trading data, or private project snapshots.
 
+Contribute only material you have the right to share under the
+[project license](LICENSE) (MITNC-1.0). Preserve any third-party notices.
+
 ## Security
 
 Do not publish credentials or other sensitive security information in an Issue or pull request. For private contact, email `2565455406@qq.com`. Issues are the primary bug and feature channel; Discussions are for open design, usage, and capability conversations.

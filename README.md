@@ -124,4 +124,12 @@ Bugs, useful/noisy discoveries, capability recommendations, installation problem
 - [GitHub Discussions](https://github.com/zhaoruijiang9/tech-chancellor/discussions)
 - Private contact: **2565455406@qq.com**
 
-[Apache-2.0](LICENSE). v0.2.0 is an early developer tool, not an enterprise-readiness or profitability claim. [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Documentation](docs/README.md)
+## License
+
+The development branch uses [MIT + NO CLAUDE (MITNC-1.0)](LICENSE),
+a source-available license. Section 2 excludes Anthropic, PBC and the parties
+defined there. Independent users should see Section 2(c) for tool use.
+The [v0.2.0 release](https://github.com/zhaoruijiang9/tech-chancellor/blob/v0.2.0/LICENSE)
+and earlier releases keep their original licenses.
+
+v0.2.0 is an early developer tool, not an enterprise-readiness or profitability claim. [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Documentation](docs/README.md)
