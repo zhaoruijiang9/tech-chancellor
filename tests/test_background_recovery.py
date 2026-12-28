@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import shutil
 import tempfile
@@ -258,13 +259,22 @@ class BackgroundRecoveryTests(unittest.TestCase):
         (self.root / 'scripts').mkdir(exist_ok=True)
         shutil.copy2(wrapper.parent / 'scripts/scheduled_runtime.ps1', self.root / 'scripts/scheduled_runtime.ps1')
         (self.root / 'run_scheduled_activation.ps1').write_text('exit 0')
+        # Hosted runners and developer machines can have multiple interpreters.
+        # Put an inert second match last to exercise PATH ordering in PowerShell.
+        extra = self.root / 'second-python'
+        extra.mkdir()
+        (extra / 'pythonw.exe').touch()
+        env = {**os.environ, 'PATH': os.environ['PATH'] + os.pathsep + str(extra)}
         for status, code, expected in [('CHANCELLOR_SUCCESS_NO_PENDING', 0, 0), ('CHANCELLOR_SUCCESS_NO_WORK', 0, 0),
                 ('CHANCELLOR_NOT_EVALUATED', 1, 1), ('INVALID', 0, 1)]:
             (self.root / 'run.py').write_text(f'import json\nprint(json.dumps({{"status": {status!r}, "run_id": "fixture"}}))\nraise SystemExit({code})\n')
             result = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-File', str(self.root / wrapper.name), '-Limit', '1'],
-                                    cwd=self.root, capture_output=True, timeout=30,
+                                    cwd=self.root, env=env, capture_output=True, timeout=30,
                                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            self.assertEqual(result.returncode, expected, f'{status}: {result.stderr!r}')
+            if result.returncode != expected:
+                log = self.root / 'state/background-runner.jsonl'
+                last = log.read_text(encoding='utf-8-sig').splitlines()[-1] if log.is_file() else 'startup failed'
+                self.fail(f'{status} expected exit {expected}, got {result.returncode}. {last}')
         records = [json.loads(line.lstrip('\ufeff')) for line in (self.root / 'state/background-runner.jsonl').read_text(encoding='utf-8').splitlines()]
         self.assertTrue(any(row['reason_code'] == 'RUNNER_COMPLETE' and row['process_exit'] == 0 for row in records))
         self.assertTrue(any(row['reason_code'] == 'STAGE_B_PROCESS_FAILURE' and row['process_exit'] == 1 for row in records))

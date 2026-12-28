@@ -19,7 +19,9 @@ function Initialize-PtiScheduledRuntime([string]$Root) {
         $python = $venvPythonw
     }
     if (-not $python) {
-        $command = Get-Command pythonw -CommandType Application -ErrorAction SilentlyContinue
+        # -CommandType Application can return every match. ProcessStartInfo
+        # requires one path. Honor PATH precedence even on multi-Python hosts.
+        $command = Get-Command pythonw.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($command) { $python = $command.Source }
     }
     if (-not $python) { throw 'PYTHON_NOT_CONFIGURED' }
@@ -65,7 +67,7 @@ function Invoke-PtiScheduledProbe([string]$Root, [string]$Python, [string]$Launc
 function Get-PtiGitHubToken {
     # Explicit process credentials take precedence. Only consult a signed-in CLI on opt-in.
     if ($env:GH_TOKEN -or $env:GITHUB_TOKEN -or $env:PTI_USE_GH_AUTH -ne '1') { return $null }
-    $gh = Get-Command gh -CommandType Application -ErrorAction SilentlyContinue
+    $gh = Get-Command gh.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $gh) { return $null }
     $psi = [Diagnostics.ProcessStartInfo]::new()
     $psi.FileName = $gh.Source
