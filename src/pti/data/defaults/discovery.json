@@ -16,7 +16,7 @@
     "review_candidate_cap": 2,
     "community_sources": [
       "GITHUB_WEEKLY_TRENDING",
-      "SKILLS_WEEKLY_TRENDING"
+      "SKILLS_DIRECTORY"
     ],
     "community_metadata_cap": 12
   },

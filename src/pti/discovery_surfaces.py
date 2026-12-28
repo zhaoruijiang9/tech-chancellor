@@ -14,7 +14,7 @@ from .models import utc_now
 
 SOURCES = {
     'GITHUB_WEEKLY_TRENDING': 'https://github.com/trending?since=weekly',
-    'SKILLS_WEEKLY_TRENDING': 'https://www.skills.sh/trending',
+    'SKILLS_DIRECTORY': 'https://www.skills.sh/',
 }
 MAX_BYTES = 1048576
 MAX_ENTITIES = 40
@@ -32,7 +32,14 @@ def _text(html):
     return re.sub(r'\s+', ' ', ' '.join(parser.parts)).strip()[:600]
 
 
+def _source_id(source):
+    # The former weekly board now redirects to the directory. Preserve old
+    # config files, but never attribute a directory listing to a weekly rank.
+    return 'SKILLS_DIRECTORY' if source == 'SKILLS_WEEKLY_TRENDING' else source
+
+
 def parse_surface(source, html):
+    source = _source_id(source)
     url = SOURCES[source]
     rows = []
     if source == 'GITHUB_WEEKLY_TRENDING':
@@ -77,7 +84,10 @@ class _FixedRedirect(urllib.request.HTTPRedirectHandler):
 
 def fetch_surfaces(config):
     sources = config.get('community_sources', [])
-    if (not isinstance(sources, list) or len(sources) > 2 or len(set(sources)) != len(sources)
+    if not isinstance(sources, list) or not all(isinstance(x, str) for x in sources):
+        raise ValueError('FIXED_COMMUNITY_SOURCES_REQUIRED')
+    sources = [_source_id(x) for x in sources]
+    if (len(sources) > 2 or len(set(sources)) != len(sources)
             or any(source not in SOURCES for source in sources)):
         raise ValueError('FIXED_COMMUNITY_SOURCES_REQUIRED')
     rows, failures = [], []
@@ -91,8 +101,10 @@ def fetch_surfaces(config):
                 raise ValueError('COMMUNITY_BYTE_BUDGET')
             rows.extend(parse_surface(source, data.decode('utf-8')))
         except (OSError, ValueError, UnicodeError) as error:
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()
             failures.append({'code':'HTTP_'+str(error.code) if isinstance(error, urllib.error.HTTPError)
-                             else str(error) if isinstance(error, ValueError) else type(error).__name__,
+                             else str(error) if re.fullmatch(r'COMMUNITY_[A-Z_]+', str(error)) else type(error).__name__,
                              'source':source, 'message':'Public discovery page unavailable or changed'})
     return rows, failures
 
@@ -100,7 +112,7 @@ def fetch_surfaces(config):
 def resolve_surfaces(config, client, db, hits, run_id):
     rows, failures = fetch_surfaces(config)
     # Round-robin sources so one large board cannot consume every lookup.
-    groups = [[r for r in rows if r['source_id'] == source] for source in config.get('community_sources', [])]
+    groups = [[r for r in rows if r['source_id'] == _source_id(source)] for source in config.get('community_sources', [])]
     ordered = [group[index] for index in range(MAX_ENTITIES) for group in groups if index < len(group)]
     resolved, lookups = {}, 0
     maximum = max(0, min(int(config.get('community_metadata_cap', 12)), 16))

@@ -58,6 +58,9 @@ class DiscoveryFairnessTests(unittest.TestCase):
         skills = '<a href="/new/tool/workflow">workflow</a><a href="/site/example.com/skill">not a repo</a>'
         surfaces = parse_surface('GITHUB_WEEKLY_TRENDING', trending) + parse_surface('SKILLS_WEEKLY_TRENDING', skills)
         self.assertEqual(len(surfaces),2)
+        self.assertEqual(surfaces[1]['source_url'], 'https://www.skills.sh/')
+        self.assertIsNone(surfaces[1]['weekly_stars_claim'])
+        self.assertEqual(surfaces[1:], parse_surface('SKILLS_DIRECTORY', skills))
         with self.assertRaisesRegex(ValueError,'SOURCE_SHAPE_CHANGED'):
             parse_surface('GITHUB_WEEKLY_TRENDING','<html>layout changed</html>')
         with tempfile.TemporaryDirectory() as directory:
@@ -79,7 +82,7 @@ class DiscoveryFairnessTests(unittest.TestCase):
             self.assertEqual([x.candidate.name for x in result.decisions], ['new/tool'])
             self.assertEqual(client.calls, ['query','metadata:new/tool'])
             self.assertEqual({p['source_id'] for p in result.decisions[0].source_provenance},
-                             {'GITHUB_WEEKLY_TRENDING','SKILLS_WEEKLY_TRENDING'})
+                             {'GITHUB_WEEKLY_TRENDING','SKILLS_DIRECTORY'})
             self.assertTrue(all(p['authority']=='COMMUNITY_DISCOVERY_SIGNAL' for p in result.decisions[0].source_provenance))
             self.assertEqual(result.exploration['raw_unique_entities'], 3)
             self.assertEqual(result.exploration['new_entities_selected'], 1)

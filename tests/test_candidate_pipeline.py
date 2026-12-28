@@ -213,6 +213,25 @@ class CandidatePipelineTests(unittest.TestCase):
         self.assertEqual(len(self.db.list_activation_queue("PENDING")), 1)
         self.assertEqual(self.db.list_activation_queue()[0]["attempt_count"], 0)
 
+    def test_opportunity_cannot_consume_formal_slot_or_receive_its_provenance(self):
+        from pti.candidate_pipeline import find_existing_packet
+        item = evaluation()
+        self.persist(item)
+        root = self.root / "chancellor_pending"
+        root.mkdir(exist_ok=True)
+        other = root / "opportunity-7.json"
+        raw = json.dumps({"repository_identity": {"github_repository_id": 7},
+                          "autonomous_opportunity": {"origin": "DISCOVERY"}})
+        other.write_text(raw, encoding="utf-8")
+        self.assertIsNone(find_existing_packet(self.root, 7, active_only=True))
+        other.rename(root / "opportunity-7.processed.json")
+        self.assertIsNone(find_existing_packet(self.root, 7))
+        other.write_text(raw, encoding="utf-8")
+        formal = write_chancellor_pending(self.root, [item], "test", limit=1)
+        self.assertEqual(len(formal), 1)
+        self.assertNotEqual(formal[0], other)
+        self.assertEqual(other.read_text(encoding="utf-8"), raw)
+
     def test_authorized_rereview_can_follow_a_completed_packet(self):
         item = evaluation()
         self.persist(item)

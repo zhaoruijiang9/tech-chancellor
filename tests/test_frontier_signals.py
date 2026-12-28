@@ -161,3 +161,20 @@ class FrontierTests(unittest.TestCase):
         self.assertEqual(item['renewal']['incumbent']['kind'],'METHOD')
         self.assertEqual(personal_snapshot(self.root),snapshot)
         self.assertFalse(result['opportunity_results'][0]['trial_policy']['automatic_execution'])
+
+    def test_regional_redirect_is_reported_without_following_or_archiving_target(self):
+        from pti.frontier_signals import _FixedRedirect, collect_frontier
+        (self.root/'config/frontier_sources.json').write_text(json.dumps({
+            'collection_policy': 'DAILY_PUBLIC_READ', 'provider': 'CLAUDE_PLATFORM', 'lookback_days': 45}))
+        def blocked(*args):
+            _FixedRedirect().redirect_request(None, None, 307, '', {},
+                'https://www.anthropic.com/app-unavailable-in-region?private=1#_')
+        checkpoint = {}
+        with patch('pti.frontier_signals.fetch_feed', side_effect=blocked):
+            result = collect_frontier(self.root, checkpoint, '2026-10-05T00:00:00Z', 'blocked')
+        self.assertEqual(result['failures'][0]['code'], 'FRONTIER_REGION_UNAVAILABLE')
+        self.assertNotIn('private', json.dumps(checkpoint))
+        self.assertNotIn('last_collection', checkpoint['frontier_source'])
+        with self.assertRaisesRegex(ValueError, 'FRONTIER_REDIRECT_REJECTED'):
+            _FixedRedirect().redirect_request(None, None, 307, '', {},
+                'https://www.anthropic.com.example.com/app-unavailable-in-region')

@@ -19,7 +19,9 @@ The reader streams newest-first RSS entries until the recent window ends, with
 a 128 KiB read budget and at most 50 recent entries. Each entry must have an
 official URL, a dated publisher item and bounded text. HTML is reduced to text;
 XML declarations/entities, non-RSS responses and unexpected redirects are
-rejected. Fetches use no cookies, credentials or environment proxy credentials.
+rejected. A redirect to the publisher's regional unavailability page is
+reported as `FRONTIER_REGION_UNAVAILABLE`. The page is never followed and
+the last successful collection time is preserved. Fetches use no cookies, credentials or environment proxy credentials.
 Conditional headers are reused when supplied by the publisher. When no validators
 are supplied, a later poll still reads the bounded recent window and compares
 content fingerprints; it does not claim a server-side delta API.

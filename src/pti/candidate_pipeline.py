@@ -118,7 +118,12 @@ def find_existing_packet(root: Path, repository_id: int, *, active_only: bool = 
             continue
         try:
             packet = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(packet, dict) and int(packet.get("repository_identity", {}).get("github_repository_id", -1)) == repository_id:
+            # Opportunity interpretations do not write formal Chancellor decisions.
+            # They must never consume a candidate's handoff or inherit its provenance.
+            if not isinstance(packet, dict) or packet.get("autonomous_opportunity"):
+                continue
+            identity = packet.get("repository_identity")
+            if isinstance(identity, dict) and int(identity.get("github_repository_id", -1)) == repository_id:
                 return path
         except (OSError, ValueError, TypeError):
             continue

@@ -2,6 +2,7 @@
 import json
 import re
 import urllib.request
+from urllib.parse import urlsplit
 import urllib.error
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
@@ -190,8 +191,11 @@ def queue_signal(root,signal,snapshot,cycle,incumbent=None):
 
 class _FixedRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,req,fp,code,msg,headers,newurl):
-        if newurl!=FEED:raise ValueError('FRONTIER_REDIRECT_REJECTED')
-        return super().redirect_request(req,fp,code,msg,headers,newurl)
+        target = urlsplit(newurl)
+        if (target.scheme, target.netloc, target.path) == (
+                'https', 'www.anthropic.com', '/app-unavailable-in-region'):
+            raise ValueError('FRONTIER_REGION_UNAVAILABLE')
+        raise ValueError('FRONTIER_REDIRECT_REJECTED')
 
 
 def fetch_feed(headers,now,lookback_days):
@@ -280,6 +284,12 @@ def collect_frontier(root,checkpoint,now,cycle):
         result['status']=fetched['status']
     except (OSError,ValueError,KeyError,TypeError,ET.ParseError) as error:
         result['status']='PARTIAL_FAILURE'
-        result['failures']=[{'stage':'FRONTIER_SOURCE','code':'HTTP_'+str(error.code) if isinstance(error,urllib.error.HTTPError) else type(error).__name__}]
+        # Never persist a redirect target, response text or a local exception message.
+        code = type(error).__name__
+        if isinstance(error, urllib.error.HTTPError):
+            code = 'HTTP_' + str(error.code)
+        elif isinstance(error, ValueError) and re.fullmatch(r'FRONTIER_[A-Z_]+', str(error)):
+            code = str(error)
+        result['failures'] = [{'stage': 'FRONTIER_SOURCE', 'code': code}]
         state['last_failure']=result['failures']
     return result
