@@ -73,8 +73,41 @@ def git(root, *args):
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
 
 
+def read_object(process, oid):
+    """Read one binary-safe cat-file record. Missing or truncated data fails the audit."""
+    expected = oid.encode("ascii")
+    if not re.fullmatch(rb"(?:[0-9a-f]{40}|[0-9a-f]{64})", expected):
+        raise ValueError("Git object ID required")
+    process.stdin.write(expected + b"\n")
+    process.stdin.flush()
+    header = process.stdout.readline().split()
+    if len(header) != 3 or header[0] != expected or not header[2].isdigit():
+        raise ValueError(f"Missing or invalid Git object {oid}")
+    size = int(header[2])
+    content = process.stdout.read(size)
+    if len(content) != size or process.stdout.read(1) != b"\n":
+        raise ValueError(f"Incomplete Git object {oid}")
+    return header[1], content
+
+
 def audit(root, history_base="v0.1.0", revision=None):
-    root = Path(root)
+    # Stream one object at a time in a single process, including non-blob
+    # records in rev-list. Process startup dominates the audit on Windows.
+    command = ["git", "-C", str(root), "cat-file", "--batch"]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
+        try:
+            result = _scan(Path(root), history_base, revision, process)
+            process.stdin.close()
+            if process.wait() != 0:
+                raise subprocess.CalledProcessError(process.returncode, command)
+            return result
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
+def _scan(root, history_base, revision, process):
     entries = git(root, "ls-tree", "-rz", revision).split(b"\0") if revision else git(root, "ls-files", "-sz").split(b"\0")
     files = []
     for entry in entries:
@@ -91,7 +124,9 @@ def audit(root, history_base="v0.1.0", revision=None):
         categories[category] += 1
         if category in {"PERSONAL_RUNTIME", "MACHINE_SPECIFIC_CONFIG", "SECRET_CREDENTIAL"}:
             privacy.append({"path": path, "kind": category})
-        content = git(root, "cat-file", "blob", blob)
+        kind, content = read_object(process, blob)
+        if kind != b"blob":
+            raise ValueError(f"Expected a blob for {path}")
         if b"\0" in content[:8000]:
             continue
         text = content.decode("utf-8", errors="replace")
@@ -101,9 +136,9 @@ def audit(root, history_base="v0.1.0", revision=None):
     historical = []
     for entry in objects:
         blob, _, path = entry.partition(" ")
-        if git(root, "cat-file", "-t", blob).strip() != b"blob":
+        kind, content = read_object(process, blob)
+        if kind != b"blob":
             continue
-        content = git(root, "cat-file", "blob", blob)
         if b"\0" in content[:8000]:
             continue
         historical.extend({"path": path, "blob": blob, **item}

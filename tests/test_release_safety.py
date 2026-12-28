@@ -38,6 +38,41 @@ class ReleaseSafetyTests(unittest.TestCase):
         self.assertEqual(findings[0]["kind"], "GITHUB_TOKEN")
         self.assertNotIn(synthetic, json.dumps(findings))
 
+    def test_batch_audit_finds_historical_secrets_after_binary_and_empty_blobs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            def commit(message):
+                audit.git(root, "add", ".")
+                audit.git(root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                          "-c", "commit.gpgSign=false", "commit", "-q", "-m", message)
+            audit.git(root, "init", "-q")
+            (root / "base").write_bytes(b"base")
+            commit("base")
+            audit.git(root, "tag", "v0.1.0")
+            (root / "binary").write_bytes(b"\0\n" * 64000)
+            (root / "empty").write_bytes(b"")
+            token = "ghp_" + "Z" * 36
+            source = root / "file with spaces"
+            source.write_bytes(("text\n" + token).encode())
+            commit("synthetic finding")
+            source.write_bytes(b"clean")
+            commit("clean tip")
+            for revision in ("HEAD", None):
+                result = audit.audit(root, revision=revision)
+                self.assertEqual((result["status"], result["tree_secret_findings"]), ("BLOCKED", []))
+                self.assertEqual([(i["path"], i["line"]) for i in result["history_secret_findings"]],
+                                 [(source.name, 2)])
+                self.assertNotIn(token, json.dumps(result))
+
+    def test_batch_audit_fails_closed_when_object_is_missing_or_incomplete(self):
+        from io import BytesIO
+        from types import SimpleNamespace
+        oid = "a" * 40
+        for response in (" missing\n", " blob 4\nab\n", " blob 2\nxy", " blob 1\nx!"):
+            process = SimpleNamespace(stdin=BytesIO(), stdout=BytesIO((oid + response).encode()))
+            with self.assertRaises(ValueError):
+                audit.read_object(process, oid)
+
     def test_usage_defaults_and_local_overrides_do_not_create_state(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
