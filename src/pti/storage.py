@@ -80,6 +80,9 @@ class Database:
                 status TEXT, request_count INTEGER NOT NULL DEFAULT 0,
                 candidate_count INTEGER NOT NULL DEFAULT 0, failure_count INTEGER NOT NULL DEFAULT 0
             )""")
+            scan_columns = {row[1] for row in connection.execute("PRAGMA table_info(scan_runs)")}
+            if "failure_class" not in scan_columns:
+                connection.execute("ALTER TABLE scan_runs ADD COLUMN failure_class TEXT")
             connection.execute("""CREATE TABLE IF NOT EXISTS candidate_observations (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, scan_run_id TEXT NOT NULL,
                 github_repository_id INTEGER NOT NULL, discovery_domain TEXT NOT NULL,
@@ -524,13 +527,14 @@ class Database:
                  enrichment_level, json.dumps(enrichment_failures, ensure_ascii=False), record.last_seen))
 
     def finish_scan_run(self, run_id: str, status: str, request_count: int, failure_count: int,
-                        completed_at: str, candidate_count: int | None = None) -> None:
+                        completed_at: str, candidate_count: int | None = None,
+                        failure_class: str | None = None) -> None:
         with self._connect() as connection:
             if candidate_count is None:
                 candidate_count = connection.execute("SELECT count(*) FROM candidate_observations WHERE scan_run_id = ?", (run_id,)).fetchone()[0]
             connection.execute("""UPDATE scan_runs SET completed_at = ?, status = ?, request_count = ?,
-                candidate_count = ?, failure_count = ? WHERE run_id = ?""",
-                (completed_at, status, request_count, candidate_count, failure_count, run_id))
+                candidate_count = ?, failure_count = ?, failure_class = ? WHERE run_id = ?""",
+                (completed_at, status, request_count, candidate_count, failure_count, failure_class, run_id))
 
     def record_chancellor_decision(self, repository_id: int, decision: dict, packet_name: str,
                                    scan_run_id: str | None = None) -> None:

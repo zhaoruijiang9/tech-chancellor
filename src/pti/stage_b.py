@@ -17,13 +17,17 @@ from .models import utc_now
 from .activation_runtime import postprocess_semantic_decision
 from .human_toolbox import build_human_toolbox
 from .background_queue import inventory, get_packet_state, record_attempt, set_packet_state, recorded_decision
+from .process_bounds import run_with_tree_timeout
+from .heartbeat import beat
+from .host_review import review_mode
 
 CODEX_EXE = Path(os.environ.get("PTI_CODEX_EXE") or shutil.which("codex") or "codex")
 
 
 def runner_exit_code(result: dict) -> int:
     return 0 if result['status'] in {'CHANCELLOR_SUCCESS', 'CHANCELLOR_SUCCESS_NO_PENDING',
-        'CHANCELLOR_SUCCESS_NO_WORK', 'CHANCELLOR_ALREADY_ACTIVE'} else 1
+        'CHANCELLOR_SUCCESS_NO_WORK', 'CHANCELLOR_ALREADY_ACTIVE',
+        'CHANCELLOR_HOST_REVIEW_REQUIRED'} else 1
 
 
 class ReviewFailure(RuntimeError):
@@ -94,6 +98,7 @@ def run_stage_b(root: str | Path, limit: int = 5, repository: str | None = None,
     codex_invocations = 0
     activation_results: list[dict[str, Any]] = []
     opportunity_results: list[dict[str, Any]] = []
+    host_reviews: list[dict[str, Any]] = []
     run_id = uuid.uuid4().hex[:12]
     started_at = utc_now()
     started_clock = time.monotonic()
@@ -113,9 +118,11 @@ def run_stage_b(root: str | Path, limit: int = 5, repository: str | None = None,
             active_packets = [path for path in active_packets if
                               json.loads(path.read_text(encoding="utf-8")).get("repository_identity",{}).get("canonical_owner_repo", "").lower() == repository.lower()]
         db.start_stage_b_run(run_id, os.environ.get("PTI_TRIGGER", "scheduler"), started_at, len(active_packets))
+        beat(root, 'STAGE_B_START', run_id=run_id, packets=len(active_packets))
         with db._connect() as connection:
             queue = {item['packet']: item for item in inventory(root, connection)}
         for path in active_packets:
+            beat(root, 'STAGE_B_PACKET', run_id=run_id, packet=path.name)
             if queue.get(path.name, {}).get('classification') == 'ORPHANED_STATE':
                 failures.append({'packet': path.name, 'code': 'ORPHANED_PENDING_PACKET', 'stage': 'ADMISSION',
                                  'retryable': False, 'next_action': 'MANUAL_DIAGNOSIS_REQUIRED'})
@@ -166,6 +173,35 @@ def run_stage_b(root: str | Path, limit: int = 5, repository: str | None = None,
                     review_schema = root / 'config/gap_chancellor_review.schema.json'
                     if not review_schema.is_file():
                         review_schema = Path(__file__).parent / 'data/defaults/gap_chancellor_review.schema.json'
+                host_output = None
+                if review_mode(root) == 'HOST':
+                    from .host_review import (HostReviewPending, HostOpportunityReviewer,
+                                              mark_pending, resolve_formal_decision)
+                    if packet.get('autonomous_opportunity'):
+                        from .opportunity_review import review_packet
+                        try:
+                            result = review_packet(root, packet, reviewer=HostOpportunityReviewer(root))
+                        except HostReviewPending as pending:
+                            mark_pending(db, active_path.name, packet)
+                            retry_packet(packet_path)
+                            host_reviews.append({'packet': active_path.name, 'kind': pending.kind,
+                                                 'request': str(pending.path)})
+                            continue
+                        opportunity_results.append(result)
+                        set_packet_state(db, active_path.name, 'PROJECTED', projection_complete=True)
+                        complete_packet(packet_path)
+                        set_packet_state(db, active_path.name, 'COMPLETE', projection_complete=True)
+                        processed += 1
+                        continue
+                    try:
+                        host_output = resolve_formal_decision(root, active_path.name, packet,
+                                                              review_schema, _prompt(packet))
+                    except HostReviewPending as pending:
+                        mark_pending(db, active_path.name, packet)
+                        retry_packet(packet_path)
+                        host_reviews.append({'packet': active_path.name, 'kind': pending.kind,
+                                             'request': str(pending.path)})
+                        continue
                 record_attempt(db, active_path.name, packet)
                 if packet.get('autonomous_opportunity'):
                     from .opportunity_review import review_packet
@@ -183,13 +219,17 @@ def run_stage_b(root: str | Path, limit: int = 5, repository: str | None = None,
                     continue
                 decision, current = recorded_decision(db, active_path.name, packet)
                 if decision is None:
-                    codex_invocations += 1
-                    completed = subprocess.run(
-                        [str(CODEX_EXE), "exec", *model_args, "--cd", str(root), "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check", "--output-schema", str(review_schema), "--output-last-message", str(raw_path), "-"],
-                        input=_prompt(packet), text=True, encoding="utf-8", errors="replace", capture_output=True,
-                        timeout=max(1,min(300,time_budget_seconds-(time.monotonic()-started_clock))) if time_budget_seconds is not None else 300, check=False,
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                    )
+                    if host_output is not None:
+                        raw_path.write_text(json.dumps(host_output, ensure_ascii=False), encoding="utf-8")
+                        completed = subprocess.CompletedProcess([], 0, "", "")
+                    else:
+                        codex_invocations += 1
+                        completed = run_with_tree_timeout(
+                            [str(CODEX_EXE), "exec", *model_args, "--cd", str(root), "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check", "--output-schema", str(review_schema), "--output-last-message", str(raw_path), "-"],
+                            input_text=_prompt(packet),
+                            timeout=max(1,min(300,time_budget_seconds-(time.monotonic()-started_clock))) if time_budget_seconds is not None else 300,
+                            encoding="utf-8",
+                        )
                     if completed.returncode != 0:
                         detail = (completed.stderr or completed.stdout or '').lower()
                         code = ('CODEX_AUTH_REQUIRED' if 'authentication required' in detail or 'not logged in' in detail else
@@ -256,22 +296,29 @@ def run_stage_b(root: str | Path, limit: int = 5, repository: str | None = None,
                 failures.append({'packet': active_path.name, 'code': code, 'stage': phase,
                     'retryable': retry_state == 'RETRYABLE_FAILURE',
                     'next_action': 'WAIT_FOR_BACKOFF' if retry_state == 'RETRYABLE_FAILURE' else 'MANUAL_DIAGNOSIS_REQUIRED'})
-        status = ('CHANCELLOR_PARTIAL_FAILURE' if processed else 'CHANCELLOR_NOT_EVALUATED') if failures else (
-            'CHANCELLOR_SUCCESS_NO_PENDING' if not list_active_pending_packets(pending_root) else
-            'CHANCELLOR_SUCCESS' if processed else 'CHANCELLOR_SUCCESS_NO_WORK')
+        if host_reviews and not processed and not failures:
+            status = 'CHANCELLOR_HOST_REVIEW_REQUIRED'
+        else:
+            status = ('CHANCELLOR_PARTIAL_FAILURE' if processed else 'CHANCELLOR_NOT_EVALUATED') if failures else (
+                'CHANCELLOR_SUCCESS_NO_PENDING' if not list_active_pending_packets(pending_root) else
+                'CHANCELLOR_SUCCESS' if processed else 'CHANCELLOR_SUCCESS_NO_WORK')
         finished_at = utc_now()
         db.finish_stage_b_run(run_id, finished_at, status, claimed, codex_invocations, processed,
                               len(failures), not active_packets, False, runner_exit_code({'status': status}))
         if processed:
             build_library(root)
         build_human_toolbox(root)
+        beat(root, 'STAGE_B_DONE', run_id=run_id, status=status, processed=processed,
+             failures=len(failures))
         return {"status": status, "run_id": run_id, "started_at": started_at, "completed_at": finished_at,
                 "claimed": claimed, "codex_invocations": codex_invocations, "processed": processed, "model": model or "CODEX_CONFIG_DEFAULT",
                 "failures": failures, "activation_results": activation_results,
-                "opportunity_results":opportunity_results,"budget_stop":budget_stop}
+                "opportunity_results":opportunity_results,"host_reviews":host_reviews,
+                "budget_stop":budget_stop}
     except Exception:
         db.finish_stage_b_run(run_id, utc_now(), "CHANCELLOR_NOT_EVALUATED", claimed, codex_invocations,
                               processed, len(failures) + 1, not active_packets, False, 1)
         raise
     finally:
+        beat(root, 'STAGE_B_FINISHED', run_id=run_id)
         lock.release()

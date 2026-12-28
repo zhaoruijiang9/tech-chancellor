@@ -117,7 +117,7 @@ class ReleaseSafetyTests(unittest.TestCase):
             from pti.models import RepositoryRecord
             db.upsert_repository(RepositoryRecord(1, 'example/project', 'https://github.com/example/project'))
             failed = subprocess.CompletedProcess([], 1, stdout="", stderr="Authentication required: run codex login")
-            with patch("pti.stage_b.subprocess.run", return_value=failed):
+            with patch("pti.stage_b.run_with_tree_timeout", return_value=failed):
                 result = run_stage_b(root)
             self.assertEqual(result["failures"][0]["code"], 'CODEX_AUTH_REQUIRED')
             self.assertEqual(result["processed"], 0)

@@ -1,18 +1,18 @@
 """Small gap-directed adapter over the existing Radar and canonical review pipeline."""
 import json
 import uuid
-import subprocess
 import re
 from pathlib import Path
 
 from .cli import validate_output_root
 from .discovery import run_discovery
 from .gap_engine import GapStore
-from .github_api import GitHubClient, RequestBudget
+from .github_api import GitHubClient, RequestBudget, classify_failures
 from .models import utc_now
 from .reporting import write_chancellor_pending
 from .runtime_lock import CrashSafeLock, LockState
 from .storage import Database
+from .process_bounds import run_with_tree_timeout
 
 
 def suggested_queries(intent):
@@ -75,10 +75,9 @@ def select_for_gap(root, gap_id):
     from .stage_b import CODEX_EXE, stage_b_model
     model = stage_b_model(root)
     model_args = ['--model', model] if model else []
-    completed = subprocess.run([str(CODEX_EXE), 'exec', *model_args, '--cd', str(root), '--sandbox', 'read-only',
+    completed = run_with_tree_timeout([str(CODEX_EXE), 'exec', *model_args, '--cd', str(root), '--sandbox', 'read-only',
         '--ephemeral', '--skip-git-repo-check', '--output-schema', str(schema), '--output-last-message', str(output), '-'],
-        input=prompt, text=True, encoding='utf-8', errors='replace', capture_output=True, timeout=300, check=False,
-        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        input_text=prompt, timeout=300, encoding='utf-8')
     if completed.returncode != 0:
         raise ValueError('FORMAL_GAP_COMPARISON_FAILED_' + str(completed.returncode))
     result = json.loads(output.read_text(encoding='utf-8'))
@@ -180,7 +179,9 @@ def discover_for_gap(root, gap_id, queries, *, client=None, raw_cap=30, deep_cap
             enrichment_failures = [{'repository_id': e.candidate.github_repository_id, **failure}
                 for e in run.decisions for failure in e.repository_evidence.get('failures', [])]
             status = 'GAP_DISCOVERY_PARTIAL' if run.failures or enrichment_failures else 'GAP_DISCOVERY_SUCCESS'
-            db.finish_scan_run(run_id, status, run.request_count, len(run.failures) + len(enrichment_failures), utc_now(), len(run.decisions))
+            db.finish_scan_run(run_id, status, run.request_count, len(run.failures) + len(enrichment_failures),
+                               utc_now(), len(run.decisions),
+                               failure_class=classify_failures(run.failures + enrichment_failures))
             with db._connect() as connection:
                 raw_count = connection.execute('SELECT count(DISTINCT github_repository_id) FROM candidate_observations WHERE scan_run_id=?', (run_id,)).fetchone()[0]
             result = {'status': status, 'gap_id': gap_id, 'run_id': run_id, 'discovery_intent': intent,
@@ -192,7 +193,8 @@ def discover_for_gap(root, gap_id, queries, *, client=None, raw_cap=30, deep_cap
                                       'enriched': bool(e.repository_evidence)} for e in run.decisions],
                       'budget': {'raw': raw_cap, 'deep': deep_cap, 'activation': 2, 'promotion': 1}}
         except Exception:
-            db.finish_scan_run(run_id, 'GAP_DISCOVERY_NOT_EVALUATED', 0, 1, utc_now(), 0)
+            db.finish_scan_run(run_id, 'GAP_DISCOVERY_NOT_EVALUATED', 0, 1, utc_now(), 0,
+                               failure_class='SYSTEM')
             raise
         directory = root / 'state/gap-discovery'
         directory.mkdir(parents=True, exist_ok=True)

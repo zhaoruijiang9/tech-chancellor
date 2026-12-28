@@ -89,7 +89,7 @@ class UpstreamReviewTests(unittest.TestCase):
 
         def run(command, **kwargs):
             seen["command"] = command
-            seen["prompt"] = kwargs["input"]
+            seen["prompt"] = kwargs["input_text"]
             Path(command[command.index("--output-last-message") + 1]).write_text(
                 '{"outcome":"REVALIDATION_REQUIRED","evidence":"v2 claims isolation; local revalidation remains necessary."}',
                 encoding="utf-8",
@@ -100,7 +100,7 @@ class UpstreamReviewTests(unittest.TestCase):
             "ahead_by": 1, "total_commits": 1,
             "commits": [{"commit": {"message": "fix: isolate worktree"}}],
             "files": [{"filename": "src/worktree.py"}],
-        })), patch("pti.upstream_review.subprocess.run", side_effect=run):
+        })), patch("pti.upstream_review.run_with_tree_timeout", side_effect=run):
             result = review_pending_deltas(self.store, reviewer)
 
         self.assertEqual(result["reviewed"], 1)

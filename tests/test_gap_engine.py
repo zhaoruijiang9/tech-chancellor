@@ -333,13 +333,13 @@ class GapEngineTests(unittest.TestCase):
             path.write_text(json.dumps({'decision': decision, 'gap_assessment': assessment()}), encoding='utf-8')
             from subprocess import CompletedProcess
             return CompletedProcess(command, 0, '', '')
-        with patch('pti.runtime_lock._process_info', return_value=None), patch('pti.stage_b.subprocess.run', side_effect=codex):
+        with patch('pti.runtime_lock._process_info', return_value=None), patch('pti.stage_b.run_with_tree_timeout', side_effect=codex):
             review = run_stage_b(self.root, limit=1)
         self.assertEqual(review['processed'], 1, review)
         best = self.store.select_best(gap['gap_id'])
         self.assertEqual(best['assessment']['fit'], 'DIRECT')
         self.assertEqual(self.store.get(gap['gap_id'])['status'], 'SOLUTION_REQUIRES_APPROVAL')
-        with patch('pti.runtime_lock._process_info', return_value=None), patch('pti.stage_b.subprocess.run') as repeated:
+        with patch('pti.runtime_lock._process_info', return_value=None), patch('pti.stage_b.run_with_tree_timeout') as repeated:
             replay = run_stage_b(self.root, limit=1)
         self.assertEqual(replay['processed'], 0)
         repeated.assert_not_called()
@@ -349,7 +349,7 @@ class GapEngineTests(unittest.TestCase):
         processed.replace(self.root / 'chancellor_pending' / packet_name)
         with self.db._connect() as connection:
             connection.execute("UPDATE capability_gaps SET status='DEFERRED' WHERE gap_id=?", (gap['gap_id'],))
-        with patch('pti.runtime_lock._process_info', return_value=None), patch('pti.stage_b.subprocess.run') as closed_replay:
+        with patch('pti.runtime_lock._process_info', return_value=None), patch('pti.stage_b.run_with_tree_timeout') as closed_replay:
             result = run_stage_b(self.root, limit=1)
         closed_replay.assert_not_called()
         self.assertEqual(result['processed'], 1)
@@ -439,19 +439,19 @@ class GapEngineTests(unittest.TestCase):
         self.review(gap['gap_id'], 7, assessment('DIRECT', 1), 'CANDIDATE_FOR_QUARANTINE')
         self.review(gap['gap_id'], 8, assessment('DIRECT', 3))
         def codex(command, **kwargs):
-            self.assertIn('example/tool8', kwargs['input'])
-            self.assertIn('example/tool7', kwargs['input'])
+            self.assertIn('example/tool8', kwargs['input_text'])
+            self.assertIn('example/tool7', kwargs['input_text'])
             path = Path(command[command.index('--output-last-message') + 1])
             path.write_text(json.dumps({'repository_id': 8, 'rationale': 'Better source relationships beyond packing convenience'}), encoding='utf-8')
             from subprocess import CompletedProcess
             return CompletedProcess(command, 0, '', '')
-        with patch('pti.gap_discovery.subprocess.run', side_effect=codex):
+        with patch('pti.gap_discovery.run_with_tree_timeout', side_effect=codex):
             result = select_for_gap(self.root, gap['gap_id'])
         self.assertEqual(result['repository_id'], 8)
         with self.db._connect() as connection:
             row = connection.execute('SELECT rationale FROM gap_selections').fetchone()
         self.assertIn('relationships', row[0])
-        with patch('pti.gap_discovery.subprocess.run') as repeated:
+        with patch('pti.gap_discovery.run_with_tree_timeout') as repeated:
             again = select_for_gap(self.root, gap['gap_id'])
         repeated.assert_not_called()
         self.assertEqual(again, result)

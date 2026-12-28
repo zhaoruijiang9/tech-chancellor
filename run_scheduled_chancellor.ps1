@@ -25,6 +25,7 @@ try {
     $psi.WorkingDirectory = $root
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
+    $psi.EnvironmentVariables['PYTHONUNBUFFERED'] = '1'
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.Arguments = '"' + (Join-Path $root 'run.py') + '" autonomous-cycle'
@@ -32,7 +33,11 @@ try {
     $process = [Diagnostics.Process]::Start($psi)
     $out = $process.StandardOutput.ReadToEndAsync()
     $err = $process.StandardError.ReadToEndAsync()
-    $process.WaitForExit()
+    if (-not $process.WaitForExit(3600000)) {
+        & taskkill.exe /PID $process.Id /T /F 2>$null | Out-Null
+        Write-RunnerRecord 1 'RUNNER_TIMEOUT' 'TIMEOUT'
+        exit 1
+    }
     $out.Result | Out-File -LiteralPath (Join-Path $state 'chancellor.log') -Append -Encoding utf8
     (Protect-ErrorText $err.Result) | Out-File -LiteralPath (Join-Path $state 'chancellor.error.log') -Append -Encoding utf8
     try { $result = $out.Result | ConvertFrom-Json; $runId = $result.run_id } catch { $result = $null }
@@ -40,7 +45,7 @@ try {
         Write-RunnerRecord $process.ExitCode 'STAGE_B_PROCESS_FAILURE' $(if ($result) { $result.status } else { 'NOT_COMPLETED' })
         exit $process.ExitCode
     }
-    if ($result.status -notin @('CHANCELLOR_SUCCESS', 'CHANCELLOR_SUCCESS_NO_PENDING', 'CHANCELLOR_SUCCESS_NO_WORK', 'CHANCELLOR_ALREADY_ACTIVE')) { throw 'INVALID_RUNNER_OUTPUT' }
+    if ($result.status -notin @('CHANCELLOR_SUCCESS', 'CHANCELLOR_SUCCESS_NO_PENDING', 'CHANCELLOR_SUCCESS_NO_WORK', 'CHANCELLOR_ALREADY_ACTIVE', 'CHANCELLOR_HOST_REVIEW_REQUIRED')) { throw 'INVALID_RUNNER_OUTPUT' }
     Write-RunnerRecord 0 'STAGE_B_COMPLETE' $result.status
     $stage = 'ACTIVATION'
     & (Join-Path $root 'run_scheduled_activation.ps1')

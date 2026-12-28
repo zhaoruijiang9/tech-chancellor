@@ -1,7 +1,9 @@
 import base64
 import json
+import math
 import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -13,10 +15,13 @@ from . import __version__
 
 
 class HttpFailure(Exception):
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, headers: dict[str, str] | None = None,
+                 retry_after: int | None = None):
         super().__init__(message)
         self.status = status
         self.message = message
+        self.headers = headers or {}
+        self.retry_after = retry_after
 
 
 class BudgetExceeded(Exception):
@@ -44,6 +49,7 @@ class TransportResponse:
 class ApiFailure:
     code: str
     message: str
+    retry_after: int | None = None
 
 
 @dataclass
@@ -72,17 +78,48 @@ class UrllibTransport:
             with urllib.request.urlopen(request, timeout=12) as response:
                 data = json.loads(response.read().decode("utf-8"))
                 headers = {key: response.headers.get(key, "") for key in (
-                    "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset", "X-RateLimit-Resource"
+                    "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset",
+                    "X-RateLimit-Resource", "Retry-After"
                 )}
                 return TransportResponse(data, headers)
         except urllib.error.HTTPError as error:
-            raise HttpFailure(error.code, error.reason or "HTTP failure") from error
+            headers = {key: error.headers.get(key, "") for key in (
+                "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset",
+                "X-RateLimit-Resource", "Retry-After"
+            )}
+            raise HttpFailure(error.code, error.reason or "HTTP failure", headers,
+                              _retry_after(headers)) from error
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:
             raise HttpFailure(0, _redact(str(error))) from error
 
 
+def _retry_after(headers: dict[str, str]) -> int | None:
+    try:
+        value = int(headers.get("Retry-After", "0"))
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
 def _redact(value: str) -> str:
     return re.sub(r"(?i)(token|authorization|password|secret)=?[^\s,;]+", r"\1=[REDACTED]", value)
+
+
+def classify_failures(failures: list[dict[str, Any]]) -> str | None:
+    """Map a scan's failure entries to one persisted failure class."""
+    codes = set()
+    for item in failures or []:
+        for key in ("cause", "code"):
+            value = item.get(key) if isinstance(item, dict) else None
+            if value:
+                codes.add(str(value))
+    if any(code == "RATE_LIMIT" or code.startswith("RATE_LIMIT") for code in codes):
+        return "RATE_LIMIT"
+    if any(code == "NETWORK_ERROR" or code.startswith("HTTP_5") for code in codes):
+        return "NETWORK"
+    if codes:
+        return "SYSTEM"
+    return None
 
 
 def normalize_repository(item: dict[str, Any]) -> RepositoryRecord:
@@ -107,11 +144,37 @@ def normalize_repository(item: dict[str, Any]) -> RepositoryRecord:
 
 
 class GitHubClient:
-    def __init__(self, transport: Any | None = None, budget: RequestBudget | None = None):
+    def __init__(self, transport: Any | None = None, budget: RequestBudget | None = None,
+                 clock: Any | None = None):
         self.transport = transport or UrllibTransport()
         self.budget = budget or RequestBudget(20)
+        self._clock = clock or time.monotonic
+        self._blocked_until = 0.0
+
+    def _defer_seconds(self, error: HttpFailure) -> int:
+        seconds = error.retry_after
+        reset = error.headers.get("X-RateLimit-Reset") if error.headers else None
+        if reset:
+            try:
+                seconds = int(reset) - int(time.time())
+            except (TypeError, ValueError):
+                pass
+        return max(30, min(900, int(seconds or 60)))
+
+    @staticmethod
+    def _failure_code(error: HttpFailure) -> str:
+        if error.status == 429:
+            return "RATE_LIMIT"
+        if error.status == 403 and ((error.headers or {}).get("X-RateLimit-Remaining") == "0"
+                                    or error.retry_after):
+            return "RATE_LIMIT"
+        return f"HTTP_{error.status}" if error.status else "NETWORK_ERROR"
 
     def _request(self, path: str, params: dict[str, Any] | None = None) -> tuple[Any, dict[str, str], ApiFailure | None]:
+        if self._clock() < self._blocked_until:
+            remaining = max(1, math.ceil(self._blocked_until - self._clock()))
+            return None, {}, ApiFailure("RATE_LIMIT_DEFERRED",
+                                        f"rate limit backoff active for {remaining}s", remaining)
         try:
             self.budget.consume()
             response = self.transport.get(path, params or {})
@@ -121,7 +184,12 @@ class GitHubClient:
         except BudgetExceeded as error:
             return None, {}, ApiFailure("REQUEST_BUDGET_EXCEEDED", str(error))
         except HttpFailure as error:
-            return None, {}, ApiFailure(f"HTTP_{error.status}" if error.status else "NETWORK_ERROR", error.message)
+            code = self._failure_code(error)
+            if code == "RATE_LIMIT":
+                delay = self._defer_seconds(error)
+                self._blocked_until = self._clock() + delay
+                return None, error.headers, ApiFailure(code, error.message, delay)
+            return None, error.headers, ApiFailure(code, error.message)
         except Exception as error:
             return None, {}, ApiFailure("CLIENT_ERROR", str(error))
 

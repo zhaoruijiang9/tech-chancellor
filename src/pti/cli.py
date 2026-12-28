@@ -5,7 +5,7 @@ from .models import utc_now
 from .runtime_lock import CrashSafeLock, LockState
 from pathlib import Path
 
-from .github_api import GitHubClient, RequestBudget
+from .github_api import GitHubClient, RequestBudget, classify_failures
 from .discovery import run_discovery
 from .reporting import build_report, write_chancellor_pending, write_inbox_artifacts, write_run_report
 from .storage import Database
@@ -64,7 +64,8 @@ def run_once(root: str | Path, config_path: str | Path, profile_path: str | Path
             status = "SCAN_NOT_EVALUATED" if discovery.failures else "SCAN_SUCCESS"
             if not report.high_priority and not report.secondary and not discovery.failures:
                 status = "SCAN_SUCCESS_NO_HIGH_SIGNAL"
-            db.finish_scan_run(run_id, status, discovery.request_count, len(discovery.failures), utc_now(), len(discovery.decisions))
+            db.finish_scan_run(run_id, status, discovery.request_count, len(discovery.failures), utc_now(),
+                               len(discovery.decisions), failure_class=classify_failures(discovery.failures))
             db.record_notification_event(run_id, None, "NOTIFICATION_NOT_REQUIRED", "NO_USER_VISIBLE_NOTIFICATION_EMITTED", str(report_path))
             return {"status": status, "run_id": run_id, "decisions": len(discovery.decisions), "failures": discovery.failures, "request_count": discovery.request_count, "capability_invocations": discovery.capability_invocations, "artifacts": [str(path) for path in paths] + [str(report_path)]}
         except Exception:

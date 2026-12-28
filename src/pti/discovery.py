@@ -114,7 +114,9 @@ def run_discovery(config: dict[str, Any], client: Any, db: Database, capability_
             api_result: ApiResult = client.search_repositories(query, page=1, per_page=per_query_cap, **options)
             result.request_count += 1
             if api_result.failure:
-                result.failures.append({"code": "DISCOVERY_NOT_EVALUATED", "message": api_result.failure.message, "query": query})
+                result.failures.append({"code": "DISCOVERY_NOT_EVALUATED",
+                                        "cause": api_result.failure.code,
+                                        "message": api_result.failure.message, "query": query})
                 continue
             for source_rank, record in enumerate(api_result.items, 1):
                 hit = hits.setdefault(record.github_repository_id, {"record": record, "hits": [], "provenance": []})

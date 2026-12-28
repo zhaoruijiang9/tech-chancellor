@@ -6,6 +6,7 @@
 - [V1 Product Architecture](design/TECHCHANCELLOR_V1_PRODUCT_ARCHITECTURE.md): approved objects, lifecycle, automation boundaries, value criteria and migration roadmap. Original design-time metadata is preserved.
 - [Current development state](../README.md#current-development-state): development beyond v0.2.0; Host Bridge ready, **V1 Stage 1 = PENDING_REAL_EXTERNAL_USE**. No V1 release or unattended-operation guarantee.
 - [Host consumption bridge](CAPABILITY_ROUTING.md): explicit task entry, existing deliveries, native/method routes, downstream consumption and replay. A real external-delivery task is still required for Stage 1 acceptance.
+- [Review handoff: Codex ↔ Host Agent](REVIEW_HANDOFF.md): temporary host review takeover, decision formats, attribution and how to return review to Codex.
 - [Codex host integration template](../integrations/codex/personal-tech-intelligence/SKILL.md): optional local integration; adapt the local project path before use.
 
 ## Running and operating the existing system

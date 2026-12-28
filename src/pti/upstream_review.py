@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import subprocess
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,6 +10,7 @@ from typing import Any, Callable
 from .capability_intelligence import CapabilityStore
 from .github_api import GitHubClient, RequestBudget
 from .stage_b import CODEX_EXE
+from .process_bounds import run_with_tree_timeout
 
 
 class ReviewFailure(Exception):
@@ -145,12 +145,10 @@ class CodexDeltaReviewer:
         )
         with tempfile.TemporaryDirectory(prefix="pti-delta-") as sandbox:
             output = Path(sandbox) / "review.json"
-            completed = subprocess.run(
+            completed = run_with_tree_timeout(
                 [str(CODEX_EXE), "exec", "--cd", sandbox, "--sandbox", "read-only", "--ephemeral",
                  "--skip-git-repo-check", "--output-schema", str(schema), "--output-last-message", str(output), "-"],
-                input=prompt, text=True, encoding="utf-8", errors="replace", capture_output=True,
-                timeout=300, check=False,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                input_text=prompt, timeout=300, encoding="utf-8",
             )
             if completed.returncode != 0:
                 raise ReviewFailure(f"CODEX_EXEC_FAILED_{completed.returncode}")

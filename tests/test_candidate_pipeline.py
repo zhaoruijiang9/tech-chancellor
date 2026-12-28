@@ -245,9 +245,9 @@ class CandidatePipelineTests(unittest.TestCase):
             self.assertIn("--sandbox", arguments)
             self.assertIn("read-only", arguments)
             self.assertEqual(arguments[arguments.index("--model") + 1], "test-supported-model")
-            self.assertIn("source_provenance", kwargs["input"])
+            self.assertIn("source_provenance", kwargs["input_text"])
             return SimpleNamespace(returncode=0, stdout="", stderr="")
-        with patch("pti.stage_b.subprocess.run", side_effect=reviewer):
+        with patch("pti.stage_b.run_with_tree_timeout", side_effect=reviewer):
             result = run_stage_b(self.root, limit=1, repository="example/project-50")
         self.assertEqual(result["processed"], 1)
         self.assertTrue(self.db.has_current_semantic_decision(50))

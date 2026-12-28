@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .packet_lifecycle import active_pending_count
+from .runtime_probe import process_metrics, probe_codex, probe_docker
+from .heartbeat import latest as latest_heartbeat
 
 
 def growth_projection(root, loop):
@@ -251,6 +253,7 @@ def health_report(root: str | Path) -> dict:
         connection.close()
     locks = {}
     stale_locks = []
+    idle_locks = []
     for name in ("scan.lock", "chancellor.lock"):
         path = state / name
         if not path.exists():
@@ -259,9 +262,14 @@ def health_report(root: str | Path) -> dict:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
             age = time.time() - path.stat().st_mtime
-            locks[name] = {"state": "PRESENT", "age_seconds": round(age), "metadata": payload}
+            metrics = process_metrics(int(payload.get("pid") or 0))
+            locks[name] = {"state": "PRESENT", "age_seconds": round(age), "metadata": payload,
+                           "pid_alive": bool(metrics and metrics.get("alive")),
+                           "cpu_seconds": (metrics or {}).get("cpu_seconds")}
             if age >= 900:
                 stale_locks.append(name)
+            if metrics and metrics.get("alive") and age >= 900 and (metrics.get("cpu_seconds") or 0) < 1.0:
+                idle_locks.append(name)
         except (OSError, UnicodeError, json.JSONDecodeError) as error:
             locks[name] = {"state": "MALFORMED", "error": str(error)}
             stale_locks.append(name)
@@ -312,6 +320,9 @@ def health_report(root: str | Path) -> dict:
     if stale_locks:
         status = "NOT_EVALUATED"
         issues.append("STALE_OR_MALFORMED_LOCK")
+    if idle_locks:
+        status = "NOT_EVALUATED"
+        issues.append("LOCK_OWNER_IDLE")
     if legacy_incomplete:
         status = "NOT_EVALUATED"
         issues.append("INCOMPLETE_SCAN_RUN")
@@ -378,12 +389,32 @@ def health_report(root: str | Path) -> dict:
             autonomous = {'status':'NOT_EVALUATED','last_cycle':None}
             issues.append('AUTONOMOUS_LOOP_HEALTH_INVALID')
             background_issues.append('AUTONOMOUS_LOOP_HEALTH_INVALID')
+    heartbeat = latest_heartbeat(root)
+    if heartbeat:
+        try:
+            beat_age = time.time() - datetime.fromisoformat(
+                str(heartbeat["at"]).replace("Z", "+00:00")).timestamp()
+            heartbeat = {**heartbeat, "age_seconds": round(beat_age)}
+            if beat_age >= 900 and any(isinstance(value, dict) and value.get("state") == "PRESENT"
+                                       for value in locks.values()):
+                issues.append("RUNNER_HEARTBEAT_STALE")
+                if status in {"HEALTHY", "DEGRADED_HISTORY_ONLY"}:
+                    status = "DEGRADED"
+        except (KeyError, TypeError, ValueError):
+            pass
+    probes = {"codex": probe_codex(), "docker": probe_docker()}
+    if probes["codex"].get("network") == "UNREACHABLE":
+        issues.append("CODEX_NETWORK_UNREACHABLE")
+    from .secure_execution import secure_execution_status
+    probes["secure_execution"] = secure_execution_status(root)
     return {"status": status, "active_pending": active, "pipeline_stalled": stalled, "locks": locks, "tasks": tasks,
             'autonomous_intelligence':autonomous,
             'background_processing_health': 'DEGRADED' if background_issues else 'HEALTHY',
             'automatable_pending': automatable_pending, 'automatable_stalled': len(stalled) + len(stale_processing),
             'human_waiting': human_waiting, 'terminal_explained': terminal_explained,
             'queue_inventory': queue_inventory,
+            "runtime_probes": probes,
+            "runner_heartbeat": heartbeat,
             "optional_components": {"codex": "AVAILABLE_AUTH_NOT_CHECKED" if codex_available else "NOT_CONFIGURED",
                                     "github": "ENV_AUTH_CONFIGURED" if os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") else "PUBLIC_ANONYMOUS",
                                     "scheduler": "NOT_EVALUATED" if any(task["status"] == "QUERY_FAILED" for task in tasks)

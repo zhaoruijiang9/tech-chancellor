@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from .models import utc_now
+from .heartbeat import beat
 from .opportunity_intelligence import personal_snapshot, list_opportunities, _digest
 from .protected_roots import check_target
 from .runtime_lock import CrashSafeLock, LockState
@@ -168,7 +169,7 @@ class _BoundedMonitor:
 
 
 def collect(root, db, checkpoint, now, cycle):
-    from .github_api import GitHubClient, RequestBudget, BudgetExceeded
+    from .github_api import GitHubClient, RequestBudget, BudgetExceeded, classify_failures
     from .discovery import run_discovery
     from .capability_intelligence import CapabilityStore
     from .upstream_intelligence import check_upstream, GitHubFingerprintProvider, due_sources
@@ -336,10 +337,12 @@ def collect(root, db, checkpoint, now, cycle):
                 watermarks[original] = now
         db.finish_scan_run(cycle,'SCAN_NOT_EVALUATED' if result['failures'] else 'SCAN_SUCCESS',
                            client.budget.used+result['exploration'].get('community_requests',0),
-                           len(result['failures']),utc_now(),len(radar.decisions))
+                           len(result['failures']),utc_now(),len(radar.decisions),
+                           failure_class=classify_failures(result['failures']))
         return result
     except Exception:
-        db.finish_scan_run(cycle,'SCAN_NOT_EVALUATED',client.budget.used,1,utc_now(),0)
+        db.finish_scan_run(cycle,'SCAN_NOT_EVALUATED',client.budget.used,1,utc_now(),0,
+                           failure_class='SYSTEM')
         raise
 
 
@@ -467,6 +470,7 @@ def run_cycle(root, limit=None, now=None, *, collect_new=True):
         return {'status':'CHANCELLOR_ALREADY_ACTIVE' if acquired==LockState.ACTIVE_VALID_LOCK else 'CHANCELLOR_NOT_EVALUATED',
                 'loop_status':'ALREADY_ACTIVE' if acquired==LockState.ACTIVE_VALID_LOCK else 'BLOCKED', 'failures':[]}
     cycle = 'opportunity-'+uuid.uuid4().hex[:12]
+    beat(root, 'AUTONOMOUS_START', cycle=cycle)
     db = Database(root/'state/intelligence.db')
     try:
         if check_target(root,db.path) != db.path:
@@ -496,6 +500,8 @@ def run_cycle(root, limit=None, now=None, *, collect_new=True):
             if not collected['failures']:
                 checkpoint['last_collection'] = now
             _save(root,checkpoint_path,checkpoint)
+            beat(root, 'AUTONOMOUS_COLLECTED', cycle=cycle,
+                 signals=collected.get('signals_seen', 0), failures=len(collected.get('failures', [])))
         from .frontier_signals import collect_frontier
         frontier = collect_frontier(root,checkpoint,now,cycle) if collect_new else {'status':'FROZEN_FOR_BACKLOG_VALIDATION','failures':[]}
         from .packet_lifecycle import list_active_pending_packets
@@ -505,7 +511,10 @@ def run_cycle(root, limit=None, now=None, *, collect_new=True):
             {**budget,'metadata_requests':remaining_metadata})
         _save(root,checkpoint_path,checkpoint)
         # Existing packet retry/backoff/terminal semantics remain authoritative.
+        beat(root, 'AUTONOMOUS_REVIEW', cycle=cycle)
         reviewed = run_stage_b(root,limit=review_cap,time_budget_seconds=budget['review_seconds'],model_budget=budget['model_calls'])
+        beat(root, 'AUTONOMOUS_REVIEWED', cycle=cycle, status=reviewed.get('status'),
+             codex=reviewed.get('codex_invocations'), processed=reviewed.get('processed'))
         results = reviewed.get('opportunity_results',[])
         with db._connect() as c:
             completed = {r[0] for r in c.execute("SELECT packet_name FROM stage_b_packet_state WHERE state='COMPLETE'")}
@@ -535,6 +544,7 @@ def run_cycle(root, limit=None, now=None, *, collect_new=True):
         receipt['evidence_digest'] = _digest(receipt)
         _save(root,root/'state/autonomous-loop'/('cycle-'+cycle+'.json'),receipt)
         _save(root,root/'state/autonomous-loop/latest.json',receipt)
+        beat(root, 'AUTONOMOUS_DONE', cycle=cycle, loop_status=loop_status)
         return {**reviewed,'status':'CHANCELLOR_NOT_EVALUATED' if loop_status=='PARTIAL_FAILURE' else reviewed['status'],
                 'cycle_id':cycle,'loop_status':loop_status,'collection':collected,
                 'frontier_collection':frontier,'backlog':backlog,'acquisition_budget':budget,
@@ -553,4 +563,5 @@ def run_cycle(root, limit=None, now=None, *, collect_new=True):
         _save(root,root/'state/autonomous-loop/latest.json',failure)
         raise
     finally:
+        beat(root, 'AUTONOMOUS_FINISHED', cycle=cycle)
         lock.release()

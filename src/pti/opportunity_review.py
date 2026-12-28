@@ -1,7 +1,6 @@
 """Packet-only Chancellor interpretation; append advice, never activate or execute."""
 import json
 import os
-import subprocess
 import tempfile
 import re
 import uuid
@@ -10,6 +9,7 @@ from datetime import datetime, timezone
 
 from .opportunity_intelligence import _digest, _validate, record_opportunity, personal_snapshot
 from .protected_roots import check_target
+from .process_bounds import run_with_tree_timeout
 
 FIELDS = {'what_is_new', 'why_people_care', 'what_it_enables', 'personal_delta',
           'try_cost', 'risk', 'recommendation', 'output_kind', 'trial_plan',
@@ -48,6 +48,8 @@ def schema():
 
 
 class CodexOpportunityReviewer:
+    provider = 'CODEX_STAGE_B'
+
     def __init__(self, root, timeout_seconds=300):
         self.root = Path(root)
         self.invocations = 0
@@ -109,9 +111,8 @@ class CodexOpportunityReviewer:
             self.invocations += 1
             env = {k:v for k,v in os.environ.items() if k.upper() in {
                 'SYSTEMROOT','WINDIR','TEMP','TMP','PATH','USERPROFILE','APPDATA','LOCALAPPDATA','CODEX_HOME','HOME'}}
-            completed = subprocess.run(args,input=prompt,text=True,env=env,
-                encoding='utf-8',errors='replace',capture_output=True,timeout=self.timeout_seconds,check=False,
-                creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            completed = run_with_tree_timeout(args, input_text=prompt, env=env,
+                timeout=self.timeout_seconds, encoding='utf-8')
             if completed.returncode:
                 path = self.root/'state/opportunity-reviews'/('failure-'+uuid.uuid4().hex+'.json')
                 if check_target(self.root,path) != path.absolute():
@@ -146,7 +147,24 @@ class CodexOpportunityReviewer:
             return json.loads(output.read_text(encoding='utf-8'))
 
 
-def review_packet(root, packet, on_model=None, timeout_seconds=300):
+def _cached_interpretation(cache, key):
+    """Load a cache entry; discard an interrupted empty write, reject tampering."""
+    if not cache.exists():
+        return None
+    if cache.stat().st_size > 200000:
+        raise ValueError('OPPORTUNITY_REVIEW_TOO_LARGE')
+    try:
+        saved = json.loads(cache.read_text(encoding='utf-8'))
+    except (OSError, ValueError, json.JSONDecodeError):
+        cache.unlink(missing_ok=True)
+        return None
+    if (not isinstance(saved, dict) or saved.get('packet_digest') != key
+            or saved.get('interpretation_digest') != _digest(saved.get('interpretation'))):
+        raise ValueError('OPPORTUNITY_REVIEW_CACHE_INTEGRITY')
+    return saved
+
+
+def review_packet(root, packet, on_model=None, timeout_seconds=300, reviewer=None):
     root = Path(root).resolve()
     origin = packet['autonomous_opportunity']
     snapshot = personal_snapshot(root)
@@ -170,17 +188,15 @@ def review_packet(root, packet, on_model=None, timeout_seconds=300):
     cache = root/'state/opportunity-reviews'/(key+'.json')
     if check_target(root,cache) != cache:
         raise ValueError('OPPORTUNITY_REVIEW_LINK_REJECTED')
-    if cache.exists():
-        if cache.stat().st_size > 200000:
-            raise ValueError('OPPORTUNITY_REVIEW_TOO_LARGE')
-        saved = json.loads(cache.read_text(encoding='utf-8'))
-        if saved.get('packet_digest') != key or saved.get('interpretation_digest') != _digest(saved.get('interpretation')):
-            raise ValueError('OPPORTUNITY_REVIEW_CACHE_INTEGRITY')
+    saved = _cached_interpretation(cache, key)
+    if saved is not None:
         review, observed_at, invoked = saved['interpretation'], saved['observed_at'], False
     else:
-        if on_model:
+        review = None
+    if review is None:
+        if on_model and getattr(reviewer, "counts_as_model", True):
             on_model()
-        reviewer = CodexOpportunityReviewer(root,timeout_seconds)
+        reviewer = reviewer or CodexOpportunityReviewer(root,timeout_seconds)
         review = reviewer(packet)
         # Keep subsecond order: same-source re-reviews can complete within one second.
         observed_at, invoked = datetime.now(timezone.utc).isoformat().replace('+00:00','Z'), True
@@ -213,9 +229,10 @@ def review_packet(root, packet, on_model=None, timeout_seconds=300):
     if not cache.exists():
         cache.parent.mkdir(parents=True,exist_ok=True)
         with cache.open('x',encoding='utf-8') as handle:
-            json.dump({'packet_digest':key,'observed_at':observed_at,'provider':'CODEX_STAGE_B',
+            json.dump({'packet_digest':key,'observed_at':observed_at,
+                       'provider':getattr(reviewer,'provider','CODEX_STAGE_B'),
                        'interpretation':review,'interpretation_digest':_digest(review),
-                       'runner_evidence':reviewer.runner_evidence},handle,ensure_ascii=False,indent=2)
+                       'runner_evidence':getattr(reviewer,'runner_evidence',{})},handle,ensure_ascii=False,indent=2)
     observation, created = record_opportunity(root,data,return_created=True)
     if origin.get('delta_review_id') is not None:
         from .capability_intelligence import CapabilityStore

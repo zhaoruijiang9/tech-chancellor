@@ -26,7 +26,7 @@ from pti import __version__
 def main(project_root: Path | None = None) -> int:
     parser = argparse.ArgumentParser(description="TechChancellor local technical intelligence")
     parser.add_argument("--version", action="version", version=__version__)
-    parser.add_argument("action", nargs="?", choices=["route-task", "use-task", "record-use", "prepare-runtime", "transform-text", "extract-code", "method-use", "autonomous-cycle", "opportunities", "opportunity-record", "personal-profile", "gap-detect", "gap-list", "gap-observe", "gap-confirm", "gap-intent", "gap-discover", "gap-select", "gap-activate", "init", "scan", "stage-b", "repair-stranded-candidates", "activation-run", "activation-status", "activation-search", "activation-readiness", "risk-readiness", "feedback", "pending-count", "health", "build-library", "my-capabilities", "search-capabilities", "dashboard", "install-shortcut", "migrate-capabilities", "check-upstream", "review-upstream", "review-delta"], default="scan")
+    parser.add_argument("action", nargs="?", choices=["route-task", "use-task", "record-use", "prepare-runtime", "transform-text", "extract-code", "method-use", "autonomous-cycle", "opportunities", "opportunity-record", "personal-profile", "gap-detect", "gap-list", "gap-observe", "gap-confirm", "gap-intent", "gap-discover", "gap-select", "gap-activate", "init", "scan", "stage-b", "host-review", "repair-stranded-candidates", "activation-run", "activation-status", "activation-search", "activation-readiness", "risk-readiness", "feedback", "pending-count", "health", "prune", "build-library", "my-capabilities", "search-capabilities", "dashboard", "install-shortcut", "migrate-capabilities", "check-upstream", "review-upstream", "review-delta"], default="scan")
     parser.add_argument("repo", nargs="?")
     parser.add_argument("label", nargs="?")
     parser.add_argument("note", nargs="?", default="")
@@ -95,7 +95,6 @@ def main(project_root: Path | None = None) -> int:
         print(json.dumps(extract_code(root, args.repo, args.evidence_file), ensure_ascii=False, indent=2))
         return 0
     if args.action == 'method-use':
-        from pti.capability_intelligence import CapabilityStore
         if not args.evidence_file:
             parser.error('method-use requires --evidence-file')
         print(json.dumps(CapabilityStore(root / 'state/intelligence.db').record_method_use(root, args.evidence_file), ensure_ascii=False, indent=2))
@@ -239,6 +238,10 @@ def main(project_root: Path | None = None) -> int:
     if args.action == "pending-count":
         print(active_pending_count(root / "chancellor_pending"))
         return 0
+    if args.action == "prune":
+        from pti.maintenance import inventory
+        print(json.dumps(inventory(root), ensure_ascii=False, indent=2))
+        return 0
     if args.action == "health":
         result = health_report(root)
         print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -263,6 +266,11 @@ def main(project_root: Path | None = None) -> int:
         else:
             task = {'problem':args.problem+' '+args.task_context}
         result['task_route'] = route_task(root,task)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    if args.action == "host-review":
+        from pti.host_review import inventory, show
+        result = show(root, args.repo) if args.repo else inventory(root)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     if args.action == "stage-b":

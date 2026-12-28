@@ -121,9 +121,34 @@ for source identity, streaming lookback, authority boundaries and remaining gaps
 
 `python run.py stage-b OWNER/REPO --limit 1` reviews only an existing official packet; it needs Codex.
 
+### Host review takeover
+
+When Codex egress is unavailable, a host agent can review packets without
+changing the product default. Set `reviewer: "HOST"` in ignored
+`config/stage_b.local.json` (or `PTI_REVIEWER=HOST`), run
+`python run.py stage-b --limit N`, and inspect the request queue with
+`python run.py host-review`. Write the decision JSON to the path named in the
+request and run Stage B again; the normal validation, projection and activation
+paths apply, and `state/host-review/ledger.jsonl` records host attribution.
+Switch back with `reviewer: "CODEX"` or by unsetting `PTI_REVIEWER`.
+The full contract, decision formats and retroactive-review boundary are in
+[Review Handoff](REVIEW_HANDOFF.md).
+
 For a known historical handoff problem, first run `python run.py repair-stranded-candidates OWNER/REPO`. Inspect the dry-run result; only then add `--apply` to resume that one identity. This is a maintenance tool, not a first-install step or a bulk rediscovery command.
 
 `python run.py activation-run --limit 1` uses the current worker and existing safety adapters, not arbitrary executable third-party packages. `python run.py activation-search QUERY` reads only an already validated local index. An empty installation has no active index.
+
+`python run.py prune` prints a read-only retention inventory for
+`state/activation_work`, `state/secure_execution/runs`, `quarantine` and
+`reports`. It reports sizes and candidates only and deletes nothing; `apply` is
+deliberately unsupported in this version. Health also reports bounded runtime
+probes for Codex egress and the Docker daemon, plus the last runner heartbeat.
+
+`scripts/backup_state.ps1 -Destination D:\pti-backup` copies `state/`, local
+config, installed capabilities, user artifacts and local reports to a directory
+outside the checkout, exports both scheduled-task definitions, and writes the
+source commit plus the database SHA256 to `MANIFEST.txt`. It never deletes the
+source or an existing backup.
 
 ## Evidence-backed capability gaps
 

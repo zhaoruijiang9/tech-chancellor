@@ -52,7 +52,7 @@ class BackgroundRecoveryTests(unittest.TestCase):
         from pti.stage_b import runner_exit_code
         for repo, action in enumerate(('USER_REVIEW_RECOMMENDED', 'IGNORE', 'REFERENCE_ONLY'), 1):
             self.packet(repo)
-            with patch('pti.stage_b.subprocess.run', side_effect=self.reviewer(action)):
+            with patch('pti.stage_b.run_with_tree_timeout', side_effect=self.reviewer(action)):
                 result = run_stage_b(self.root, limit=1)
             self.assertEqual(runner_exit_code(result), 0)
             self.assertEqual(result['processed'], 1)
@@ -64,7 +64,7 @@ class BackgroundRecoveryTests(unittest.TestCase):
         original = subprocess.run
         def fail(args, **kwargs):
             return SimpleNamespace(returncode=1, stdout='', stderr='secret private details') if '--output-last-message' in args else original(args, **kwargs)
-        with patch('pti.stage_b.subprocess.run', side_effect=fail):
+        with patch('pti.stage_b.run_with_tree_timeout', side_effect=fail):
             for attempt in range(3):
                 with patch('pti.background_queue.time.time', return_value=1000 + attempt * 10000):
                     result = run_stage_b(self.root)
@@ -82,7 +82,7 @@ class BackgroundRecoveryTests(unittest.TestCase):
         original = subprocess.run
         def fail(args, **kwargs):
             return SimpleNamespace(returncode=1, stdout='', stderr='') if '--output-last-message' in args else original(args, **kwargs)
-        with patch('pti.stage_b.subprocess.run', side_effect=fail), patch('pti.background_queue.time.time', return_value=1000):
+        with patch('pti.stage_b.run_with_tree_timeout', side_effect=fail), patch('pti.background_queue.time.time', return_value=1000):
             first = run_stage_b(self.root)
             second = run_stage_b(self.root)
         self.assertEqual(first['codex_invocations'], 1)
@@ -91,7 +91,7 @@ class BackgroundRecoveryTests(unittest.TestCase):
 
     def test_invalid_output_fail_closed_and_does_not_import_stale_raw(self):
         self.packet()
-        with patch('pti.stage_b.subprocess.run', side_effect=self.reviewer(invalid=True)):
+        with patch('pti.stage_b.run_with_tree_timeout', side_effect=self.reviewer(invalid=True)):
             result = run_stage_b(self.root)
         self.assertEqual(result['failures'][0]['code'], 'OUTPUT_CONTRACT_FAILURE')
         self.assertFalse(self.db.has_current_semantic_decision(1))
@@ -102,20 +102,20 @@ class BackgroundRecoveryTests(unittest.TestCase):
         self.packet(2)
         good = self.reviewer()
         def execute(args, **kwargs):
-            if '--output-last-message' in args and 'project-2' in kwargs.get('input', ''):
+            if '--output-last-message' in args and 'project-2' in kwargs.get('input_text', ''):
                 return SimpleNamespace(returncode=1, stdout='', stderr='')
             return good(args, **kwargs)
-        with patch('pti.stage_b.subprocess.run', side_effect=execute):
+        with patch('pti.stage_b.run_with_tree_timeout', side_effect=execute):
             result = run_stage_b(self.root, limit=2)
         self.assertEqual(result['processed'], 1)
         self.assertEqual(runner_exit_code(result), 1)
 
     def test_projection_failure_reconciles_without_second_decision(self):
         self.packet()
-        with patch('pti.stage_b.subprocess.run', side_effect=self.reviewer()), patch('pti.candidate_pipeline.project_final_decision', side_effect=RuntimeError('projection failed')):
+        with patch('pti.stage_b.run_with_tree_timeout', side_effect=self.reviewer()), patch('pti.candidate_pipeline.project_final_decision', side_effect=RuntimeError('projection failed')):
             failed = run_stage_b(self.root)
         self.assertEqual(failed['processed'], 0)
-        with patch('pti.background_queue.time.time', return_value=10**12), patch('pti.stage_b.subprocess.run', side_effect=self.reviewer()) as reviewer:
+        with patch('pti.background_queue.time.time', return_value=10**12), patch('pti.stage_b.run_with_tree_timeout', side_effect=self.reviewer()) as reviewer:
             recovered = run_stage_b(self.root)
         self.assertEqual(recovered['codex_invocations'], 0)
         self.assertEqual(recovered['processed'], 1)
@@ -127,14 +127,14 @@ class BackgroundRecoveryTests(unittest.TestCase):
     def test_completed_replay_does_not_duplicate_activation_or_personal_state(self):
         source = self.packet()
         original = source.read_bytes()
-        with patch('pti.stage_b.subprocess.run', side_effect=self.reviewer()):
+        with patch('pti.stage_b.run_with_tree_timeout', side_effect=self.reviewer()):
             run_stage_b(self.root)
         with self.db._connect() as connection:
             counts = [connection.execute('SELECT count(*) FROM ' + t).fetchone()[0] for t in ('chancellor_decision_history', 'activation_queue', 'personal_states')]
         done = source.with_name('1.processed.json')
         done.rename(done.with_name('retained-history.processed.json'))
         source.write_bytes(original)
-        with patch('pti.stage_b.subprocess.run', side_effect=self.reviewer()):
+        with patch('pti.stage_b.run_with_tree_timeout', side_effect=self.reviewer()):
             repeated = run_stage_b(self.root)
         self.assertEqual(repeated['codex_invocations'], 0)
         with self.db._connect() as connection:
@@ -149,7 +149,7 @@ class BackgroundRecoveryTests(unittest.TestCase):
         with self.db._connect() as connection:
             connection.execute("UPDATE canonical_candidates SET screened_at='2000-01-01T00:00:00Z'")
         self.assertEqual(len(stalled_candidates(self.root)), 1)
-        with patch('pti.stage_b.subprocess.run', side_effect=self.reviewer()):
+        with patch('pti.stage_b.run_with_tree_timeout', side_effect=self.reviewer()):
             result = run_stage_b(self.root, limit=1)
         self.assertEqual(result['processed'], 1)
         self.assertEqual(stalled_candidates(self.root), [])
@@ -159,7 +159,7 @@ class BackgroundRecoveryTests(unittest.TestCase):
         self.packet()
         with patch('pti.health._task', return_value={'name': 'task', 'last_result': '0'}):
             self.assertEqual(health_report(self.root)['background_processing_health'], 'HEALTHY')
-        with patch('pti.stage_b.subprocess.run', side_effect=self.reviewer('USER_REVIEW_RECOMMENDED')):
+        with patch('pti.stage_b.run_with_tree_timeout', side_effect=self.reviewer('USER_REVIEW_RECOMMENDED')):
             run_stage_b(self.root)
         with patch('pti.health._task', return_value={'name': 'task', 'last_result': '0'}):
             health = health_report(self.root)
@@ -179,7 +179,7 @@ class BackgroundRecoveryTests(unittest.TestCase):
         source = self.packet()
         for _ in range(3):
             record_attempt(self.db, source.name, json.loads(source.read_text()))
-        with patch('pti.stage_b.subprocess.run', side_effect=self.reviewer()):
+        with patch('pti.stage_b.run_with_tree_timeout', side_effect=self.reviewer()):
             result = run_stage_b(self.root)
         self.assertEqual(result['codex_invocations'], 0)
 
@@ -189,7 +189,7 @@ class BackgroundRecoveryTests(unittest.TestCase):
         original = subprocess.run
         def no_output(args, **kwargs):
             return SimpleNamespace(returncode=0, stdout='', stderr='') if '--output-last-message' in args else original(args, **kwargs)
-        with patch('pti.stage_b.subprocess.run', side_effect=no_output):
+        with patch('pti.stage_b.run_with_tree_timeout', side_effect=no_output):
             result = run_stage_b(self.root)
         self.assertEqual(result['failures'][0]['code'], 'OUTPUT_CONTRACT_FAILURE')
         self.assertFalse(self.db.has_current_semantic_decision(1))
@@ -201,7 +201,7 @@ class BackgroundRecoveryTests(unittest.TestCase):
             if '--output-last-message' in args:
                 raise subprocess.TimeoutExpired(args, 300)
             return original(args, **kwargs)
-        with patch('pti.stage_b.subprocess.run', side_effect=timeout):
+        with patch('pti.stage_b.run_with_tree_timeout', side_effect=timeout):
             result = run_stage_b(self.root)
         self.assertEqual(result['failures'][0]['code'], 'CODEX_TIMEOUT')
         self.assertTrue(result['failures'][0]['retryable'])

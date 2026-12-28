@@ -2,6 +2,9 @@
 
 ## Unreleased development beyond v0.2.0
 
+- Review handoff: an optional HOST reviewer writes request/decision files and Stage B imports them through the normal validation and projection path, with append-only attribution; Codex remains the default and can resume by switching the reviewer back.
+- Phase 1 reliability: GitHub rate-limit classification and bounded per-run backoff, persisted `scan_runs.failure_class`, health probes for Codex egress/Docker/lock-owner CPU, append-only runner heartbeats, a read-only `prune` retention inventory, and a backup script.
+- Hardened background execution: kill the whole Codex process tree on timeout, add explicit scheduler-wrapper timeouts, inject the existing GitHub token into scheduled scans, and restore the four broken CLI dispatch commands with regression tests.
 - Approved the Product Reset and V1 architecture baseline: local-first personal capability evolution, with proactive discovery and task consumption in parallel.
 - Added bounded discovery recall and frontier sampling, scoped low-risk acquisition, and reusable trial preparation for supported paths.
 - Added scoped computational, speech and public-research delivery paths; actual installed/AVAILABLE state remains local and is not seeded into new installations.

@@ -333,7 +333,7 @@ class AutonomousTests(unittest.TestCase):
             self.assertNotIn('DEEPSEEK_API_KEY',kwargs['env'])
             Path(args[args.index('--output-last-message')+1]).write_text(json.dumps(interpretation()),encoding='utf-8')
             return SimpleNamespace(returncode=0,stderr='',stdout='{"type":"turn.completed","usage":{"input_tokens":1}}')
-        with patch.dict('os.environ',{'GH_TOKEN':'test-only','GITHUB_TOKEN':'test-only','DEEPSEEK_API_KEY':'test-only'}), patch('pti.opportunity_review.subprocess.run',side_effect=execute):
+        with patch.dict('os.environ',{'GH_TOKEN':'test-only','GITHUB_TOKEN':'test-only','DEEPSEEK_API_KEY':'test-only'}), patch('pti.opportunity_review.run_with_tree_timeout',side_effect=execute):
             reviewer=CodexOpportunityReviewer(self.root)
             self.assertEqual(reviewer(self.packet)['recommendation'],'TRIAL_RECOMMENDED')
             self.assertEqual(reviewer.runner_evidence['tools_used'],0)
@@ -344,7 +344,7 @@ class AutonomousTests(unittest.TestCase):
         def execute(args,**kwargs):
             Path(args[args.index('--output-last-message')+1]).write_text(json.dumps(interpretation()),encoding='utf-8')
             return SimpleNamespace(returncode=0,stderr='',stdout='{"type":"item.completed","item":{"type":"command_execution"}}')
-        with patch('pti.opportunity_review.subprocess.run',side_effect=execute):
+        with patch('pti.opportunity_review.run_with_tree_timeout',side_effect=execute):
             with self.assertRaises(ReviewFailure):
                 CodexOpportunityReviewer(self.root)(self.packet)
 

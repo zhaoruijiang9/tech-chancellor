@@ -13,13 +13,18 @@ function Invoke-UpstreamAction([string]$action, [string]$stdout, [string]$stderr
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.Arguments = '"' + (Join-Path $root 'run.py') + '" ' + $action
+    $psi.EnvironmentVariables['PYTHONUNBUFFERED'] = '1'
     if (-not [string]::IsNullOrWhiteSpace($token)) {
         $psi.EnvironmentVariables['GH_TOKEN'] = $token.Trim()
     }
     $process = [Diagnostics.Process]::Start($psi)
     $out = $process.StandardOutput.ReadToEndAsync()
     $err = $process.StandardError.ReadToEndAsync()
-    $process.WaitForExit()
+    if (-not $process.WaitForExit(1200000)) {
+        & taskkill.exe /PID $process.Id /T /F 2>$null | Out-Null
+        ("TIMEOUT after 1200s: " + $action) | Out-File -LiteralPath (Join-Path $state $stderr) -Append -Encoding utf8
+        return 124
+    }
     $out.Result | Out-File -LiteralPath (Join-Path $state $stdout) -Append -Encoding utf8
     $err.Result | Out-File -LiteralPath (Join-Path $state $stderr) -Append -Encoding utf8
     return $process.ExitCode
@@ -39,8 +44,9 @@ try {
         $process = [Diagnostics.Process]::Start($psi)
         $out = $process.StandardOutput.ReadToEndAsync()
         $err = $process.StandardError.ReadToEndAsync()
-        $process.WaitForExit()
-        if ($process.ExitCode -eq 0) { $token = $out.Result.Trim() }
+        if (-not $process.WaitForExit(30000)) {
+            & taskkill.exe /PID $process.Id /T /F 2>$null | Out-Null
+        } elseif ($process.ExitCode -eq 0) { $token = $out.Result.Trim() }
     }
     $checkExit = Invoke-UpstreamAction 'check-upstream' 'upstream-check.log' 'upstream-check.error.log' $token
     if ($checkExit -ne 0) { exit $checkExit }
