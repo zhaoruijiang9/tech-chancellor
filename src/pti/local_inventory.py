@@ -400,14 +400,15 @@ def _atomic(root: Path, target: Path, data: str):
     if not target.absolute().is_relative_to(root / STATE) or check_target(root,target)!=target.absolute():
         raise ValueError("INVENTORY_OUTPUT_LINK_REJECTED")
     target.parent.mkdir(parents=True,exist_ok=True)
-    with NamedTemporaryFile("w",encoding="utf-8",dir=target.parent,prefix=".pti-inventory-",delete=False) as f:
-        temp=Path(f.name)
-        f.write(data)
+    temp = None
     try:
+        with NamedTemporaryFile("w", encoding="utf-8", dir=target.parent, prefix=".pti-inventory-", delete=False) as f:
+            temp = Path(f.name)
+            f.write(data)
         temp.replace(target)
     finally:
-        if temp.exists():
-            temp.unlink()
+        if temp is not None:
+            temp.unlink(missing_ok=True)
 
 
 def refresh(root: Path, now: str | None = None, *, force: bool = False) -> dict:
@@ -432,9 +433,6 @@ def refresh(root: Path, now: str | None = None, *, force: bool = False) -> dict:
     prior=read(baseline)
     result=inventory(root,previous=prior,now=now)
     encoded=json.dumps(result,ensure_ascii=False,indent=2)
-    _atomic(root,latest,encoded)
-    if result["status"]=="OBSERVED":
-        _atomic(root,baseline,encoded)
     actionable=[x for x in result["recommendations"] if x["action"]!="PRESERVE_CUSTOM"]
     history=result["history"]
     lines=["# Local capability maintenance", "",f"Observed: {now}; {result['status']}",
@@ -445,7 +443,11 @@ def refresh(root: Path, now: str | None = None, *, force: bool = False) -> dict:
            "## Review candidates"]
     lines.extend([f"- {x['subject']}: {x['action']} – {x['reason']} (rollback: {x['rollback']})" for x in actionable] or ["- No evidenced review candidate in completed observation; partial results do not prove absence."])
     lines.extend(["","Historical evidence is retrospective, not discovery.","Protected/custom skills retained; no automatic installation, update or rollback."])
+    # A failed report must leave the previous comparison and daily retry intact.
     _atomic(root,root/STATE/"maintenance.md","\n".join(lines)+"\n")
+    if result["status"] == "OBSERVED":
+        _atomic(root, baseline, encoded)
+    _atomic(root, latest, encoded)
     return {"status":result["status"],"summary":result["summary"],"actionable":actionable,
             "historical_evidence":history,"report":str(root/STATE/"maintenance.md")}
 

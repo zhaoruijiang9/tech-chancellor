@@ -385,6 +385,22 @@ def collect(root, db, checkpoint, now, cycle):
         raise
 
 
+def _backlog_capacity(root, db, review_cap):
+    """Reserve slots for existing work using Stage B's HOST ordering."""
+    from .host_review import prioritize_pending, review_mode
+    from .packet_lifecycle import list_active_pending_packets
+    active = list_active_pending_packets(root / 'chancellor_pending')
+    if active and review_mode(root) == 'HOST':
+        from .background_queue import inventory
+        with db._connect() as connection:
+            queue = {row['packet']: row for row in inventory(root, connection)}
+        handed_off = [p for p in active if queue.get(p.name, {}).get('awaiting_host')]
+        if handed_off:
+            _, _, waiting = prioritize_pending(root, handed_off, queue, personal_snapshot(root))
+            return max(0, review_cap - (len(active) - len(waiting)))
+    return max(0, review_cap - len(active))
+
+
 def queue_observed_backlog(root, db, checkpoint, cycle, capacity, budget):
     """Hand off observed identities, not new discovery or execution permission."""
     from .github_api import GitHubClient, RequestBudget, BudgetExceeded
@@ -464,6 +480,8 @@ def queue_observed_backlog(root, db, checkpoint, cycle, capacity, budget):
     remaining=max(0,budget['history_reconsiderations']-len(reconsidered))
     selected=history[:min(remaining,capacity)]
     selected += fresh[:max(0,capacity-len(selected))]
+    if not selected:
+        return result
     client=GitHubClient(budget=RequestBudget(budget['metadata_requests']))
     for _,record,prior in selected:
         if client.budget.used+4 > getattr(client.budget,'maximum',budget['metadata_requests']):
@@ -585,10 +603,9 @@ def run_cycle(root, limit=None, now=None, *, collect_new=True):
                  signals=collected.get('signals_seen', 0), failures=len(collected.get('failures', [])))
         from .frontier_signals import collect_frontier
         frontier = collect_frontier(root,checkpoint,now,cycle) if collect_new else {'status':'FROZEN_FOR_BACKLOG_VALIDATION','failures':[]}
-        from .packet_lifecycle import list_active_pending_packets
         remaining_metadata=max(0,budget['metadata_requests']-collected.get('github_requests',collected.get('requests',0)))
         backlog=queue_observed_backlog(root,db,checkpoint,cycle,
-            max(0,review_cap-len(list_active_pending_packets(root/'chancellor_pending'))),
+            _backlog_capacity(root,db,review_cap),
             {**budget,'metadata_requests':remaining_metadata})
         _save(root,checkpoint_path,checkpoint)
         # Existing packet retry/backoff/terminal semantics remain authoritative.

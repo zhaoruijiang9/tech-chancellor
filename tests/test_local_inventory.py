@@ -69,6 +69,35 @@ class LocalInventoryTests(unittest.TestCase):
             self.assertEqual(li.refresh(self.root,force=True)["status"],"PARTIAL")
         self.assertEqual((self.root/li.STATE/"last-complete.json").read_bytes(),prior)
         self.assertEqual(li.manifest_summary(self.root)["status"],"PARTIAL")
+    def test_failed_report_cannot_mark_the_day_complete_or_swallow_changes(self):
+        first = self.observe()
+        first["observed_at"] = "2026-12-27T10:00:00Z"
+        with patch.object(li, "inventory", return_value=first):
+            li.refresh(self.root, force=True)
+        self.custom.write_text("updated entry", encoding="utf-8")
+        next_day = "2026-12-28T10:00:00Z"
+        updated = self.observe(first)
+        updated["observed_at"] = next_day
+        directory = self.root / li.STATE
+        durable = {p: p.read_bytes() for p in (directory / "latest.json", directory / "last-complete.json")}
+        original = li._atomic
+
+        def fail_report(root, path, text):
+            if path.name == "maintenance.md":
+                raise OSError("report unavailable")
+            original(root, path, text)
+
+        with patch.object(li, "inventory", return_value=updated) as probe:
+            with patch.object(li, "_atomic", side_effect=fail_report), self.assertRaises(OSError):
+                li.refresh(self.root, now=next_day)
+            for path, content in durable.items():
+                self.assertEqual(path.read_bytes(), content)
+            result = li.refresh(self.root, now=next_day)
+            self.assertEqual(probe.call_args.kwargs["previous"], first)
+            self.assertEqual(probe.call_count, 2)
+        self.assertEqual(result["status"], "OBSERVED")
+        self.assertIn("REVIEW_CONTENT_CHANGE", (directory / "maintenance.md").read_text(encoding="utf-8"))
+
     def test_daily_skip(self):
         first=self.observe()
         first["observed_at"]="2026-12-27T10:00:00Z"

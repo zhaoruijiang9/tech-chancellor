@@ -272,6 +272,35 @@ class AutonomousTests(unittest.TestCase):
         self.assertEqual(reviewed['processed'],1)
         self.assertTrue(reviewed['budget_stop'])
 
+    def test_unanswered_host_request_leaves_backlog_capacity_but_a_ready_answer_reserves_it(self):
+        from pti.autonomous_intelligence import run_cycle
+        from pti.host_review import pending_reviews
+        from pti.models import EnrichmentEvidence
+        self.enqueue()
+        client = SimpleNamespace(budget=SimpleNamespace(used=0, maximum=4))
+        with patch.dict("os.environ", PTI_REVIEWER="HOST"), \
+                patch("pti.autonomous_trial.run_auto_trial", return_value={"status": "IDLE", "trials_run": 0}), \
+                patch("pti.github_api.GitHubClient", return_value=client), \
+                patch("pti.opportunity_review.CodexOpportunityReviewer.__call__") as model:
+            run_stage_b(self.root, limit=1)
+            first, = pending_reviews(self.root)["requests"]
+            self.db.upsert_repository(RepositoryRecord(8, "example/new", "https://github.com/example/new",
+                                                       description="Offline document extract"))
+            client.enrich_repository = lambda *a, **kw: EnrichmentEvidence(
+                "STANDARD", readme="Public transform source", latest_commit={"sha": "b" * 40})
+            waiting = run_cycle(self.root, limit=1, collect_new=False)
+            self.assertEqual(waiting["backlog"]["queued"], 1)
+            self.assertEqual(pending_reviews(self.root)["waiting"], 2)
+            self.db.upsert_repository(RepositoryRecord(9, "example/next", "https://github.com/example/next",
+                                                       description="Offline document extract"))
+            answer = self.root / "state/host-review/opportunities" / (first["key"] + ".decision.json")
+            answer.write_text(json.dumps(interpretation()), encoding="utf-8")
+            ready = run_cycle(self.root, limit=1, collect_new=False)
+            self.assertEqual((ready["processed"], ready["backlog"]["queued"]), (1, 0))
+            self.assertEqual(pending_reviews(self.root)["waiting"], 1)
+            self.assertTrue((self.root / "chancellor_pending/opportunity-test.processed.json").is_file())
+            model.assert_not_called()
+
     def test_cadence_and_fingerprint_skip_same_cycle_without_network_or_llm(self):
         from pti.autonomous_intelligence import run_cycle, collection_day_due
         self.assertTrue(collection_day_due('2026-10-12T02:12:13Z','2026-10-13T01:39:56Z'))

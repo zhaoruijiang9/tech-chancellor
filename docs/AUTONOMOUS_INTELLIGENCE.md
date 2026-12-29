@@ -46,7 +46,10 @@ npm metadata response and optionally one matching GitHub release.
 
 An autonomous cycle defaults to six Stage-B slots out of twelve model calls.
 An explicit `--limit` can lower that cap. Ready host decisions go first and
-unanswered requests leave the slots available. Up to two of the remaining slots
+unanswered requests leave the slots available. This also applies when selecting
+previously observed sources for enrichment. The same repository stays excluded
+while awaiting an answer, and the shared metadata budget still applies.
+Up to two of the remaining slots
 go to new entities. Collection runs once per local calendar day, with four hours
 of backoff after a failed attempt. Packet retries use the existing three-attempt
 ledger with delays of 60 and 120 seconds. Replaying a completed renewal leaves
