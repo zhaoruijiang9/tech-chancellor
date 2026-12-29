@@ -4,6 +4,7 @@
 
 - The development branch now uses [MITNC-1.0](LICENSE), based on the [frozen upstream v1.0 template](https://github.com/the-shop/mitnc/blob/v1.0/LICENSE). Existing releases retain their original licenses.
 
+- Preserve displayed skill positions and show unresolved community entries separately from source outages.
 - Compare official curated skills with the HOME registry on an opt-in basis. Track package changes and preview pinned publisher descriptions without installation.
 - Separate manual method comparisons from code trials. A code trial for the same revision cannot promote a method to activation.
 - Keep upstream reviews tied to a single commit and release. HOST mode can inspect and complete these changes locally. Skip stale and exhausted requests without blocking the next repository.

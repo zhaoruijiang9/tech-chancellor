@@ -52,22 +52,25 @@ def parse_surface(source, html):
                 rows.append((link.group(1).strip('/'), text,
                              int(momentum.group(1).replace(',', '')) if momentum else None))
     else:
-        # Public skill detail URLs bind owner/repository/skill. Non-GitHub site
-        # entries are explicitly excluded; neither badges nor scripts are read.
+        # Directory aliases can resemble owner/repository/skill without being
+        # GitHub identities. Only metadata resolution can admit a repository.
         for link, body in re.findall(r'<a\b[^>]*href="(/[^"?#]+)"[^>]*>(.*?)</a>', html, re.S):
             parts = unescape(link).strip('/').split('/')
             if len(parts) == 3 and parts[0] != 'site':
                 rows.append(('/'.join(parts[:2]), _text(body), None))
     merged = {}
-    for name, text, momentum in rows:
+    for position, (name, text, momentum) in enumerate(rows, 1):
         if normalize_github_link('https://github.com/'+name) != name:
             continue
         key = name.lower()
         if key not in merged:
             if len(merged) >= MAX_ENTITIES:
                 continue
+            # Use the displayed position of the first skill, before collapsing
+            # duplicate packages. The directory may omit non-repository links.
+            rank = re.match(r'([1-9][0-9]{0,6})\s', text) if source == 'SKILLS_DIRECTORY' else None
             merged[key] = {'owner_repo': name, 'source_id': source, 'source_url': url,
-                           'source_rank': len(merged)+1, 'signal': text,
+                           'source_rank': int(rank[1]) if rank else position, 'signal': text,
                            'weekly_stars_claim': momentum,
                            'domain': 'AI_EXPERIENCE' if source.startswith('SKILLS') else 'GENERAL'}
     if not merged:
@@ -115,6 +118,7 @@ def resolve_surfaces(config, client, db, hits, run_id):
     groups = [[r for r in rows if r['source_id'] == _source_id(source)] for source in config.get('community_sources', [])]
     ordered = [group[index] for index in range(MAX_ENTITIES) for group in groups if index < len(group)]
     resolved, lookups = {}, 0
+    directory_misses = []
     maximum = max(0, min(int(config.get('community_metadata_cap', 12)), 16))
     for row in ordered:
         name = row['owner_repo']; key = name.lower()
@@ -127,8 +131,13 @@ def resolve_surfaces(config, client, db, hits, run_id):
             response = client.get_repository(owner, repository); lookups += 1
             if response.failure or not response.items:
                 row['intake'] = 'METADATA_UNAVAILABLE'
-                failures.append({'code':response.failure.code if response.failure else 'EMPTY_METADATA',
-                                 'source':row['source_id'], 'message':name})
+                code = response.failure.code if response.failure else 'EMPTY_METADATA'
+                row['metadata_error'] = code
+                issue = {'code':code, 'source':row['source_id'], 'message':name}
+                if row['source_id'] == 'SKILLS_DIRECTORY' and code == 'HTTP_404':
+                    directory_misses.append(issue)
+                else:
+                    failures.append(issue)
                 continue
             record = response.items[0]
         resolved[key] = record
@@ -146,4 +155,8 @@ def resolve_surfaces(config, client, db, hits, run_id):
                       'signal':row['signal'], 'weekly_stars_claim':row['weekly_stars_claim']}
         hit = hits.setdefault(record.github_repository_id, {'record':record, 'hits':[], 'provenance':[]})
         hit['hits'].append((domain, row['source_url'])); hit['provenance'].append(provenance)
+    # A missing public repo for a directory alias is lead-level evidence.
+    # Keep service failures and a wholly unresolved directory visible.
+    if not any(r['source_id'] == 'SKILLS_DIRECTORY' and r['intake'] == 'OBSERVED' for r in rows):
+        failures.extend(directory_misses)
     return rows, failures, lookups

@@ -241,6 +241,13 @@ function renderSystem() {
     observation('C', '官方精选技能目录', catalogDetail, catalog.status,
       catalog.status === 'OBSERVED' ? '已对照（仅建议）' : '检查不完整（保留旧基线）');
   }
+  var leads = (h.autonomous_intelligence || {}).community_metadata || {};
+  if (leads.observed || leads.unavailable || leads.deferred) {
+    observation('R', '社区目录线索',
+      '已核对仓库 ' + leads.observed + ' · 元数据不可用 ' + leads.unavailable + ' · 预算延后 ' + leads.deferred,
+      leads.unavailable || leads.deferred ? 'PARTIAL' : 'OBSERVED',
+      leads.unavailable || leads.deferred ? '部分待核实' : '已核对');
+  }
   var frontier = (h.autonomous_intelligence || {}).frontier_source || {};
   if (frontier.status && frontier.status !== 'DISABLED') {
     var failure = (frontier.failures || [])[0] || {};

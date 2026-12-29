@@ -388,6 +388,11 @@ def health_report(root: str | Path) -> dict:
             frontier=loop.get('frontier_collection',{})
             autonomous['frontier_source']={k:frontier.get(k) for k in ('status','family','signals_seen','queued','requests','failures')}
             autonomous['collection_failures'] = loop['collection'].get('failures', [])
+            leads = loop['collection'].get('exploration', {}).get('community_signals', [])
+            autonomous['community_metadata'] = {
+                'observed': sum(x.get('intake') == 'OBSERVED' for x in leads),
+                'unavailable': sum(x.get('intake') == 'METADATA_UNAVAILABLE' for x in leads),
+                'deferred': sum(x.get('intake') == 'METADATA_BUDGET_DEFERRED' for x in leads)}
             autonomous['trial_status'] = loop.get('automatic_trial', {}).get('status')
             autonomous['capability_growth']=growth_projection(root,loop)
             if loop['loop_status']=='PARTIAL_FAILURE':

@@ -108,7 +108,12 @@ their intake remains explicit. This is not a universal vendor/research monitor.
 GitHub's all-language weekly Trending board exposes emerging projects including
 general technology. The Skills.sh directory supplies coding-agent projects. Old
 `SKILLS_WEEKLY_TRENDING` configurations resolve to `SKILLS_DIRECTORY`.
-Its listing order has no weekly growth interpretation. Each page is a credential-free public GET capped at 1 MiB,
+The first listed skill for a repository retains its displayed position.
+A listing can be an alias. A GitHub 404 for a single directory lead stays
+visible in the metadata record and the system view, and grants no intake.
+If the entire directory is unresolved, the failure is also reported at scan
+level. Page errors, rate limits and network errors remain scan failures.
+Directory positions carry no weekly growth claim. Each page is a credential-free public GET capped at 1 MiB,
 20 seconds, and forty distinct repositories. Only fixed page URLs are fetched;
 page scripts and linked artifacts are never executed. Source shape/access failure
 is explicit, not a successful empty discovery result.

@@ -91,6 +91,55 @@ class DiscoveryFairnessTests(unittest.TestCase):
             with db._connect() as c:
                 self.assertEqual(c.execute('SELECT count(*) FROM activation_records').fetchone()[0], 0)
 
+    def test_directory_uses_displayed_skill_position_before_repository_deduplication(self):
+        from pti.discovery_surfaces import parse_surface
+        page = ('<a href="/a/b/one"><span>1</span> One</a>'
+                '<a href="/a/b/two"><span>2</span> Two</a>'
+                '<a href="/org/dev/tool"><span>231</span> Example</a>')
+        first, second = parse_surface('SKILLS_DIRECTORY', page)
+        self.assertEqual((first['source_rank'], second['source_rank']), (1, 231))
+        self.assertEqual(second['owner_repo'], 'org/dev')
+        self.assertIsNone(second['weekly_stars_claim'])
+
+    def test_single_directory_alias_is_not_a_source_outage(self):
+        from unittest.mock import patch
+        from pti.discovery_surfaces import parse_surface, resolve_surfaces
+        from pti.github_api import ApiFailure
+
+        class Client:
+            def get_repository(self, owner, name):
+                if owner == 'public':
+                    return ApiResult(items=[repo(42, 'public/valid')])
+                return ApiResult(failure=ApiFailure(failure, 'untrusted response text'))
+
+        with tempfile.TemporaryDirectory() as directory:
+            db = Database(Path(directory) / 'state.db')
+            db.initialize()
+            for source, failure, partial, expect_failure in (
+                    ('SKILLS_DIRECTORY', 'HTTP_404', True, False),
+                    ('SKILLS_DIRECTORY', 'HTTP_404', False, True),
+                    ('SKILLS_DIRECTORY', 'RATE_LIMIT', True, True),
+                    ('SKILLS_DIRECTORY', 'NETWORK_ERROR', True, True),
+                    ('SKILLS_DIRECTORY', 'HTTP_403', True, True),
+                    ('GITHUB_WEEKLY_TRENDING', 'HTTP_404', True, True)):
+                with self.subTest(source=source, error=failure, partial=partial):
+                    page = ('<a href="/alias/dev/tool">Example</a><a href="/public/valid/name">Valid</a>'
+                            if source == 'SKILLS_DIRECTORY' else
+                            '<article><h2><a href="/alias/dev">Example</a></h2></article>'
+                            '<article><h2><a href="/public/valid">Valid</a></h2></article>')
+                    rows = parse_surface(source, page)[:2 if partial else 1]
+                    hits = {}
+                    with patch('pti.discovery_surfaces.fetch_surfaces', return_value=(rows, [])):
+                        result, failures, calls = resolve_surfaces(
+                            {'community_sources': [source]}, Client(), db, hits, 'test')
+                    self.assertEqual(calls, len(rows))
+                    self.assertEqual(list(hits), [42] if partial else [])
+                    self.assertEqual(bool(failures), expect_failure)
+                    self.assertEqual(result[0]['metadata_error'], failure)
+                    self.assertEqual(result[0]['intake'], 'METADATA_UNAVAILABLE')
+                    self.assertNotIn('untrusted response text', str(result))
+                    self.assertNotIn('repository_id', result[0])
+
     def test_task_intent_survives_discovery_and_formal_packet_without_changing_rank(self):
         from pti.candidate_pipeline import build_stage_b_packet
         intent = {'target_capability': 'BOUNDED_CODE_OR_DOCUMENT_PROCESSING',
