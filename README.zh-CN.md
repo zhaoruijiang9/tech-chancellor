@@ -55,8 +55,10 @@ AVAILABLE 表示可用范围，不直接证明日常收益。
 ## 维护与更新
 
 在控制中心的“系统状态”页查看调度、待评审材料和组件状态。
-[可选的本机盘点与版本观察](docs/USAGE.md#local-capability-maintenance)
-可对比 Codex CLI 稳定版并提取官方发布说明，默认关闭。
+[本机盘点、Codex 版本和官方技能目录](docs/USAGE.md#local-capability-maintenance)默认关闭。
+在本地 `config/local_inventory.json` 中将 `enabled` 和 `official_skill_catalog` 设为 `true` 后，
+运行 `python run.py official-skill-catalog` 获取官方目录。以后可用
+`python run.py official-skill-catalog --cached --query cli` 离线搜索。查询不会安装技能。
 [宿主评审](docs/REVIEW_HANDOFF.md)优先导入已有答复，等待中的请求保留在队列中。
 
 ## 五分钟开始（Windows）

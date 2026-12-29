@@ -26,6 +26,25 @@ class BootstrapTests(unittest.TestCase):
             self.assertIn(report["status"], {"HEALTHY", "DEGRADED_HISTORY_ONLY"})
             self.assertEqual(report["decision_history_count"], 0)
 
+    def test_init_ships_only_disabled_inventory_example_and_preserves_opt_in(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            config = root / "config/discovery.json"
+            profile = root / "config/local_capability_profile.json"
+            initialize_project(root, config, profile)
+            example = root / "config/local_inventory.example.json"
+            actual = root / "config/local_inventory.json"
+            self.assertTrue(example.is_file())
+            self.assertFalse(actual.exists())
+            self.assertEqual(json.loads(example.read_text(encoding="utf-8")), {
+                "enabled": False, "release_notes": False, "official_skill_catalog": False,
+                "protected_skills": [], "retired_intentionally": [], "official_pins": {},
+            })
+            local = '{"enabled":true,"protected_skills":["sample"]}'
+            actual.write_text(local, encoding="utf-8")
+            initialize_project(root, config, profile)
+            self.assertEqual(actual.read_text(encoding="utf-8"), local)
+
     def test_health_reports_missing_database_without_crashing(self):
         with tempfile.TemporaryDirectory() as directory:
             result = health_report(directory)

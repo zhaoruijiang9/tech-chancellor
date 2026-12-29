@@ -65,8 +65,10 @@ A **source** is where evidence comes from; an **implementation** is one way to d
 ## Maintenance
 
 The System view shows scheduler results, review backlog and runtime health.
-[Local inventory and Codex release checks](docs/USAGE.md#local-capability-maintenance)
-are opt-in. [Host review](docs/REVIEW_HANDOFF.md) imports available decisions
+[Local inventory, Codex releases and official skills](docs/USAGE.md#local-capability-maintenance)
+are opt-in. After the first successful catalogue check, search offline with
+`python run.py official-skill-catalog --cached --query cli`. No skill is installed.
+[Host review](docs/REVIEW_HANDOFF.md) imports available decisions
 first and leaves unanswered requests in the queue.
 
 ## Quick Start (Windows)

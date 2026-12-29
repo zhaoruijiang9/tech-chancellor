@@ -20,3 +20,13 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 pti = ["data/*.json", "data/defaults/*.json", "dashboard_assets/*", "public_egress_proxy.js"]
+
+[tool.setuptools.exclude-package-data]
+pti = [
+    "data/defaults/*.local.json",
+    "data/defaults/activation_readiness_audit.json",
+    "data/defaults/human_capability_usage.json",
+    "data/defaults/local_capability_profile.json",
+    "data/defaults/local_inventory.json",
+    "data/defaults/stage_b.json",
+]

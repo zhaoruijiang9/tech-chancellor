@@ -110,8 +110,9 @@ Then run `python run.py init` and `python run.py migrate-capabilities`. Initiali
 
 `python run.py autonomous-cycle --limit 3` runs the bounded daily opportunity and
 renewal collection and processes eligible Stage-B work. Existing scheduled
-Chancellor runs use this entrypoint. Codex authentication and public GitHub access
-are needed for semantic review; failed calls retain their bounded retry state.
+Chancellor runs use this entrypoint. Discovery uses public GitHub access.
+The default reviewer needs Codex authentication. HOST can review stored packets
+offline. Failed calls retain their bounded retry state.
 See [Autonomous Intelligence](AUTONOMOUS_INTELLIGENCE.md) for budgets, cadence,
 quiet attention and coverage limits. `health` includes the last observed loop;
 no-work success does not prove new signals were reviewed.
@@ -201,7 +202,9 @@ Node is optional for JS syntax checks, not the Python dashboard runtime. Publica
 
 ## Local capability maintenance
 
-These optional observers are off on a fresh checkout. On Windows, copy
+These optional observers are off by default. Run `techchancellor init --root DIR`
+to create missing templates in an installed project without overwriting local
+settings. From that directory or a source checkout, copy
 [the example](../config/local_inventory.example.json) to
 `config/local_inventory.json` and set `enabled` to the JSON boolean `true`.
 Set `official_skill_catalog` to `true` for the catalogue and preview commands
@@ -273,7 +276,8 @@ A `METHOD_TRIAL_RECOMMENDED` item in `opportunities` asks for a manual
 comparison on public examples. It grants no repository execution permission,
 even when a code trial has already succeeded for the same revision.
 
-Manual observer commands refresh immediately. The existing `autonomous-cycle`
+The catalogue and preview commands contact GitHub unless `--cached` is set.
+The existing `autonomous-cycle`
 checks once per local calendar day before discovery. No new task is installed.
 Inspect `state/local-inventory/maintenance.md` and `latest.json`, or
 `official-release-latest.json` for release highlights. The official catalogue

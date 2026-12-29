@@ -31,6 +31,11 @@ class ReleaseSafetyTests(unittest.TestCase):
         for path in ("managed_capabilities/new-tool/active.json", "state/usage.db", "user_artifacts/new/receipt.json", "config/anything.local.json", "config/local_inventory.json"):
             self.assertEqual(audit.classify(path), "PERSONAL_RUNTIME")
         self.assertEqual(audit.classify("templates/tool.example.json"), "PUBLIC_TEMPLATE_EXAMPLE")
+        for path in audit.LOCAL_CONFIGS:
+            packaged = path.replace("config/", "src/pti/data/defaults/")
+            self.assertEqual(audit.classify(packaged), audit.classify(path))
+        self.assertEqual(audit.classify("src/pti/data/defaults/local_inventory.example.json"),
+                         "PUBLIC_TEMPLATE_EXAMPLE")
 
     def test_secret_scanner_reports_no_values(self):
         synthetic = "ghp_" + "Z" * 36

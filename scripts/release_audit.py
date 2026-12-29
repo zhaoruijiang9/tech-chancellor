@@ -26,6 +26,10 @@ RUNTIME_KEYS = {"activation_state", "enabled", "real_use_at", "owner_approval",
 
 
 def classify(path):
+    # Packaged defaults become runtime config during init. Apply the same
+    # classification even when a private file was copied into package data.
+    if path.startswith("src/pti/data/defaults/"):
+        path = "config/" + path.removeprefix("src/pti/data/defaults/")
     if path in {"config/stage_b.json", "config/local_capability_profile.json"}:
         return "MACHINE_SPECIFIC_CONFIG"
     if Path(path).name.lower() in {"auth.json", ".env", "credentials.json", "cookies.txt"}:
