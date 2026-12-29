@@ -4,6 +4,8 @@
 
 - The development branch now uses [MITNC-1.0](LICENSE), based on the [frozen upstream v1.0 template](https://github.com/the-shop/mitnc/blob/v1.0/LICENSE). Existing releases retain their original licenses.
 
+- Compare official curated skills with the HOME registry on an opt-in basis. Track package changes and preview pinned publisher descriptions without installation.
+- Separate manual method comparisons from code trials. A code trial for the same revision cannot promote a method to activation.
 - Keep upstream reviews tied to a single commit and release. HOST mode can inspect and complete these changes locally. Skip stale and exhausted requests without blocking the next repository.
 - Respect PATH order on Windows with multiple Python installations. Stream Git objects in publication checks and keep detailed local observations out of scheduled logs.
 - Restore the Skills.sh directory, report region-restricted release feeds without following redirects, and bound metadata requests across acquisition and monitoring.

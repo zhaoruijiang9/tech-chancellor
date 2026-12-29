@@ -205,11 +205,13 @@ These optional observers are off on a fresh checkout. On Windows, copy
 [the example](../config/local_inventory.example.json) to
 `config/local_inventory.json` and set `enabled` to the JSON boolean `true`.
 Keep that file private. It is ignored by Git and rejected by the publication
-audit. Set `enabled` to `false` to stop both observers.
+audit. Set `enabled` to `false` to stop all observers.
 
 ```powershell
 python run.py local-inventory
 python run.py official-release-watch
+python run.py official-skill-catalog
+python run.py official-skill-preview cli-creator
 python run.py personal-profile
 ```
 
@@ -231,9 +233,30 @@ The reader rejects redirects, draft releases and mismatched tags. Release
 notes are untrusted publisher claims. A notes failure is recorded separately
 and leaves the version comparison available. No binaries are downloaded.
 
+Set `official_skill_catalog` to `true` for the optional official
+`openai/skills` curated catalogue observer. It resolves the main branch commit,
+reads its exact complete Git tree (two anonymous, bounded requests), records
+each package tree and SKILL.md blob hash, and compares with the latest HOME
+registry observation. A missing, partial or errored registry leaves the local
+match unknown. The first successful observation establishes the baseline. An unchanged
+SKILL.md blob does not establish identical packages; platform-managed same-name
+skills are not automatically duplicated or replaced. HOME-unregistered is
+not a claim that a skill is absent from the entire platform. A failed source
+check preserves the last good catalogue. Prior observed additions, removals and
+package-tree changes remain in `official-skills-events/`. `official-skill-preview NAME`
+fetches a single pinned official entry by Git blob and verifies bytes before
+extracting its bounded publisher description. This does not review or execute
+the entire package or approve adoption.
+
+A `METHOD_TRIAL_RECOMMENDED` item in `opportunities` asks for a manual
+comparison on public examples. It grants no repository execution permission,
+even when a code trial has already succeeded for the same revision.
+
 Manual observer commands refresh immediately. The existing `autonomous-cycle`
 checks once per local calendar day before discovery. No new task is installed.
 Inspect `state/local-inventory/maintenance.md` and `latest.json`, or
-`official-release-latest.json` for release highlights. The system view and
+`official-release-latest.json` for release highlights. The official catalogue
+comparison is `official-skills-maintenance.md`; verified entry descriptions
+are under `official-skill-previews/`. The system view and
 `personal-profile` expose summaries. Observations never count as adoption,
 end-to-end use or a measured benefit.

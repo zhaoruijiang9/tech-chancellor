@@ -361,6 +361,7 @@ def health_report(root: str | Path) -> dict:
     from .host_review import review_mode
     from .local_inventory import manifest_summary
     from .official_release_watch import release_summary
+    from .official_skill_catalog import catalog_summary
     reviewer = review_mode(root)
     host_waiting = sum(bool(item.get('awaiting_host')) for item in queue_inventory) if reviewer == 'HOST' else 0
     automatable_pending = sum(item['classification'] in {'VALID_WAITING', 'RETRYABLE_FAILURE'}
@@ -420,6 +421,7 @@ def health_report(root: str | Path) -> dict:
     return {"status": status, "active_pending": active, "pipeline_stalled": stalled, "locks": locks, "tasks": tasks,
             'autonomous_intelligence':autonomous, 'reviewer': reviewer, 'host_waiting': host_waiting,
             'local_observation': local_observation, 'official_release': release_summary(root),
+            'official_skill_catalog': catalog_summary(root),
             'background_processing_health': 'DEGRADED' if background_issues else 'HEALTHY',
             'automatable_pending': automatable_pending, 'automatable_stalled': len(stalled) + len(stale_processing),
             'human_waiting': human_waiting, 'terminal_explained': terminal_explained,

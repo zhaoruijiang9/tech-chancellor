@@ -366,7 +366,7 @@ class DashboardReadModel:
                     row=connection.execute('SELECT github_repository_id,description FROM repositories WHERE lower(canonical_owner_repo)=?',(name.lower(),)).fetchone()
                     repository_id=row[0] if row else None
                     category = ('USABLE' if op['next_action']=='AVAILABLE' else
-                                'WAITING_VALIDATION' if op['next_action'] in {'TRIAL_RECOMMENDED','NOT_AUTO_PREPARABLE',
+                                'WAITING_VALIDATION' if op['next_action'] in {'TRIAL_RECOMMENDED','METHOD_TRIAL_RECOMMENDED','NOT_AUTO_PREPARABLE',
                                     'PREPARATION_UNAVAILABLE','RUNTIME_UNAVAILABLE','REVIEW_TRIAL_RESULT','ACTIVATION_RECOMMENDED'}
                                     or (op['next_action']=='RECOMPARE' and not op['history_only']) else
                                 'HUMAN_DECISION' if op['next_action']=='HUMAN_REVIEW' else

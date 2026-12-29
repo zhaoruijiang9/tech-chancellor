@@ -49,7 +49,8 @@ def read_policy(root: Path) -> dict:
         return {}
     policy = json.loads(_read(root, path, (root,)).decode("utf-8-sig"))
     if (not isinstance(policy, dict) or type(policy.get("enabled")) is not bool
-            or type(policy.get("release_notes", False)) is not bool):
+            or type(policy.get("release_notes", False)) is not bool
+            or type(policy.get("official_skill_catalog", False)) is not bool):
         raise ValueError("INVENTORY_POLICY_BOOLEAN_REQUIRED")
     for key in ("protected_skills", "retired_intentionally"):
         names = policy.get(key, [])
@@ -204,7 +205,7 @@ def _skill(root: Path, home: Path, row: dict, policy: dict, allowed: tuple[Path,
         if path.name != "SKILL.md":
             raise ValueError("SKILL_ENTRY_REQUIRED")
         data = _read(root, path, allowed)
-        value.update(path=str(path), sha256=_digest(data), source=_source(path, home, value["plugin_id"],name,policy))
+        value.update(path=str(path), sha256=_digest(data), git_blob=_git_blob(data), source=_source(path, home, value["plugin_id"],name,policy))
         # Pin comparison uses the exact historical three blobs, not current upstream.
         pins = policy.get("official_pins", {}).get(name, {}).get("files")
         if pins:

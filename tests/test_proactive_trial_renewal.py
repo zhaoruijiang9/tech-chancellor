@@ -50,6 +50,38 @@ class ProactiveTrialTests(unittest.TestCase):
             self.assertEqual(result['opportunity_digest'], self.op['evidence_digest'])
         self.assertEqual(Path(self.db.path).read_bytes(), before)
 
+    def test_method_advice_cannot_inherit_a_code_trial_or_launch_preparation(self):
+        from pti.opportunity_intelligence import list_opportunities
+        from pti.opportunity_review import trial_policy
+        from pti.trial_preparation import prepare_opportunity
+        from pti.autonomous_trial import run_auto_trial
+        data = opportunity()
+        data.update(output_kind='METHOD', observed_at='2026-10-05T09:00:00Z',
+                    trial_plan='Compare two public specifications manually')
+        data['source']['revision'] = self.spec.source_pin
+        method = record_opportunity(self.root, data)
+        prior = {'opportunity_id': self.op['opportunity_id'], 'source_pin': self.spec.source_pin,
+                 'opportunity_digest': self.op['evidence_digest'], 'status': 'SANDBOX_EVALUATED',
+                 'outcome': 'USEFUL_DELTA'}
+        with patch('pti.capability_trial.opportunity_trial_history', return_value={'items': [prior], 'errors': []}), \
+             patch('pti.autonomous_trial.automatic_trial_progress') as progress:
+            item, = list_opportunities(self.root)['items']
+        self.assertEqual(item['next_action'], 'METHOD_TRIAL_RECOMMENDED')
+        self.assertEqual(trial_policy(method)['action'], item['next_action'])
+        self.assertEqual(trial_policy(dict(method, risk={'tier': 3}))['action'], 'HUMAN_REVIEW')
+        self.assertIsNone(item['trial_observation'])
+        progress.assert_not_called()
+        with patch('pti.trial_preparation._prepare') as prepare, \
+             patch('pti.autonomous_trial._prepared_review') as plan, \
+             patch('pti.secure_execution.DockerWSL2Backend') as backend:
+            self.assertEqual(run_auto_trial(self.root, self.db)['trials_run'], 0)
+            self.assertEqual(prepare_opportunity(self.root, self.db, method)['status'], 'NOT_AUTO_PREPARABLE')
+            with self.assertRaisesRegex(ValueError, 'METHOD'):
+                self.run_candidate(self.review | {'opportunity_digest': method['evidence_digest']})
+            prepare.assert_not_called()
+            plan.assert_not_called()
+            backend.assert_not_called()
+
     def test_pin_contract_source_and_stale_profile_are_checked_before_backend(self):
         cases = [self.review | {'execution_contract_digest': '0'*64},
                  self.review | {'source_snapshot_digest': '0'*64},

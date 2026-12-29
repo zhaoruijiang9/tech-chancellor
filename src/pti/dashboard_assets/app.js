@@ -56,6 +56,7 @@ function listRow(item, status) { return '<div class="compact-row"><div class="co
 
 function opportunityPanel(result) {
   var actions = {TRIAL_RECOMMENDED:'等待准备或后台小规模试用', ACTIVATION_RECOMMENDED:'试用已完成，可考虑启用', RUNTIME_UNAVAILABLE:'等待运行环境恢复，后台至少间隔四小时重试', REVIEW_TRIAL_RESULT:'试用已开始；若执行中断，需要核查收据', NO_ACTION:'本次不采用，查看判断依据', WATCH:'继续观察', REFERENCE_ONLY:'方法参考', HUMAN_REVIEW:'需要人工评审', RECOMPARE:'证据仍未知，可重新评审后安排验证'};
+  actions.METHOD_TRIAL_RECOMMENDED='建议用公开样例对比方法，不下载或运行仓库代码';
   actions.NOT_AUTO_PREPARABLE='超出通用准备范围，需要具体适配';
   actions.PREPARATION_UNAVAILABLE='来源或准备暂时不可用，后台稍后重试';
   actions.AVAILABLE='试用已通过，已可使用';
@@ -227,6 +228,18 @@ function renderSystem() {
     observation('V', 'Codex CLI 版本', '本机 ' + (release.installed_version || '未知') + ' · 稳定版 ' +
       (release.published_version || '未知') + note, release.comparison || release.status,
       {REVIEW_AVAILABLE_VERSION:'有新版可复核',CURRENT_STABLE:'版本一致',LOCAL_AHEAD_OF_STABLE:'本机较新'}[release.comparison] || '暂无法比较');
+  }
+  var catalog = h.official_skill_catalog || {};
+  if (catalog.status && catalog.status !== 'DISABLED' && catalog.status !== 'NOT_OBSERVED') {
+    var counts = catalog.counts || {};
+    var catalogDetail = catalog.last_complete ?
+      '官方精选 ' + catalog.catalog_count + ' · 入口一致 ' + (counts.ENTRY_EXACT_MATCH || 0) +
+      ' · 托管同名 ' + (counts.MANAGED_NAME_MATCH_NO_DIRECT_UPDATE || 0) +
+      ' · 本机 HOME 未注册 ' + (catalog.local_registry_known ? (counts.NOT_IN_HOME_REGISTRY || 0) : '未知') +
+      ' · 上游变化 ' + (catalog.new_or_changed || 0) + ' · ' + date(catalog.last_complete) :
+      '尚未取得完整目录；不会据此安装或更新技能。';
+    observation('C', '官方精选技能目录', catalogDetail, catalog.status,
+      catalog.status === 'OBSERVED' ? '已对照（仅建议）' : '检查不完整（保留旧基线）');
   }
   var frontier = (h.autonomous_intelligence || {}).frontier_source || {};
   if (frontier.status && frontier.status !== 'DISABLED') {

@@ -162,6 +162,17 @@ def record_opportunity(root, data, *, return_created=False):
     return (result, created) if return_created else result
 
 
+def review_action(item):
+    """A recommendation to compare a method is never a code trial."""
+    if item['recommendation'] != 'TRIAL_RECOMMENDED':
+        return item['recommendation']
+    if item['risk']['tier'] >= 3:
+        return 'HUMAN_REVIEW'
+    if item.get('output_kind') == 'METHOD':
+        return 'METHOD_TRIAL_RECOMMENDED'
+    return 'TRIAL_RECOMMENDED'
+
+
 def list_opportunities(root, limit=3, include_no_action=False):
     """Deduplicate sources/workflows; retain observations, bound visible advice."""
     path = _directory(root)
@@ -214,14 +225,14 @@ def list_opportunities(root, limit=3, include_no_action=False):
         stale = item['profile_digest'] != current
         action = ('NO_ACTION' if archived or item['recommendation'] == 'NO_ACTION' else
                   'WATCH' if item['recommendation'] == 'WATCH' and watch and watch['active'] else
-                  'RECOMPARE' if stale else 'HUMAN_REVIEW' if item['risk']['tier'] >= 3
-                  and item['recommendation'] == 'TRIAL_RECOMMENDED' else item['recommendation'])
-        matching = [t for t in trials['items'] if t.get('opportunity_id') == item['opportunity_id']
+                  'RECOMPARE' if stale else review_action(item))
+        method = item['output_kind'] == 'METHOD'
+        matching = [] if method else [t for t in trials['items'] if t.get('opportunity_id') == item['opportunity_id']
                     and t.get('source_pin') == item['source']['revision']]
         observation = next((t for t in matching if t.get('opportunity_digest')==item['evidence_digest']),
                            matching[0] if matching else None)
         from .autonomous_trial import automatic_trial_progress
-        progress = automatic_trial_progress(root,item)
+        progress = None if method else automatic_trial_progress(root,item)
         if action == 'TRIAL_RECOMMENDED' and not observation and progress:
             if progress.get('status') == 'RUNTIME_UNAVAILABLE':
                 action = 'RUNTIME_UNAVAILABLE'
@@ -265,7 +276,7 @@ def list_opportunities(root, limit=3, include_no_action=False):
                      'history_reason':historical_reason,'reconsiderable':reconsiderable,
                      'watch_condition': watch, 'history_only': archived or item['recommendation'] == 'NO_ACTION',
                      'trial_observation':observation, 'automatic_trial':progress, 'renewal_reassessment':renewal_review})
-    rows.sort(key=lambda item: (item['next_action'] != 'TRIAL_RECOMMENDED',
+    rows.sort(key=lambda item: (item['next_action'] not in {'TRIAL_RECOMMENDED', 'METHOD_TRIAL_RECOMMENDED'},
                                item['recommendation'] == 'NO_ACTION', item['opportunity_id']))
     return {'status': 'PARTIAL' if errors else 'OK', 'items': rows[:max(0, min(int(limit), 500))],
             'errors': errors, 'opportunity_count': len(latest)}

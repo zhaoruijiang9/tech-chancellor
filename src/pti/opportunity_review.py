@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from datetime import datetime, timezone
 
-from .opportunity_intelligence import _digest, _validate, record_opportunity, personal_snapshot
+from .opportunity_intelligence import _digest, _validate, record_opportunity, personal_snapshot, review_action
 from .protected_roots import check_target
 from .process_bounds import run_with_tree_timeout
 
@@ -17,10 +17,11 @@ FIELDS = {'what_is_new', 'why_people_care', 'what_it_enables', 'personal_delta',
 
 
 def trial_policy(review):
-    high = review['risk']['tier'] >= 3
-    return {'action': 'HUMAN_REVIEW' if high and review['recommendation'] == 'TRIAL_RECOMMENDED'
-            else review['recommendation'], 'automatic_execution': False,
-            'reason': 'Reviewed fixed adapter, inputs, contract and evaluator still required before execution'}
+    action = review_action(review)
+    reason = ('Compare the method on public examples without downloading or running repository code'
+              if action == 'METHOD_TRIAL_RECOMMENDED' else
+              'Reviewed fixed adapter, inputs, contract and evaluator still required before execution')
+    return {'action': action, 'automatic_execution': False, 'reason': reason}
 
 
 def attention_required(review):

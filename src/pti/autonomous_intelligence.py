@@ -547,6 +547,15 @@ def run_cycle(root, limit=None, now=None, *, collect_new=True):
             official_release = refresh_official_release(root,now) if collect_new else {'status':'FROZEN_FOR_BACKLOG_VALIDATION'}
         except (OSError,ValueError,KeyError,TypeError,AttributeError) as error:
             official_release = {'status':'OBSERVATION_FAILED','reason':type(error).__name__}
+        from .official_skill_catalog import refresh as refresh_official_catalog, catalog_summary
+        try:
+            if collect_new:
+                refresh_official_catalog(root,now)
+                official_skill_catalog = catalog_summary(root)
+            else:
+                official_skill_catalog = {'status':'FROZEN_FOR_BACKLOG_VALIDATION'}
+        except (OSError,ValueError,KeyError,TypeError,AttributeError) as error:
+            official_skill_catalog = {'status':'OBSERVATION_FAILED','reason':type(error).__name__}
         local_inventory = _observation_summary(local_inventory)
         official_release = _observation_summary(official_release)
         budget=acquisition_budget(root)
@@ -607,7 +616,7 @@ def run_cycle(root, limit=None, now=None, *, collect_new=True):
         receipt = {'cycle_id':cycle,'started_at':now,'completed_at':utc_now(),'loop_status':loop_status,
                    'growth_policy':'AUTONOMOUS_CAPABILITY_GROWTH_V1',
                    'execution_origin':'DEVELOPMENT' if not collect_new else 'CLI_OR_SCHEDULER_UNVERIFIED',
-                   'local_inventory':local_inventory,'official_release':official_release,'collection':collected,'frontier_collection':frontier,'backlog':backlog,'acquisition_budget':budget,'review':reviewed,
+                   'local_inventory':local_inventory,'official_release':official_release,'official_skill_catalog':official_skill_catalog,'collection':collected,'frontier_collection':frontier,'backlog':backlog,'acquisition_budget':budget,'review':reviewed,
                    'opportunities_created':sum(x['observation_created'] for x in results),
                    'renewals_created':sum(x['origin']=='RENEWAL' and x['observation_created'] for x in results),
                    'trials_run':automatic_trial['trials_run'],'automatic_trial':automatic_trial,
@@ -618,7 +627,7 @@ def run_cycle(root, limit=None, now=None, *, collect_new=True):
         _save(root,root/'state/autonomous-loop/latest.json',receipt)
         beat(root, 'AUTONOMOUS_DONE', cycle=cycle, loop_status=loop_status)
         return {**reviewed,'status':'CHANCELLOR_NOT_EVALUATED' if loop_status=='PARTIAL_FAILURE' else reviewed['status'],
-                'cycle_id':cycle,'loop_status':loop_status,'local_inventory':local_inventory,'official_release':official_release,'collection':collected,
+                'cycle_id':cycle,'loop_status':loop_status,'local_inventory':local_inventory,'official_release':official_release,'official_skill_catalog':official_skill_catalog,'collection':collected,
                 'frontier_collection':frontier,'backlog':backlog,'acquisition_budget':budget,
                 'opportunities_created':receipt['opportunities_created'],'renewals_created':receipt['renewals_created'],
                 'trials_run':receipt['trials_run'],'automatic_trial':automatic_trial,

@@ -266,6 +266,8 @@ def _prepare(root,db,op,record,budget=None):
 
 
 def prepare_opportunity(root,db,op,now=None,*,budget=None):
+    if op.get('output_kind') == 'METHOD':
+        return {'status':'NOT_AUTO_PREPARABLE', 'reason':'METHOD_REQUIRES_NO_CODE'}
     root=Path(root).absolute()
     from .models import utc_now
     from .autonomous_intelligence import due,_save

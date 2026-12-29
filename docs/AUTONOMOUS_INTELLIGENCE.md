@@ -84,6 +84,11 @@ sends no external notifications and grants no installation or update permission.
 
 ## Trial and source limits
 
+When a review proposes a method, `METHOD_TRIAL_RECOMMENDED` asks a person to
+compare the procedure on public examples. A higher risk tier still requires
+human review. Method advice never inherits a code trial outcome for the same
+repository and pin. It cannot start download preparation or authorize execution.
+
 The loop automatically produces trial advice or a human gate. It does not execute
 arbitrary source-selected trial plans. Unattended execution still requires a
 fixed reviewed adapter, reproducible source snapshot, explicit public inputs,

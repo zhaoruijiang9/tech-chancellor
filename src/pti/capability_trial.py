@@ -59,6 +59,8 @@ def _opportunity_context(root, db, repository_id, spec, review, *, execution=Tru
     if review.get('execution_contract_digest') != _digest(spec.to_dict()):
         raise ValueError('REVIEWED_TRIAL_CONTRACT_MISMATCH')
     if execution:
+        if observation['output_kind'] == 'METHOD':
+            raise ValueError('METHOD_REVIEW_CANNOT_AUTHORIZE_CODE')
         if observation['profile_digest'] != _digest(personal_snapshot(root)):
             raise ValueError('OPPORTUNITY_COMPARISON_REASSESSMENT_REQUIRED')
         if observation['recommendation'] != 'TRIAL_RECOMMENDED' or observation['risk']['tier'] >= 3:
