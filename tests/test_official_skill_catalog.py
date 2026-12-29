@@ -145,6 +145,44 @@ class OfficialSkillCatalogTests(unittest.TestCase):
             with patch.object(c, "_fetch_json", return_value={**reply, "content": base64.b64encode(b"x"*len(data)).decode()}):
                 self.assertEqual(c.preview(root, NAME)["status"], "PARTIAL")
 
+            with patch.object(c, "_fetch_json", side_effect=AssertionError("network")), \
+                 patch.object(c, "_atomic", side_effect=AssertionError("write")):
+                cached = c.preview(root, NAME, cached=True)
+            self.assertEqual(cached["status"], "VERIFIED_ENTRY_DESCRIPTION")
+            self.assertEqual(cached["publisher_description"], "sample explanation")
+            self.assertTrue(cached["cached"])
+            self.assertEqual(cached["last_attempt_status"], "PARTIAL")
+            self.assertFalse(cached["executed"])
+            self.assertNotIn("untrusted directions", str(cached))
+            # A catalogue update must never expose a preview of the old blob.
+            with patch.object(c, "fetch_catalog", return_value=c.parse_catalog(tree(), COMMIT, TREE)):
+                c.refresh(root, "2026-12-02T03:00:00Z")
+            self.assertEqual(c.preview(root, NAME, cached=True)["status"], "NO_MATCHING_PREVIEW")
+
+    def test_cached_catalog_filters_stale_results_without_network_or_writes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "config").mkdir()
+            (root / "config/local_inventory.json").write_text(
+                '{"enabled":true,"official_skill_catalog":true}', encoding="utf-8")
+            self.assertEqual(c.cached_catalog(root)["status"], "NOT_OBSERVED")
+            source = c.parse_catalog(tree(), COMMIT, TREE)
+            source["skills"].extend(c.parse_catalog(tree(name="other"), COMMIT, TREE)["skills"])
+            with patch.object(c, "fetch_catalog", side_effect=[source, OSError("details")]):
+                c.refresh(root, "2026-12-01T03:00:00Z")
+                c.refresh(root, "2026-12-02T03:00:00Z")
+            with patch.object(c, "_fetch_json", side_effect=AssertionError("network")), \
+                 patch.object(c, "_atomic", side_effect=AssertionError("write")):
+                result = c.cached_catalog(root, queries=["Pd"], limit=1)
+                self.assertTrue(result["catalog_stale"])
+                self.assertEqual(result["observed_at"], "2026-12-01T03:00:00Z")
+                self.assertEqual(result["last_attempt_status"], "PARTIAL")
+                self.assertEqual([s["name"] for s in result["skills"]], [NAME])
+                self.assertEqual(result["matched"], 1)
+                self.assertEqual(c.cached_catalog(root, limit=1)["matched"], 2)
+                self.assertEqual(c.cached_catalog(root, queries=["xyz"])["skills"], [])
+                self.assertEqual(c.preview(root, "other", cached=True)["status"], "NO_MATCHING_PREVIEW")
+
     def test_only_plain_one_line_metadata_can_be_verified(self):
         for bad in ("|", ">-", "!!str x", "&anchor value", "*ref", '"half quote', "summary\n  continued"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):

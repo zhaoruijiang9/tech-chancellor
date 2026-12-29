@@ -230,7 +230,54 @@ def _description(text, name):
     return fields["description"]
 
 
-def preview(root: Path, name: str):
+def _catalog_stale(catalog, latest):
+    return (latest.get("status") != "OBSERVED" or latest.get("commit") != catalog.get("commit")
+            or latest.get("observed_at") != catalog.get("observed_at"))
+
+
+def cached_catalog(root: Path, *, queries=(), limit=200):
+    """List the last successful observation without refreshing or changing state."""
+    root = root.resolve()
+    policy = read_policy(root)
+    if not policy.get("enabled") or policy.get("official_skill_catalog") is not True:
+        return {"status": "DISABLED"}
+    if not 1 <= limit <= 200:
+        raise ValueError("OFFICIAL_SKILLS_LIMIT")
+    catalog = _read_state(root, root / COMPLETE)
+    latest = _read_state(root, root / LATEST)
+    if not catalog:
+        return {"status": "NOT_OBSERVED", "last_attempt_status": latest.get("status")}
+    if catalog.get("status") != "OBSERVED" or not 1 <= len(catalog["skills"]) <= 200:
+        raise ValueError("OFFICIAL_SKILLS_CATALOG_REQUIRED")
+    terms = [term.strip().casefold() for term in queries]
+    matches = [item for item in catalog["skills"]
+               if not terms or any(term in item["name"] for term in terms)]
+    return {"status": "OBSERVED", "cached": True, "catalog_stale": _catalog_stale(catalog, latest),
+            "last_attempt_status": latest.get("status"), "observed_at": catalog["observed_at"],
+            "commit": _oid(catalog["commit"]), "catalog_count": len(catalog["skills"]),
+            "matched": len(matches), "skills": matches[:limit], "automatic_install": False,
+            "automatic_update": False}
+
+
+def _cached_description(root, path, attempt_path, result):
+    cached = _read_state(root, path)
+    attempt = _read_state(root, attempt_path)
+    result.update(cached=True, status="NO_MATCHING_PREVIEW",
+                  last_attempt_status=attempt.get("status", cached.get("status")))
+    if (cached.get("status") != "VERIFIED_ENTRY_DESCRIPTION" or
+            any(cached.get(k) != result[k] for k in ("name", "source", "commit", "entry_blob"))):
+        return result
+    text = cached["publisher_description"]
+    if not isinstance(text, str) or not text.isprintable() or not 1 <= len(text) <= 2000:
+        raise ValueError("OFFICIAL_SKILLS_FRONTMATTER")
+    # Keep flags and local status from the current observation. A previously
+    # verified entry describes only the publisher's claims, never execution.
+    result.update(status=cached["status"], observed_at=cached["observed_at"],
+                  publisher_description=text, entry_bytes=cached["entry_bytes"])
+    return result
+
+
+def preview(root: Path, name: str, *, cached=False):
     """Resolve one explicitly chosen current catalogue entry; inspect verified text only."""
     root = root.resolve()
     if not NAME.fullmatch(name):
@@ -244,12 +291,20 @@ def preview(root: Path, name: str):
     if len(selected) != 1:
         return {"status": "NOT_IN_OBSERVED_CATALOG"}
     entry = selected[0]
-    result = {"status": "PARTIAL", "name": name, "source": entry["url"],
+    source = REPO + "/tree/" + _oid(catalog["commit"]) + "/" + PREFIX + name
+    if entry["url"] != source or catalog.get("status") != "OBSERVED":
+        raise ValueError("OFFICIAL_SKILLS_CATALOG_REQUIRED")
+    result = {"status": "PARTIAL", "name": name, "source": source,
               "commit": _oid(catalog["commit"]), "entry_blob": _oid(entry["entry_blob"]),
               "local_status": entry["local_status"], "protected": entry["protected"],
-              "managed": entry["managed"], "catalog_stale": latest.get("status") != "OBSERVED",
+              "managed": entry["managed"], "catalog_stale": _catalog_stale(catalog, latest),
               "automatic_install": False, "automatic_update": False,
               "entire_package_reviewed": False, "executed": False}
+    directory = root / STATE / "official-skill-previews"
+    path = directory / (name + ".json")
+    attempt = directory / (name + ".attempt.json")
+    if cached:
+        return _cached_description(root, path, attempt, result)
     try:
         reply = _fetch_json(API + "/git/blobs/" + result["entry_blob"], 524288)
         if (not isinstance(reply, dict) or reply.get("sha") != result["entry_blob"]
@@ -266,6 +321,8 @@ def preview(root: Path, name: str):
     except (OSError, ValueError, KeyError, TypeError, AttributeError, binascii.Error) as error:
         result.update(reason=_reason(error))
     result["observed_at"] = utc_now()
-    _atomic(root, root / STATE / "official-skill-previews" / (name + ".json"),
-            json.dumps(result, ensure_ascii=False, indent=2))
+    if result["status"] == "VERIFIED_ENTRY_DESCRIPTION":
+        _atomic(root, path, json.dumps(result, ensure_ascii=False, indent=2))
+    metadata = {k: result[k] for k in ("status", "observed_at", "commit", "entry_blob", "name")}
+    _atomic(root, attempt, json.dumps(metadata, indent=2))
     return result

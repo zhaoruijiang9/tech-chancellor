@@ -22,10 +22,75 @@ from pti.activation_readiness import audit_current_library, second_pilot_candida
 from pti import __version__
 
 
+ACTION_GROUPS = {
+    "Inspect": ("personal-profile", "health", "opportunities", "pending-count", "my-capabilities",
+                "search-capabilities", "dashboard", "prune"),
+    "Observe": ("local-inventory", "official-release-watch", "official-skill-catalog", "official-skill-preview"),
+    "Discover and review": ("scan", "autonomous-cycle", "stage-b", "host-review", "check-upstream",
+                            "review-upstream", "review-delta", "opportunity-record", "repair-stranded-candidates"),
+    "Work with tasks": ("route-task", "use-task", "record-use", "transform-text", "extract-code",
+                        "method-use", "feedback"),
+    "Capability gaps": ("gap-detect", "gap-list", "gap-observe", "gap-confirm", "gap-intent",
+                        "gap-discover", "gap-select", "gap-activate"),
+    "Activation": ("activation-status", "activation-search", "activation-readiness", "risk-readiness",
+                   "activation-run", "prepare-runtime"),
+    "Setup and maintenance": ("init", "build-library", "install-shortcut", "migrate-capabilities"),
+}
+
+
+def _action_help():
+    from textwrap import fill
+    lines = ["Actions (the default scan can contact remote sources)"]
+    for title, actions in ACTION_GROUPS.items():
+        lines.append("  " + title)
+        lines.append(fill(", ".join(actions), width=78, initial_indent="    ",
+                          subsequent_indent="    ", break_on_hyphens=False))
+    lines += ["", "Official skills",
+              "  In config/local_inventory.json set enabled and official_skill_catalog to true.",
+              "  official-skill-catalog                       Refresh from GitHub and save",
+              "  official-skill-catalog --cached --query cli  Search saved names offline",
+              "  official-skill-preview NAME                  Fetch a pinned description",
+              "  official-skill-preview NAME --cached         Read a saved match offline",
+              "  Use --root DIR outside your project. Cached reads never fall back to a fetch."]
+    return "\n".join(lines)
+
+
+def _skill_observer(args, parser, root):
+    from pti.official_skill_catalog import NAME, cached_catalog, preview, refresh
+    from pti.official_release_watch import _reason
+    is_preview = args.action == "official-skill-preview"
+    if args.label is not None or (not is_preview and args.repo is not None):
+        parser.error("unexpected official skill argument")
+    if is_preview and (not args.repo or not NAME.fullmatch(args.repo)):
+        parser.error("official-skill-preview requires one catalogue name, e.g. cli-creator")
+    if is_preview or not args.cached:
+        if args.query or args.limit is not None:
+            parser.error("filter with official-skill-catalog --cached --query TEXT --limit N")
+    elif args.limit is not None and not 1 <= args.limit <= 200:
+        parser.error("catalogue --limit must be between 1 and 200")
+    try:
+        if is_preview:
+            result = preview(root, args.repo, cached=args.cached)
+        elif args.cached:
+            result = cached_catalog(root, queries=args.query, limit=args.limit or 200)
+        else:
+            result = refresh(root, force=True)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        result = {"status": "OBSERVATION_UNAVAILABLE", "reason": _reason(error)}
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if result["status"] in {"VERIFIED_ENTRY_DESCRIPTION", "OBSERVED"} else 1
+
+
 def main(project_root: Path | None = None) -> int:
-    parser = argparse.ArgumentParser(description="TechChancellor local technical intelligence")
+    parser = argparse.ArgumentParser(
+        description="TechChancellor local technical intelligence",
+        usage="%(prog)s [ACTION] [ARG ...] [options]",
+        formatter_class=argparse.RawDescriptionHelpFormatter, epilog=_action_help())
     parser.add_argument("--version", action="version", version=__version__)
-    parser.add_argument("action", nargs="?", choices=["official-skill-preview", "official-skill-catalog", "official-release-watch", "local-inventory", "route-task", "use-task", "record-use", "prepare-runtime", "transform-text", "extract-code", "method-use", "autonomous-cycle", "opportunities", "opportunity-record", "personal-profile", "gap-detect", "gap-list", "gap-observe", "gap-confirm", "gap-intent", "gap-discover", "gap-select", "gap-activate", "init", "scan", "stage-b", "host-review", "repair-stranded-candidates", "activation-run", "activation-status", "activation-search", "activation-readiness", "risk-readiness", "feedback", "pending-count", "health", "prune", "build-library", "my-capabilities", "search-capabilities", "dashboard", "install-shortcut", "migrate-capabilities", "check-upstream", "review-upstream", "review-delta"], default="scan")
+    actions = [item for group in ACTION_GROUPS.values() for item in group]
+    parser.add_argument("action", nargs="?", choices=actions, metavar="ACTION", default="scan")
+    parser.add_argument("--cached", action="store_true",
+                        help="read the saved official skills catalogue or preview offline")
     parser.add_argument("repo", nargs="?")
     parser.add_argument("label", nargs="?")
     parser.add_argument("note", nargs="?", default="")
@@ -56,24 +121,16 @@ def main(project_root: Path | None = None) -> int:
     parser.add_argument('--evidence-file', type=Path)
     args = parser.parse_args()
     root = (args.root or project_root or Path.cwd()).resolve()
-    if args.limit is None and args.action != 'autonomous-cycle':
-        args.limit = 3
     from pti.cli import validate_output_root
     guard = validate_output_root(root)
     if not guard.allowed:
         parser.error(guard.reason)
-    if args.action == 'official-skill-preview':
-        from pti.official_skill_catalog import preview
-        if not args.repo:
-            parser.error('official-skill-preview requires a catalogue name')
-        result = preview(root, args.repo)
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0 if result['status'] == 'VERIFIED_ENTRY_DESCRIPTION' else 1
-    if args.action == 'official-skill-catalog':
-        from pti.official_skill_catalog import refresh
-        result = refresh(root, force=True)
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0 if result['status'] == 'OBSERVED' else 1
+    if args.action in {"official-skill-catalog", "official-skill-preview"}:
+        return _skill_observer(args, parser, root)
+    if args.cached:
+        parser.error("--cached requires official-skill-catalog or official-skill-preview")
+    if args.limit is None and args.action != 'autonomous-cycle':
+        args.limit = 3
     if args.action == 'official-release-watch':
         from pti.official_release_watch import refresh
         result = refresh(root, force=True)

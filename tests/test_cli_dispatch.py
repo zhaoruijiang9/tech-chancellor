@@ -21,6 +21,52 @@ class CliDispatchTests(unittest.TestCase):
                 with redirect_stdout(io.StringIO()):
                     return entrypoint.main(Path(tmp))
 
+    def test_grouped_help_exposes_complete_commands_and_offline_examples(self):
+        with patch.object(sys, "argv", ["run.py", "--help"]), redirect_stdout(io.StringIO()) as output:
+            with self.assertRaises(SystemExit) as exit_info:
+                entrypoint.main()
+        self.assertEqual(exit_info.exception.code, 0)
+        actions = [name for group in entrypoint.ACTION_GROUPS.values() for name in group]
+        self.assertEqual(len(set(actions)), len(actions))
+        for name in ("search-capabilities", "gap-activate", "repair-stranded-candidates"):
+            self.assertIn(name, actions)
+        for name in actions + ["official-skill-catalog --cached", "official-skill-preview NAME --cached",
+                               "config/local_inventory.json"]:
+            self.assertIn(name, output.getvalue())
+
+    def test_offline_flags_never_fall_through_to_network_or_default_scan(self):
+        from contextlib import redirect_stderr
+        with patch("pti.entrypoint.run_once") as scan, \
+             patch("pti.official_skill_catalog.refresh") as refresh, \
+             patch("pti.official_skill_catalog._fetch_json") as fetch:
+            with redirect_stderr(io.StringIO()):
+                for args in (("--cached",), ("scan", "--cached"),
+                             ("official-skill-preview", "../file"),
+                             ("official-skill-preview", "pdf", "extra"),
+                             ("official-skill-catalog", "--query", "pdf"),
+                             ("official-skill-catalog", "--cached", "--limit", "0")):
+                    with self.subTest(args=args), self.assertRaises(SystemExit) as exit_info:
+                        self.invoke(*args)
+                    self.assertEqual(exit_info.exception.code, 2)
+            self.assertEqual(self.invoke("official-skill-catalog", "--cached"), 1)
+            self.assertEqual(self.invoke("official-skill-preview", "pdf", "--cached"), 1)
+            scan.assert_not_called()
+            refresh.assert_not_called()
+            fetch.assert_not_called()
+
+    def test_observer_invalid_state_has_bounded_json_error(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(sys, "argv", ["run.py", "official-skill-catalog", "--cached"]), \
+             redirect_stdout(io.StringIO()) as output:
+            config = Path(tmp) / "config"
+            config.mkdir()
+            (config / "local_inventory.json").write_text("private invalid json", encoding="utf-8")
+            self.assertEqual(entrypoint.main(Path(tmp)), 1)
+            self.assertEqual(json.loads(output.getvalue())["status"], "OBSERVATION_UNAVAILABLE")
+            self.assertNotIn("private", output.getvalue())
+            self.assertNotIn(tmp, output.getvalue())
+
     def test_migrate_capabilities_reaches_store(self):
         self.assertEqual(self.invoke("migrate-capabilities"), 0)
 

@@ -204,7 +204,9 @@ Node is optional for JS syntax checks, not the Python dashboard runtime. Publica
 These optional observers are off on a fresh checkout. On Windows, copy
 [the example](../config/local_inventory.example.json) to
 `config/local_inventory.json` and set `enabled` to the JSON boolean `true`.
-Keep that file private. It is ignored by Git and rejected by the publication
+Set `official_skill_catalog` to `true` for the catalogue and preview commands
+and `release_notes` to `true` to include release notes. Keep that file private.
+It is ignored by Git and rejected by the publication
 audit. Set `enabled` to `false` to stop all observers.
 
 ```powershell
@@ -247,6 +249,25 @@ package-tree changes remain in `official-skills-events/`. `official-skill-previe
 fetches a single pinned official entry by Git blob and verifies bytes before
 extracting its bounded publisher description. This does not review or execute
 the entire package or approve adoption.
+
+To inspect a prior observation offline, use these commands from the checkout.
+For an installed CLI, replace `python run.py` with `techchancellor` and pass
+`--root DIR` if the project is elsewhere.
+
+```powershell
+python run.py official-skill-catalog --cached --query cli --limit 5
+python run.py official-skill-preview cli-creator --cached
+```
+
+Both cached reads leave files untouched and never fall back to the network.
+Repeated `--query` terms match any case-insensitive name substring. The limit
+can be 1–200 and defaults to the whole observed catalogue. Check `matched`
+before truncation, `observed_at` for age and `catalog_stale` for a failed or
+inconsistent refresh. A failed preview preserves the last verified description.
+A cached preview requires the same name, source, commit and entry blob and
+reports `last_attempt_status` separately. A successful read exits 0. Disabled
+observers, missing or mismatched observations and failed checks return JSON
+and exit 1. Invalid arguments exit 2 with a usage message on stderr.
 
 A `METHOD_TRIAL_RECOMMENDED` item in `opportunities` asks for a manual
 comparison on public examples. It grants no repository execution permission,
