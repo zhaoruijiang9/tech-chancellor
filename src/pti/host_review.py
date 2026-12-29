@@ -10,6 +10,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -121,6 +123,86 @@ def _validate_request(path, packet):
     if (request.get("packet_digest", request.get("digest")) != digest
             or _digest(request.get("packet")) != digest):
         raise ValueError("HOST_REQUEST_STALE")
+
+
+def _pending_entry(root, row, snapshot):
+    name = row["packet"]
+    item = {"packet": name, "repository": str(row.get("repository") or "")[:160],
+            "state": "NEEDS_ATTENTION"}
+    if snapshot is None:
+        return {**item, "reason": "HOST_PROFILE_UNAVAILABLE"}
+    try:
+        path = root / "chancellor_pending" / name
+        if path.name != name or check_target(root, path) != path:
+            raise ValueError("HOST_REVIEW_LINK_REJECTED")
+        packet = _read_json(path)
+        packet["personal_capability_snapshot"] = snapshot
+        context = packet.get("autonomous_opportunity")
+        if context:
+            item["kind"] = "OPPORTUNITY"
+            if not isinstance(context, dict) or context.get("profile_digest") != _digest(snapshot):
+                return {**item, "reason": "OPPORTUNITY_PROFILE_CHANGED_REQUEUE_REQUIRED"}
+            key = _digest(packet)
+            request, decision = _opportunity_paths(root, key)
+        else:
+            item["kind"] = "FORMAL_CHANCELLOR"
+            key = name
+            request, decision = _formal_paths(root, name)
+        _validate_request(request, packet)
+        return {**item, "key": key,
+                "state": "ANSWER_PRESENT" if decision.is_file() else "WAITING_FOR_ANSWER"}
+    except (OSError, ValueError) as exc:
+        reason = str(exc)
+        if reason not in {"HOST_REQUEST_STALE", "HOST_REQUEST_MISSING", "HOST_REVIEW_LINK_REJECTED"}:
+            reason = "HOST_REQUEST_UNAVAILABLE"
+        return {**item, "reason": reason}
+
+
+def pending_reviews(root: str | Path, *, limit: int | None = None, queue=None) -> dict:
+    """List current HOST handoffs without reading answers or creating state."""
+    from .background_queue import inventory as queue_inventory
+    from .opportunity_intelligence import personal_snapshot
+    if limit is not None and limit < 1:
+        raise ValueError("positive limit required")
+    root = Path(root).resolve()
+    result = {"status": "OK", "reviewer": review_mode(root), "count": 0, "waiting": 0,
+              "answer_present": 0, "needs_attention": 0, "unrequested": 0, "requests": []}
+    if queue is None:
+        db = root / "state" / "intelligence.db"
+        try:
+            if check_target(root, db) != db:
+                return {**result, "status": "QUEUE_UNAVAILABLE"}
+            if not db.is_file():
+                return {**result, "status": "NOT_INITIALIZED"}
+            with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as connection:
+                connection.row_factory = sqlite3.Row
+                queue = queue_inventory(root, connection)
+        except (OSError, ValueError, sqlite3.Error):
+            return {**result, "status": "QUEUE_UNAVAILABLE"}
+    if any(row.get("reason") == "PACKET_LINK_REJECTED" for row in queue):
+        return {**result, "status": "QUEUE_UNAVAILABLE"}
+    if result["reviewer"] != "HOST":
+        return result
+    active = [row for row in queue if row.get("eligible_now") and row["classification"] == "VALID_WAITING"]
+    requested = [row for row in active if row.get("awaiting_host")]
+    result["unrequested"] = len(active) - len(requested)
+    entries = [{"packet": row["packet"], "state": "NEEDS_ATTENTION",
+                "reason": row.get("reason", "ORPHANED_STATE")}
+               for row in queue if row.get("broken_handoff")]
+    if requested:
+        try:
+            snapshot = personal_snapshot(root)
+        except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+            snapshot = None
+        entries.extend(_pending_entry(root, row, snapshot) for row in requested)
+    # Surface blocked requests first, even in a short listing.
+    entries.sort(key=lambda item: item["state"] != "NEEDS_ATTENTION")
+    attention = sum(row["state"] == "NEEDS_ATTENTION" for row in entries)
+    return {**result, "status": "ATTENTION_REQUIRED" if attention else "OK",
+            "count": len(entries), "needs_attention": attention,
+            "waiting": sum(row["state"] == "WAITING_FOR_ANSWER" for row in entries),
+            "answer_present": sum(row["state"] == "ANSWER_PRESENT" for row in entries),
+            "requests": entries[:limit]}
 
 
 def prioritize_pending(root, paths, queue, snapshot):

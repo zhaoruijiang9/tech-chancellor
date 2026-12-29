@@ -1,4 +1,5 @@
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -130,6 +131,22 @@ class CliDispatchTests(unittest.TestCase):
 
     def test_host_review_lists_an_empty_queue(self):
         self.assertEqual(self.invoke("host-review"), 0)
+
+    def test_pending_review_is_read_only_and_refuses_other_actions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = ["run.py", "host-review", "--pending", "--limit", "1"]
+            with patch.object(sys, "argv", args), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(entrypoint.main(root), 1)
+            self.assertEqual(json.loads(output.getvalue())["status"], "NOT_INITIALIZED")
+            self.assertEqual(list(root.iterdir()), [])
+        with patch("sys.stderr", io.StringIO()):
+            for args in (("--pending",), ("stage-b", "--pending"), ("host-review", "key", "--pending"),
+                         ("host-review", "--pending", "--limit", "0"), ("host-review", "--pending", "--cached"),
+                         ("official-skill-catalog", "--pending")):
+                with self.subTest(args=args), self.assertRaises(SystemExit) as error:
+                    self.invoke(*args)
+                self.assertEqual(error.exception.code, 2)
 
     def test_health_on_uninitialized_root_reports_without_crashing(self):
         self.assertEqual(self.invoke("health"), 1)

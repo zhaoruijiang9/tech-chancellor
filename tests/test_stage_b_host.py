@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from pti.chancellor_contract import REQUIRED_FIELDS
 from pti.models import RepositoryRecord
@@ -73,6 +74,10 @@ class HostStageBTests(unittest.TestCase):
         second = run_stage_b(self.root, limit=1)
         self.assertEqual(first["host_reviews"][0]["packet"], "1.json")
         self.assertEqual(second["host_reviews"][0]["packet"], "2.json")
+        from pti.host_review import pending_reviews
+        limited = pending_reviews(self.root, limit=1)
+        self.assertEqual((limited["count"], limited["waiting"], limited["unrequested"]), (2, 2, 1))
+        self.assertEqual(len(limited["requests"]), 1)
         answer = self.root / "state/host-review/decisions/2.json"
         answer.parent.mkdir()
         answer.write_text(json.dumps(decision()), encoding="utf-8")
@@ -84,6 +89,102 @@ class HostStageBTests(unittest.TestCase):
         self.assertEqual(idle["status"], "CHANCELLOR_HOST_REVIEW_REQUIRED")
         self.assertEqual((idle["claimed"], idle["host_waiting"]), (0, 2))
         self.assertEqual(idle["codex_invocations"], 0)
+
+    def _health(self):
+        from pti.health import health_report
+        with patch("pti.health.probe_codex", return_value={}), patch("pti.health.probe_docker", return_value={}), \
+                patch("pti.health._task", return_value={"name": "task", "status": "NOT_INSTALLED"}):
+            return health_report(self.root)
+
+    def test_pending_view_only_lists_current_handoffs_and_never_imports(self):
+        from pti.host_review import pending_reviews, inventory, show
+        self.assertEqual(pending_reviews(self.root)["unrequested"], 1)
+        run_stage_b(self.root, limit=1)
+        listing = pending_reviews(self.root)
+        self.assertEqual((listing["count"], listing["waiting"], listing["answer_present"]), (1, 1, 0))
+        item, = listing["requests"]
+        self.assertEqual(item["key"], "1.json")
+        self.assertEqual(item["state"], "WAITING_FOR_ANSWER")
+        self.assertEqual(show(self.root, item["key"])["packet_name"], self.packet.name)
+        self.assertNotIn("prompt", json.dumps(listing))
+        answer = self.root / "state/host-review/decisions/1.json"
+        answer.parent.mkdir()
+        answer.write_text(json.dumps(decision()), encoding="utf-8")
+        listing = pending_reviews(self.root)
+        self.assertEqual((listing["waiting"], listing["answer_present"]), (0, 1))
+        self.assertEqual(listing["requests"][0]["state"], "ANSWER_PRESENT")
+        report = self._health()
+        self.assertEqual((report["host_waiting"], report["host_ready"], report["automatable_pending"]), (0, 1, 1))
+        self.assertFalse((self.root / "state/host-review/ledger.jsonl").exists())
+        self.assertTrue(self.packet.is_file())
+        self.assertEqual(run_stage_b(self.root, limit=1)["processed"], 1)
+        self.assertEqual(pending_reviews(self.root)["count"], 0)
+        self.assertEqual(inventory(self.root)["count"], 1)
+
+    def test_pending_view_detects_stale_unanswered_packet_without_writing(self):
+        from pti.host_review import pending_reviews
+        run_stage_b(self.root, limit=1)
+        request = self.root / "state/host-review/requests/1.json"
+        original = request.read_bytes()
+        packet = json.loads(self.packet.read_text(encoding="utf-8"))
+        packet["repository_evidence"] = {"readme": "changed private text"}
+        self.packet.write_text(json.dumps(packet), encoding="utf-8")
+        listing = pending_reviews(self.root)
+        self.assertEqual((listing["count"], listing["waiting"], listing["needs_attention"]), (1, 0, 1))
+        self.assertEqual(listing["requests"][0]["reason"], "HOST_REQUEST_STALE")
+        self.assertNotIn("changed private text", json.dumps(listing))
+        report = self._health()
+        self.assertEqual(report["host_needs_attention"], 1)
+        self.assertIn("HOST_REVIEW_NEEDS_ATTENTION", report["issues"])
+        self.assertEqual(request.read_bytes(), original)
+        self.assertFalse((self.root / "state/host-review/ledger.jsonl").exists())
+
+    def test_missing_or_invalid_request_is_blocked_without_recreating_it(self):
+        from pti.host_review import pending_reviews
+        run_stage_b(self.root, limit=1)
+        request = self.root / "state/host-review/requests/1.json"
+        request.write_text("invalid private content", encoding="utf-8")
+        self.assertEqual(pending_reviews(self.root)["requests"][0]["reason"], "HOST_REQUEST_UNAVAILABLE")
+        request.unlink()
+        item, = pending_reviews(self.root)["requests"]
+        self.assertEqual(item["reason"], "HOST_REQUEST_MISSING")
+        self.assertNotIn("key", item)
+        self.assertFalse(request.exists())
+        with patch.dict("os.environ", PTI_REVIEWER="CODEX"):
+            self.assertEqual(pending_reviews(self.root)["count"], 0)
+        with patch("pti.opportunity_intelligence.personal_snapshot", side_effect=ValueError("private")):
+            self.assertEqual(pending_reviews(self.root)["requests"][0]["reason"], "HOST_PROFILE_UNAVAILABLE")
+
+    def test_host_packet_corruption_or_loss_is_visible_but_a_completed_marker_is_inactive(self):
+        from pti.host_review import pending_reviews
+        run_stage_b(self.root, limit=1)
+        self.packet.write_text("broken", encoding="utf-8")
+        self.assertEqual(pending_reviews(self.root)["requests"][0]["reason"], "INVALID_PACKET")
+        self.packet.unlink()
+        self.assertEqual(pending_reviews(self.root)["requests"][0]["reason"], "MISSING_PACKET")
+        report = self._health()
+        self.assertEqual((report["host_needs_attention"], report["automatable_pending"]), (1, 0))
+        self.packet.with_name("1.processed.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(pending_reviews(self.root)["count"], 0)
+
+    def test_pending_opportunity_key_is_the_pinned_packet_digest(self):
+        from pti.host_review import pending_reviews, HostReviewPending, HostOpportunityReviewer, mark_pending
+        from pti.opportunity_intelligence import _digest, personal_snapshot
+        snapshot = personal_snapshot(self.root)
+        packet = json.loads(self.packet.read_text(encoding="utf-8"))
+        packet["autonomous_opportunity"] = {"profile_digest": _digest(snapshot)}
+        packet["personal_capability_snapshot"] = snapshot
+        self.packet.write_text(json.dumps(packet), encoding="utf-8")
+        with self.assertRaises(HostReviewPending):
+            HostOpportunityReviewer(self.root)(packet)
+        mark_pending(Database(self.root / "state/intelligence.db"), self.packet.name, packet)
+        item, = pending_reviews(self.root)["requests"]
+        self.assertEqual((item["kind"], item["key"]), ("OPPORTUNITY", _digest(packet)))
+        packet["autonomous_opportunity"]["profile_digest"] = "0" * 64
+        self.packet.write_text(json.dumps(packet), encoding="utf-8")
+        report = pending_reviews(self.root)
+        self.assertEqual(report["needs_attention"], 1)
+        self.assertEqual(report["requests"][0]["reason"], "OPPORTUNITY_PROFILE_CHANGED_REQUEUE_REQUIRED")
 
     def test_changed_evidence_cannot_consume_old_answer(self):
         run_stage_b(self.root, limit=1)

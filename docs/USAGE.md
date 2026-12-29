@@ -130,9 +130,11 @@ When Codex egress is unavailable, a host agent can review packets without
 changing the product default. Set `reviewer: "HOST"` in ignored
 `config/stage_b.local.json` (or `PTI_REVIEWER=HOST`), run
 `python run.py stage-b --limit N`, and inspect the request queue with
-`python run.py host-review`. Write the decision JSON to the path named in the
-request and run Stage B again; the normal validation, projection and activation
-paths apply, and `state/host-review/ledger.jsonl` records host attribution.
+`python run.py host-review --pending`. Use `python run.py host-review KEY` to
+open a current request. The unfiltered command lists the full history.
+Write the decision JSON to the path named in the request and run Stage B again.
+The normal validation, projection and activation paths apply, and
+`state/host-review/ledger.jsonl` records host attribution.
 Switch back with `reviewer: "CODEX"` or by unsetting `PTI_REVIEWER`.
 The full contract, decision formats and retroactive-review boundary are in
 [Review Handoff](REVIEW_HANDOFF.md).

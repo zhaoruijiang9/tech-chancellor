@@ -45,7 +45,11 @@ def _action_help():
         lines.append("  " + title)
         lines.append(fill(", ".join(actions), width=78, initial_indent="    ",
                           subsequent_indent="    ", break_on_hyphens=False))
-    lines += ["", "Official skills",
+    lines += ["", "Host review",
+              "  host-review --pending [--limit N]           Check current requests offline",
+              "  host-review KEY                             Read one request",
+              "  host-review                                 List the full history",
+              "", "Official skills",
               "  In config/local_inventory.json set enabled and official_skill_catalog to true.",
               "  official-skill-catalog                       Refresh from GitHub and save",
               "  official-skill-catalog --cached --query cli  Search saved names offline",
@@ -89,6 +93,7 @@ def main(project_root: Path | None = None) -> int:
     parser.add_argument("--version", action="version", version=__version__)
     actions = [item for group in ACTION_GROUPS.values() for item in group]
     parser.add_argument("action", nargs="?", choices=actions, metavar="ACTION", default="scan")
+    parser.add_argument("--pending", action="store_true", help="list current HOST requests only")
     parser.add_argument("--cached", action="store_true",
                         help="read the saved official skills catalogue or preview offline")
     parser.add_argument("repo", nargs="?")
@@ -125,6 +130,15 @@ def main(project_root: Path | None = None) -> int:
     guard = validate_output_root(root)
     if not guard.allowed:
         parser.error(guard.reason)
+    if args.pending:
+        if args.action != "host-review" or args.repo is not None or args.cached or args.apply:
+            parser.error("--pending requires host-review without a key")
+        if args.limit is not None and args.limit < 1:
+            parser.error("--limit must be positive")
+        from pti.host_review import pending_reviews
+        result = pending_reviews(root, limit=args.limit)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["status"] in {"OK", "ATTENTION_REQUIRED"} else 1
     if args.action in {"official-skill-catalog", "official-skill-preview"}:
         return _skill_observer(args, parser, root)
     if args.cached:

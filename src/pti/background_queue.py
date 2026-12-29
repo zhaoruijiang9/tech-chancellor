@@ -3,6 +3,7 @@ import json
 import time
 from pathlib import Path
 from .models import utc_now
+from .protected_roots import check_target
 
 MAX_ATTEMPTS = 3
 RETRY_DELAY_SECONDS = 60
@@ -51,12 +52,21 @@ def inventory(root, connection):
     tables = {r[0] for r in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     states = {r['packet_name']: dict(r) for r in connection.execute('SELECT * FROM stage_b_packet_state')} if 'stage_b_packet_state' in tables else {}
     records = []
-    for path in sorted((Path(root) / 'chancellor_pending').glob('*.json')):
+    root = Path(root).resolve()
+    pending = root / 'chancellor_pending'
+    if check_target(root, pending) != pending:
+        return [{'packet': None, 'classification': 'ORPHANED_STATE', 'reason': 'PACKET_LINK_REJECTED'}]
+    for path in sorted(pending.glob('*.json')):
         if '.processed' in path.stem.lower():
             continue
         processing = path.stem.lower().endswith('.processing')
         name = path.stem[:-len('.processing')] + '.json' if processing else path.name
+        state = states.get(name, {})
+        marker = path.with_name(name[:-5] + '.processed.json')
+        host_request = state.get('state') == 'AWAITING_HOST_REVIEW' and not processing
         try:
+            if check_target(root, path) != path:
+                raise ValueError('packet link rejected')
             packet = json.loads(path.read_text(encoding='utf-8'))
             if not isinstance(packet, dict):
                 raise ValueError('packet must be an object')
@@ -70,11 +80,11 @@ def inventory(root, connection):
                 repo = int(identity['github_repository_id'])
                 canonical_name = identity.get('canonical_owner_repo', '')
             status = packet.get('status')
+            modified = path.stat().st_mtime
         except (OSError, ValueError, KeyError, TypeError):
-            records.append({'packet': name, 'classification': 'ORPHANED_STATE', 'reason': 'INVALID_PACKET'})
+            records.append({'packet': name, 'classification': 'ORPHANED_STATE', 'reason': 'INVALID_PACKET',
+                            'broken_handoff': host_request and not marker.exists()})
             continue
-        state = states.get(name, {})
-        marker = path.with_name(name[:-5] + '.processed.json')
         known = True if external else connection.execute('SELECT 1 FROM repositories WHERE github_repository_id=?', (repo,)).fetchone() if 'repositories' in tables else None
         if marker.exists() or state.get('state') == 'COMPLETE':
             classification = 'STALE_DUPLICATE'
@@ -94,10 +104,21 @@ def inventory(root, connection):
         records.append({'packet': name, 'repository_id': repo, 'repository': canonical_name,
                         'classification': classification, 'attempt_count': state.get('attempt_count', 0),
                         'awaiting_host': state.get('state') == 'AWAITING_HOST_REVIEW' and classification == 'VALID_WAITING',
+                        'broken_handoff': host_request and classification == 'ORPHANED_STATE',
                         'last_error': state.get('last_error'), 'next_attempt_at': state.get('next_attempt_at', 0),
                         'eligible_now': classification in {'VALID_WAITING', 'RETRYABLE_FAILURE'} and not processing
                             and state.get('next_attempt_at', 0) <= time.time(),
                         'processing': processing, 'source_scan': packet.get('scan_run_id'),
-                        'created_at': packet.get('created_at'), 'file_updated_at': path.stat().st_mtime,
+                        'created_at': packet.get('created_at'), 'file_updated_at': modified,
                         'next_consumer': 'STAGE_B'})
+    # A handoff can outlive its packet. Do not present it as an empty inbox.
+    seen = {row['packet'] for row in records}
+    for name, state in states.items():
+        if state.get('state') != 'AWAITING_HOST_REVIEW' or name in seen:
+            continue
+        if (Path(name).name == name and name.endswith('.json') and ':' not in name
+                and (pending / (name[:-5] + '.processed.json')).exists()):
+            continue
+        records.append({'packet': name, 'classification': 'ORPHANED_STATE',
+                        'reason': 'MISSING_PACKET', 'broken_handoff': True})
     return records

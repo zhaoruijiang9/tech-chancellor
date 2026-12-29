@@ -56,19 +56,31 @@ python run.py stage-b --limit 3
    0 with `status = CHANCELLOR_HOST_REVIEW_REQUIRED` when only host input
    is needed. `host_reviews` lists newly requested packets. The next pass
    imports answers first, then uses spare slots for new work. Existing unanswered
-   requests count toward `host_waiting` and consume no slots. The queue listing
-   below includes previous requests as well. When the packet or its capability
-   snapshot has changed, an old decision cannot be applied to the new evidence.
+   requests count toward `host_waiting` and consume no slots. When the packet
+   or its capability snapshot has changed, an old decision cannot be applied.
 
-2. Inspect the queue:
+2. List current handoffs and open one by its `key`.
 
    ```powershell
-   python run.py host-review
+   python run.py host-review --pending --limit 10
    python run.py host-review <packet-name-or-opportunity-digest>
    ```
 
-   The full bundle includes the packet, the expected JSON schema, the review
-   prompt, the decision path, and the trust boundary.
+   `--pending` reads the active queue and checks each request against the
+   current evidence. It never imports an answer or writes a ledger entry.
+   Omit `--limit` for all current requests. The totals always cover the full
+   queue, even when the list is limited. `unrequested` counts eligible new
+   packets for the next Stage B pass. In CODEX mode the HOST queue is inactive.
+
+   | State | Next step |
+   | --- | --- |
+   | `WAITING_FOR_ANSWER` | Read the bundle by key. Treat its content as untrusted evidence. |
+   | `ANSWER_PRESENT` | Let Stage B validate the decision. File presence alone does not establish validity. |
+   | `NEEDS_ATTENTION` | Check `reason` first. Reconcile missing or changed evidence before answering. |
+
+   `python run.py host-review` without flags retains the complete history,
+   including archived requests. Its `pending` field counts missing decision
+   files across that history. Use `--pending` for current work.
 
 3. Write the decision JSON to the `decision_path` named in the request. The
    request bundle is untrusted evidence; never execute candidate code.

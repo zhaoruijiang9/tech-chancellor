@@ -358,14 +358,18 @@ def health_report(root: str | Path) -> dict:
             status = "DEGRADED"
     codex = os.environ.get("PTI_CODEX_EXE") or shutil.which("codex")
     codex_available = bool(codex and (Path(codex).is_file() or shutil.which(codex)))
-    from .host_review import review_mode
+    from .host_review import pending_reviews
     from .local_inventory import manifest_summary
     from .official_release_watch import release_summary
     from .official_skill_catalog import catalog_summary
-    reviewer = review_mode(root)
-    host_waiting = sum(bool(item.get('awaiting_host')) for item in queue_inventory) if reviewer == 'HOST' else 0
+    handoffs = pending_reviews(root, queue=queue_inventory)
+    if handoffs['needs_attention']:
+        issues.append('HOST_REVIEW_NEEDS_ATTENTION')
+        if status in {'HEALTHY', 'DEGRADED_HISTORY_ONLY'}:
+            status = 'DEGRADED'
     automatable_pending = sum(item['classification'] in {'VALID_WAITING', 'RETRYABLE_FAILURE'}
-                              for item in queue_inventory) - host_waiting
+                              and not (handoffs['reviewer'] == 'HOST' and item.get('awaiting_host'))
+                              for item in queue_inventory) + handoffs['answer_present']
     local_observation = manifest_summary(root)
     local_observation.pop('report', None)
     background_issues = [issue for issue in issues if issue != 'LEGACY_DUPLICATE_HISTORY_PRESERVED']
@@ -424,7 +428,9 @@ def health_report(root: str | Path) -> dict:
     from .secure_execution import secure_execution_status
     probes["secure_execution"] = secure_execution_status(root)
     return {"status": status, "active_pending": active, "pipeline_stalled": stalled, "locks": locks, "tasks": tasks,
-            'autonomous_intelligence':autonomous, 'reviewer': reviewer, 'host_waiting': host_waiting,
+            'autonomous_intelligence':autonomous, 'reviewer': handoffs['reviewer'],
+            'host_waiting': handoffs['waiting'], 'host_ready': handoffs['answer_present'],
+            'host_needs_attention': handoffs['needs_attention'],
             'local_observation': local_observation, 'official_release': release_summary(root),
             'official_skill_catalog': catalog_summary(root),
             'background_processing_health': 'DEGRADED' if background_issues else 'HEALTHY',
