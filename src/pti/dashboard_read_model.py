@@ -84,6 +84,33 @@ def _human_activity_status(value: str | None) -> str:
     return mapping.get(value or "", LIFECYCLE_LABELS.get(value or "", value or "暂无"))
 
 
+SUGGESTION_LABELS = {
+    "METHOD_TRIAL_RECOMMENDED": "建议手工对照",
+    "TRIAL_RECOMMENDED": "建议试用",
+    "RECOMPARE": "需重新比较",
+    "NOT_AUTO_PREPARABLE": "需另定试用方案",
+    "PREPARATION_UNAVAILABLE": "准备条件不足",
+    "RUNTIME_UNAVAILABLE": "运行环境未就绪",
+    "REVIEW_TRIAL_RESULT": "需核对试用结果",
+    "ACTIVATION_RECOMMENDED": "建议评估接入",
+}
+
+
+def _align_decision(card):
+    """Derive detail controls and status filters from the final merged card."""
+    gated = card["human_category"] == "HUMAN_DECISION"
+    kind = None
+    if gated:
+        if card.get("decision_kind") == "PERMISSION_REVIEW":
+            kind = "PERMISSION_REVIEW"
+        elif (card.get("validation_plan") or {}).get("status") == "HUMAN_GATE":
+            kind = "SPECIFIC_REQUIREMENT"
+        else:
+            kind = "FEEDBACK"
+    card.update(lifecycle_status=card["human_category_label"], human_action_required=gated,
+                requires_human_decision=gated, decision_kind=kind)
+
+
 class DashboardReadModel:
     """Read-only projection over the existing PTI SQLite state."""
 
@@ -337,8 +364,6 @@ class DashboardReadModel:
                 queue_records=activation_queues.get(int(row["github_repository_id"]), []),
                 flow=flow_notes.get(card['repository'], {}),
             )
-            card["requires_human_decision"] = card["human_action_required"]
-            card["lifecycle_status"] = card["human_category_label"]
             card["updated_at"] = card.get("evidence_timestamp") or ""
             cards.append(card)
         cards.extend(pending_cards)
@@ -365,17 +390,22 @@ class DashboardReadModel:
                         continue
                     row=connection.execute('SELECT github_repository_id,description FROM repositories WHERE lower(canonical_owner_repo)=?',(name.lower(),)).fetchone()
                     repository_id=row[0] if row else None
-                    category = ('USABLE' if op['next_action']=='AVAILABLE' else
-                                'WAITING_VALIDATION' if op['next_action'] in {'TRIAL_RECOMMENDED','METHOD_TRIAL_RECOMMENDED','NOT_AUTO_PREPARABLE',
-                                    'PREPARATION_UNAVAILABLE','RUNTIME_UNAVAILABLE','REVIEW_TRIAL_RESULT','ACTIVATION_RECOMMENDED'}
-                                    or (op['next_action']=='RECOMPARE' and not op['history_only']) else
-                                'HUMAN_DECISION' if op['next_action']=='HUMAN_REVIEW' else
-                                'WATCHLIST' if op.get('watch_condition',{} ) and op['watch_condition']['active'] else 'ARCHIVED')
+                    action = op['next_action']
+                    if action == 'AVAILABLE':
+                        category = 'USABLE'
+                    elif action == 'HUMAN_REVIEW':
+                        category = 'HUMAN_DECISION'
+                    elif action in SUGGESTION_LABELS and not op['history_only']:
+                        category = 'EVALUATION_SUGGESTED'
+                    elif (op.get('watch_condition') or {}).get('active'):
+                        category = 'WATCHLIST'
+                    else:
+                        category = 'ARCHIVED'
                     independent_gate=False
-                    if repository_id and op['recommendation']=='TRIAL_RECOMMENDED' and self._table_exists(connection,'risk_assessments'):
-                        from .capability_trial import trial_facts
-                        from .storage import Database
-                        independent_gate=trial_facts(Database(self.db_path),repository_id).get('human_gate',False)
+                    if (repository_id and op['recommendation']=='TRIAL_RECOMMENDED' and not op['history_only']
+                            and self._table_exists(connection,'risk_assessments')):
+                        from .capability_trial import trial_facts_from_connection
+                        independent_gate = trial_facts_from_connection(connection, repository_id)['human_gate']
                         if independent_gate:
                             category='HUMAN_DECISION'
                     reason=history_reason({**op,'source_description':row[1] if row else ''},op.get('trial_observation'))
@@ -385,8 +415,10 @@ class DashboardReadModel:
                         'capability_name':op['what_is_new'],'human_summary':op['what_is_new'],
                         'best_route':'GENERAL','entity_kind':'SOURCE','semantic_action':op['recommendation'],
                         'formal_reviewed':repository_id in reviewed,'human_category':category,
-                        'human_category_label':{'ARCHIVED':'历史参考','USABLE':'已验证可用','WAITING_VALIDATION':'待验证',
-                            'HUMAN_DECISION':'需要人工决定','WATCHLIST':'有条件观察'}[category],
+                        'human_category_label':{'ARCHIVED':'历史参考','USABLE':'已验证可用',
+                            'EVALUATION_SUGGESTED': SUGGESTION_LABELS.get(action),
+                            'HUMAN_DECISION':'需复核权限','WATCHLIST':'有条件观察'}[category],
+                        'decision_kind': 'PERMISSION_REVIEW' if category == 'HUMAN_DECISION' else None,
                         'updated_at':op['observed_at'],'reviewed_at':op['observed_at'],
                         'reconsiderable':op['reconsiderable'] and reason['reconsiderable'],'history_reason':reason,
                         'next_step':(op['trial_plan'] + ('；准备阻点：'+str(op['automatic_trial'].get('reason',''))
@@ -400,9 +432,14 @@ class DashboardReadModel:
                     existing=next((c for c in cards if c['repository'].lower()==name.lower()),None)
                     if existing:
                         existing['opportunity']=op
-                        if existing.get('human_category') not in {'USED','USABLE','ADOPTED_METHOD'} and not existing.get('human_decision'):
+                        # A suggestion cannot evict a real queue entry, user feedback, or an owned capability.
+                        keep_decision = (existing.get('human_category') == 'HUMAN_DECISION'
+                                         and category == 'EVALUATION_SUGGESTED')
+                        if (existing.get('human_category') not in {'USED','USABLE','ADOPTED_METHOD',
+                                                                  'WAITING_VALIDATION','VALIDATING'}
+                                and not keep_decision and not existing.get('human_decision')):
                             existing.update({k:projected[k] for k in ('human_category','human_category_label','updated_at',
-                                'reviewed_at','reconsiderable','history_reason','next_step','formal_reviewed')})
+                                'reviewed_at','reconsiderable','history_reason','next_step','formal_reviewed','decision_kind')})
                     else:
                         cards.append(projected)
                     known.add(name.lower())
@@ -420,6 +457,7 @@ class DashboardReadModel:
             finally:
                 connection.close()
         for card in cards:
+            _align_decision(card)
             for key in ("updated_at", "evidence_timestamp", "reviewed_at"):
                 card[key] = _parse_time(card.get(key))
         filters = filters or {}
@@ -686,7 +724,7 @@ class DashboardReadModel:
                 validating = self._validating(connection)
             finally:
                 connection.close()
-        health = health_report(self.root)
+        health = health_report(self.root, cards=cards)
         return {
             "product": "TechChancellor",
             "name_zh": "技术丞相",
@@ -714,6 +752,7 @@ class DashboardReadModel:
                 "processing": categories.count("VALIDATING"),
                 "validating": categories.count("VALIDATING"),
                 "waiting_validation": categories.count("WAITING_VALIDATION"),
+                "evaluation_suggestions": categories.count("EVALUATION_SUGGESTED"),
                 "watchlist": categories.count("WATCHLIST"),
                 "human_gated": categories.count("HUMAN_DECISION"),
                 "not_adopted": sum(category in {"NOT_ADOPTED", "VALIDATION_FAILED", "ARCHIVED"} for category in categories),

@@ -347,7 +347,11 @@ class AutoTrialTests(unittest.TestCase):
             self.assertEqual(run_auto_trial(self.root,self.db)['trials_run'],0)
             runtime.assert_not_called()
         from pti.dashboard_read_model import DashboardReadModel
-        self.assertEqual(DashboardReadModel(self.root).capabilities()[0]['human_category'],'HUMAN_DECISION')
+        item = DashboardReadModel(self.root).capabilities()[0]
+        self.assertEqual(item['human_category'], 'HUMAN_DECISION')
+        self.assertEqual(item['decision_kind'], 'PERMISSION_REVIEW')
+        self.assertTrue(item['human_action_required'])
+        self.assertFalse(item['runnable'])
         # A reviewed plan is required even if an advisory opportunity says low risk.
         (self.root/'state/secure_execution/plans/repo-7.json').write_text(json.dumps(self.plan | {
             'evaluation':self.plan['evaluation'] | {'input_text':'changed input'}}))

@@ -206,7 +206,21 @@ def _natural_validation(snapshot: dict, fix: dict | None = None) -> dict:
     return result
 
 
-def health_report(root: str | Path) -> dict:
+def _decision_counts(root, cards):
+    # Reuse the dashboard projection. A stored activation gate may have been
+    # archived, answered, or superseded, and advice can carry a separate gate.
+    if cards is None:
+        from .dashboard_read_model import DashboardReadModel
+        cards = DashboardReadModel(root).capabilities()
+    return {
+        "human_waiting": sum(item.get("human_category") == "HUMAN_DECISION" for item in cards),
+        "feedback_waiting": sum(item.get("decision_kind") == "FEEDBACK" for item in cards),
+        "specific_requirements": sum(item.get("decision_kind") == "SPECIFIC_REQUIREMENT" for item in cards),
+        "permission_review": sum(item.get("decision_kind") == "PERMISSION_REVIEW" for item in cards),
+    }
+
+
+def health_report(root: str | Path, *, cards=None) -> dict:
     root = Path(root).resolve()
     state = root / "state"
     db_path = state / "intelligence.db"
@@ -246,7 +260,7 @@ def health_report(root: str | Path) -> dict:
         unresolved_sources = [dict(row) for row in connection.execute(
             "SELECT source_id,last_error_class,last_error_code FROM source_freshness WHERE last_check_status='CHECK_FAILED'"
         )] if 'source_freshness' in tables else []
-        human_waiting = connection.execute("SELECT count(*) FROM activation_records WHERE activation_state='BLOCKED_HUMAN'").fetchone()[0] if 'activation_records' in tables else 0
+        blocked_activation_records = connection.execute("SELECT count(*) FROM activation_records WHERE activation_state='BLOCKED_HUMAN'").fetchone()[0] if 'activation_records' in tables else 0
         terminal_explained = sum(json.loads(row[0]).get('ACTION') in {'IGNORE', 'ARCHIVE'} for row in
             connection.execute('SELECT decision_json FROM chancellor_decisions')) if 'chancellor_decisions' in tables else 0
     finally:
@@ -370,6 +384,14 @@ def health_report(root: str | Path) -> dict:
     automatable_pending = sum(item['classification'] in {'VALID_WAITING', 'RETRYABLE_FAILURE'}
                               and not (handoffs['reviewer'] == 'HOST' and item.get('awaiting_host'))
                               for item in queue_inventory) + handoffs['answer_present']
+    try:
+        decisions = _decision_counts(root, cards)
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError):
+        decisions = {"human_waiting": None, "feedback_waiting": None,
+                     "specific_requirements": None, "permission_review": None}
+        issues.append("HUMAN_DECISIONS_UNAVAILABLE")
+        if status in {"HEALTHY", "DEGRADED_HISTORY_ONLY"}:
+            status = "DEGRADED"
     local_observation = manifest_summary(root)
     local_observation.pop('report', None)
     background_issues = [issue for issue in issues if issue != 'LEGACY_DUPLICATE_HISTORY_PRESERVED']
@@ -435,7 +457,8 @@ def health_report(root: str | Path) -> dict:
             'official_skill_catalog': catalog_summary(root),
             'background_processing_health': 'DEGRADED' if background_issues else 'HEALTHY',
             'automatable_pending': automatable_pending, 'automatable_stalled': len(stalled) + len(stale_processing),
-            'human_waiting': human_waiting, 'terminal_explained': terminal_explained,
+            **decisions, 'blocked_activation_records': blocked_activation_records,
+            'terminal_explained': terminal_explained,
             'queue_inventory': queue_inventory,
             "runtime_probes": probes,
             "runner_heartbeat": heartbeat,

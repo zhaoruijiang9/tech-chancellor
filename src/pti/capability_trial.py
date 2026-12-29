@@ -71,16 +71,21 @@ def _opportunity_context(root, db, repository_id, spec, review, *, execution=Tru
             'execution_contract':spec.to_dict(), 'execution_contract_digest':_digest(spec.to_dict())}
 
 
-def trial_facts(db, repository_id):
+def trial_facts_from_connection(connection, repository_id):
+    """Read independent permission evidence, including explicit risk reviews."""
     from .policy_facts import implementation_facts
-    with db._connect() as c:
-        facts = implementation_facts(c, repository_id)
-        rows = c.execute('''SELECT r.assessment_json FROM risk_assessments r
-            JOIN capability_implementations i USING(implementation_id)
-            JOIN capability_sources s USING(source_id) WHERE s.github_repository_id=?''', (repository_id,))
-        facts['human_gate'] |= any(json.loads(r[0]).get('assessment_basis') == 'EXPLICIT_REVIEW'
-                                  and json.loads(r[0]).get('risk_tier', 0) >= 3 for r in rows)
+    facts = implementation_facts(connection, repository_id)
+    rows = connection.execute("""SELECT r.assessment_json FROM risk_assessments r
+        JOIN capability_implementations i USING(implementation_id)
+        JOIN capability_sources s USING(source_id) WHERE s.github_repository_id=?""", (repository_id,))
+    facts['human_gate'] |= any(json.loads(r[0]).get('assessment_basis') == 'EXPLICIT_REVIEW'
+                               and json.loads(r[0]).get('risk_tier', 0) >= 3 for r in rows)
     return facts
+
+
+def trial_facts(db, repository_id):
+    with db._connect() as connection:
+        return trial_facts_from_connection(connection, repository_id)
 
 
 def run_trial(root, db, repository_id, gap_id, spec, review, source, input_text, run_id):

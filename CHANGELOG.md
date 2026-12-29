@@ -4,6 +4,7 @@
 
 - The development branch now uses [MITNC-1.0](LICENSE), based on the [frozen upstream v1.0 template](https://github.com/the-shop/mitnc/blob/v1.0/LICENSE). Existing releases retain their original licenses.
 
+- Separate evaluation suggestions from queued work. Show direct feedback and permission-only reviews separately, and retain historical restrictions without prompting on archived items.
 - List current HOST requests with `host-review --pending`. Distinguish unanswered, answered and stale requests in health and the dashboard.
 - Ship the disabled inventory example with `init`. Apply private configuration checks to packaged defaults as well as the public config directory.
 - Search the last official skills observation and read matching previews offline with `--cached`. A failed refresh preserves the prior verified description.

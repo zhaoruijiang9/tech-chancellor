@@ -93,7 +93,7 @@ def project_human_library_item(
             reason = '固定版本的资格审查尚未形成可执行方案；原始评审与阻断记录保留。'
             next_step = '只有源码、依赖或受控执行路径出现新证据后再评估。'
         elif context.get('selected') and context.get('gap_state') == 'SOLUTION_REQUIRES_APPROVAL':
-            category, human_action_required = 'HUMAN_DECISION', True
+            category = 'HUMAN_DECISION'
             reason = '当前选中方案仍有评审层面的授权边界，需要先完成实现资格审查。'
             next_step = '先确认实际执行需求和风险，再判断是否需要授权。'
         else:
@@ -115,7 +115,7 @@ def project_human_library_item(
         result = {**card, 'historical_activation_state': state, 'activation_state': 'REVIEW_ONLY',
                 'human_category': category, 'human_category_label': HUMAN_CATEGORY_LABELS[category],
                 'item_kind': 'CANDIDATE', 'classification_reason': reason, 'next_step': next_step,
-                'human_action_required': human_action_required, 'processing_state': 'NONE',
+                'human_action_required': category == 'HUMAN_DECISION', 'processing_state': 'NONE',
                 'installed': False, 'runnable': False, 'safe_invocation_available': False,
                 'qualification': qualification or None,
                 'trial_observation': context.get('trial_observation')}

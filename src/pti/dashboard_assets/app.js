@@ -2,8 +2,8 @@ var state = { summary: null, view: 'home', capabilities: [], documents: [], acti
 var app = document.querySelector('#app');
 var VIEW_LABELS = {home:'总览',capabilities:'能力库',activity:'最近动态',system:'系统状态',documents:'文档'};
 var NAME_MAP = {'tt-a1i/archify':'Archify','github/spec-kit':'Spec Kit','bmad-code-org/BMAD-METHOD':'BMAD Method','langchain-ai/langchain':'LangChain','coleam00/archon':'Archon','TauricResearch/TradingAgents':'TradingAgents','nieledran/backtesting-engine':'backtesting-engine','sentrux/sentrux':'Sentrux'};
-var CATEGORY_MAP = {'AI_AGENT':'AI / 智能体','AI_EXPERIENCE':'AI / 体验','QUANT_DATA':'量化 / 数据','WATCHLIST':'观察清单','DEVELOPER_TOOL':'开发工具','KNOWLEDGE':'知识与方法','GENERAL':'其他'};
-var STATUS_MAP = {'USED':'已经实际使用','USABLE':'现在可以使用','ADOPTED_METHOD':'已采用的方法','WAITING_VALIDATION':'已排队，待验证','VALIDATING':'正在验证','HUMAN_DECISION':'需要你决定','WATCHLIST':'继续观察','NOT_ADOPTED':'暂不采用','VALIDATION_FAILED':'验证未通过','ARCHIVED':'已归档','TRIAL_ENABLED':'可直接使用','ACTIVE_PATTERN':'知识参考','REFERENCE_ONLY':'知识参考','QUARANTINE_READY':'等待验证','CANDIDATE_FOR_QUARANTINE':'进入验证','BLOCKED_HUMAN':'需要你决定','FAILED_VALIDATION':'验证未通过','REVIEWED':'已完成判断','SCAN_SUCCESS':'扫描完成','SCAN_NOT_EVALUATED':'扫描需要注意','CHANCELLOR_SUCCESS':'处理完成','CHANCELLOR_SUCCESS_NO_PENDING':'处理完成，无待办','RUNNING':'运行中','COMPLETED':'已完成','SUCCESS':'正常','DEGRADED':'有运行提醒','DEGRADED_HISTORY_ONLY':'有历史提醒','NOT_EVALUATED':'需要注意'};
+var CATEGORY_MAP = {'AI_AGENT':'AI / 智能体','AI_EXPERIENCE':'AI / 体验','QUANT_DATA':'量化 / 数据','WATCHLIST':'观察清单','DEVELOPER_TOOL':'开发工具','KNOWLEDGE':'知识与方法','RESEARCH_LEARNING':'研究与学习','PRODUCTIVITY':'效率工具','BUSINESS_MONEY':'商业与财务','CHANGE_SIGNAL':'更新动态','GENERAL':'其他'};
+var STATUS_MAP = {'USED':'已经实际使用','USABLE':'现在可以使用','ADOPTED_METHOD':'已采用的方法','EVALUATION_SUGGESTED':'评估建议','WAITING_VALIDATION':'已排队，待验证','VALIDATING':'正在验证','HUMAN_DECISION':'需要你决定','WATCHLIST':'继续观察','NOT_ADOPTED':'暂不采用','VALIDATION_FAILED':'验证未通过','ARCHIVED':'已归档','TRIAL_ENABLED':'可直接使用','ACTIVE_PATTERN':'知识参考','REFERENCE_ONLY':'知识参考','QUARANTINE_READY':'等待验证','CANDIDATE_FOR_QUARANTINE':'进入验证','BLOCKED_HUMAN':'需要你决定','FAILED_VALIDATION':'验证未通过','REVIEWED':'已完成判断','SCAN_SUCCESS':'扫描完成','SCAN_NOT_EVALUATED':'扫描需要注意','CHANCELLOR_SUCCESS':'处理完成','CHANCELLOR_SUCCESS_NO_PENDING':'处理完成，无待办','RUNNING':'运行中','COMPLETED':'已完成','SUCCESS':'正常','DEGRADED':'有运行提醒','DEGRADED_HISTORY_ONLY':'有历史提醒','NOT_EVALUATED':'需要注意'};
 var FEEDBACK_LABELS = {'APPROVE_FOR_REVIEW':'可继续隔离评估','WATCH':'保留参考','NOT_USEFUL':'暂不采用','TOO_RISKY':'风险过高，暂不采用'};
 var DELTA_LABELS = {'NO_RELEVANT_CHANGE':'变化不影响原判断','REVIEW_STILL_VALID':'原判断仍适用','REVIEW_UPDATED':'判断已更新','REVALIDATION_REQUIRED':'需要重新验证','OWNER_DECISION_MAY_CHANGE':'可能需要重新决定'};
 
@@ -17,8 +17,8 @@ function chip(value, label) { return '<span class="status-chip ' + statusClass(v
 function tag(label, cls) { return '<span class="tag ' + (cls || '') + '">' + esc(label) + '</span>'; }
 function getJSON(url) { return fetch(url, {cache:'no-store'}).then(function (response) { if (!response.ok) throw new Error(response.statusText); return response.json(); }); }
 function postJSON(url, payload) { return fetch(url, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}).then(function (response) { return response.json().then(function (body) { if (!response.ok) throw new Error(body.error || response.statusText); return body; }); }); }
-function issueLabel(value) { var maintenance = {HOST_REVIEW_NEEDS_ATTENTION:'宿主评审材料需复核',AUTONOMOUS_LOOP_PARTIAL_FAILURE:'部分后台步骤未完成',BACKGROUND_REVIEW_FAILURE:'有评审未通过或等待重试',UPSTREAM_UNRESOLVED_FAILURE:'上游检查仍有未恢复失败',SCHEDULER_QUERY_FAILED:'无法读取计划任务状态',SCHEDULER_EVENTS_UNAVAILABLE:'无法核验自然调度记录'}; if (maintenance[value]) return maintenance[value]; if (value === 'SCHEDULER_NATURAL_VALIDATION_FAILED') return '自然调度验证失败'; if (value === 'SCHEDULER_NATURAL_REVALIDATION_PENDING') return '调度修复已应用，等待自然重跑'; if (value === 'PIPELINE_STALLED') return '候选评审交接停滞'; if (String(value).indexOf('UPSTREAM_CHECK_') === 0) return '上游变化监测未完成'; return {'UPSTREAM_REVIEW_NEEDS_ATTENTION':'上游增量复审需要检查','ACTIVE_PENDING_PACKETS':'Chancellor 尚有待重试项目','TASK_LAST_RESULT_NONZERO':'计划任务上次未完整结束','STALE_OR_MALFORMED_LOCK':'后台锁需要检查','LOCK_OWNER_IDLE':'后台锁持有者空闲','RUNNER_HEARTBEAT_STALE':'后台心跳过期','CODEX_NETWORK_UNREACHABLE':'Codex 端点探测未通过','INCOMPLETE_SCAN_RUN':'存在未完成扫描记录'}[value] || humanStatus(value); }
-function issueDetail(value) { var maintenance = {HOST_REVIEW_NEEDS_ATTENTION:'请求缺失、无法读取或与当前证据不符。运行 host-review --pending 查看原因，复核前请勿沿用旧答复。',PIPELINE_STALLED:'已有候选通过初筛，超过一天仍未找到对应的正式评审材料。',BACKGROUND_REVIEW_FAILURE:'待重试和已达到重试上限的材料均保留，详情见 health 中的 queue_inventory。',AUTONOMOUS_LOOP_PARTIAL_FAILURE:'部分来源或试用环境不可用。已完成的独立观察与评审结果仍然保留。',UPSTREAM_UNRESOLVED_FAILURE:'已有来源检查失败仍未恢复；六小时退避后优先重试，零次检查不会代表无变化。',SCHEDULER_QUERY_FAILED:'任务查询失败不代表任务未安装；当前状态无法确认。',SCHEDULER_EVENTS_UNAVAILABLE:'任务存在，但事件记录暂不可读；当前不能确认自然运行结果。'}; if (maintenance[value]) return maintenance[value]; if (value === 'SCHEDULER_NATURAL_VALIDATION_FAILED') return 'Windows 已记录真实自然运行失败；手工运行成功不能替代自然完成证据。历史失败保留在计划任务记录中。'; if (value === 'SCHEDULER_NATURAL_REVALIDATION_PENDING') return '已开启错过计划后补跑，历史失败仍保留。等待 Windows 按原计划或错过计划补跑，并取得完整完成链。'; if (String(value).indexOf('UPSTREAM_CHECK_') === 0) return value.indexOf('RATE_LIMIT') >= 0 ? 'GitHub API 配额不足，本轮监测未完成；不会把失败误判为无更新。' : value.indexOf('NETWORK') >= 0 ? '网络请求失败，本轮监测未完成；下次运行会重试。' : '上游监测遇到异常，已有指纹与判断不会被覆盖。'; return {'UPSTREAM_REVIEW_NEEDS_ATTENTION':'有变化已排队，但自动复审多次未完成；旧判断仍标记为待复审。','ACTIVE_PENDING_PACKETS':'这是后台判断队列，不需要你手动处理；Chancellor 会在下次运行继续尝试。','TASK_LAST_RESULT_NONZERO':'上次后台判断未完整结束，证据已保留；若后续运行恢复正常，无需你操作。','STALE_OR_MALFORMED_LOCK':'后台锁可能需要检查，系统不会在锁状态不明时继续写入。','LOCK_OWNER_IDLE':'锁进程仍存活，但长时间没有 CPU 进展，可能已挂起；先确认进程再决定是否终止。','RUNNER_HEARTBEAT_STALE':'锁仍存在，但最近一次阶段心跳超过 15 分钟；检查是否卡在外部调用。','CODEX_NETWORK_UNREACHABLE':'本机到配置端点的 TCP 探测失败。宿主评审仍可读取本地材料。','INCOMPLETE_SCAN_RUN':'最近一次扫描没有形成完整结论，不能据此判断为没有项目。'}[value] || '该提醒来自已有健康检查，不影响能力库读取。'; }
+function issueLabel(value) { var maintenance = {HUMAN_DECISIONS_UNAVAILABLE:'暂时无法核对人工待办',HOST_REVIEW_NEEDS_ATTENTION:'宿主评审材料需复核',AUTONOMOUS_LOOP_PARTIAL_FAILURE:'部分后台步骤未完成',BACKGROUND_REVIEW_FAILURE:'有评审未通过或等待重试',UPSTREAM_UNRESOLVED_FAILURE:'上游检查仍有未恢复失败',SCHEDULER_QUERY_FAILED:'无法读取计划任务状态',SCHEDULER_EVENTS_UNAVAILABLE:'无法核验自然调度记录'}; if (maintenance[value]) return maintenance[value]; if (value === 'SCHEDULER_NATURAL_VALIDATION_FAILED') return '自然调度验证失败'; if (value === 'SCHEDULER_NATURAL_REVALIDATION_PENDING') return '调度修复已应用，等待自然重跑'; if (value === 'PIPELINE_STALLED') return '候选评审交接停滞'; if (String(value).indexOf('UPSTREAM_CHECK_') === 0) return '上游变化监测未完成'; return {'UPSTREAM_REVIEW_NEEDS_ATTENTION':'上游增量复审需要检查','ACTIVE_PENDING_PACKETS':'Chancellor 尚有待重试项目','TASK_LAST_RESULT_NONZERO':'计划任务上次未完整结束','STALE_OR_MALFORMED_LOCK':'后台锁需要检查','LOCK_OWNER_IDLE':'后台锁持有者空闲','RUNNER_HEARTBEAT_STALE':'后台心跳过期','CODEX_NETWORK_UNREACHABLE':'Codex 端点探测未通过','INCOMPLETE_SCAN_RUN':'存在未完成扫描记录'}[value] || humanStatus(value); }
+function issueDetail(value) { var maintenance = {HUMAN_DECISIONS_UNAVAILABLE:'读取评审材料失败，无法确认当前待办数。原有权限限制保持不变。',HOST_REVIEW_NEEDS_ATTENTION:'请求缺失、无法读取或与当前证据不符。运行 host-review --pending 查看原因，复核前请勿沿用旧答复。',PIPELINE_STALLED:'已有候选通过初筛，超过一天仍未找到对应的正式评审材料。',BACKGROUND_REVIEW_FAILURE:'待重试和已达到重试上限的材料均保留，详情见 health 中的 queue_inventory。',AUTONOMOUS_LOOP_PARTIAL_FAILURE:'部分来源或试用环境不可用。已完成的独立观察与评审结果仍然保留。',UPSTREAM_UNRESOLVED_FAILURE:'已有来源检查失败仍未恢复；六小时退避后优先重试，零次检查不会代表无变化。',SCHEDULER_QUERY_FAILED:'任务查询失败不代表任务未安装；当前状态无法确认。',SCHEDULER_EVENTS_UNAVAILABLE:'任务存在，但事件记录暂不可读；当前不能确认自然运行结果。'}; if (maintenance[value]) return maintenance[value]; if (value === 'SCHEDULER_NATURAL_VALIDATION_FAILED') return 'Windows 已记录真实自然运行失败；手工运行成功不能替代自然完成证据。历史失败保留在计划任务记录中。'; if (value === 'SCHEDULER_NATURAL_REVALIDATION_PENDING') return '已开启错过计划后补跑，历史失败仍保留。等待 Windows 按原计划或错过计划补跑，并取得完整完成链。'; if (String(value).indexOf('UPSTREAM_CHECK_') === 0) return value.indexOf('RATE_LIMIT') >= 0 ? 'GitHub API 配额不足，本轮监测未完成；不会把失败误判为无更新。' : value.indexOf('NETWORK') >= 0 ? '网络请求失败，本轮监测未完成；下次运行会重试。' : '上游监测遇到异常，已有指纹与判断不会被覆盖。'; return {'UPSTREAM_REVIEW_NEEDS_ATTENTION':'有变化已排队，但自动复审多次未完成；旧判断仍标记为待复审。','ACTIVE_PENDING_PACKETS':'这是后台判断队列，不需要你手动处理；Chancellor 会在下次运行继续尝试。','TASK_LAST_RESULT_NONZERO':'上次后台判断未完整结束，证据已保留；若后续运行恢复正常，无需你操作。','STALE_OR_MALFORMED_LOCK':'后台锁可能需要检查，系统不会在锁状态不明时继续写入。','LOCK_OWNER_IDLE':'锁进程仍存活，但长时间没有 CPU 进展，可能已挂起；先确认进程再决定是否终止。','RUNNER_HEARTBEAT_STALE':'锁仍存在，但最近一次阶段心跳超过 15 分钟；检查是否卡在外部调用。','CODEX_NETWORK_UNREACHABLE':'本机到配置端点的 TCP 探测失败。宿主评审仍可读取本地材料。','INCOMPLETE_SCAN_RUN':'最近一次扫描没有形成完整结论，不能据此判断为没有项目。'}[value] || '该提醒来自已有健康检查，不影响能力库读取。'; }
 function formLabel(item) { return item.capability_id ? '能力' : item.method_id ? '方法' : item.item_kind === 'METHOD_SOURCE' ? '方法来源' : item.entity_kind === 'SOURCE' ? '来源项目' : item.item_kind === 'CANDIDATE' ? '候选项目' : item.item_kind === 'PROJECT' ? '项目' : '知识参考'; }
 function primaryStatusLabel(item) { return item.human_category_label || humanStatus(item.human_category) || item.lifecycle_status || humanStatus(item.activation_state); }
 function taskResultLabel(value, status, natural) { if (status === 'NOT_INSTALLED') return '未安装（可选）'; if (natural) return {'NATURAL_VALIDATION_FAILED':'自然调度失败','NATURAL_REVALIDATION_PENDING':'已修复，等待自然重跑','NATURAL_VALIDATION_PASS':'自然调度已通过','NATURAL_VALIDATION_PENDING':'尚无自然完成证据','NOT_EVALUATED':'自然调度证据暂不可读'}[natural.status] || '自然调度需检查'; if (value === 0 || value === '0') return '上次运行正常'; if (value == null || value === '' || value === 'UNKNOWN') return '暂无运行记录'; return '上次运行需检查'; }
@@ -29,13 +29,36 @@ function chineseFirst(value, fallback) { return /[\u3400-\u9fff]/.test(String(va
 function quietState(title, detail) { return '<div class="quiet-state"><span class="quiet-mark">✓</span><div><strong>' + esc(title) + '</strong><p>' + esc(detail) + '</p></div></div>'; }
 function viewHeader(kicker, title, subtitle, extra) { return '<div class="page-head"><div><span class="kicker">' + esc(kicker) + '</span><h1>' + esc(title) + '</h1><p>' + esc(subtitle) + '</p></div>' + (extra || '') + '</div>'; }
 function bulletList(items, emptyText) { var values = (items || []).filter(Boolean); return values.length ? '<ul class="clean-list">' + values.map(function (item) { return '<li>' + esc(item) + '</li>'; }).join('') + '</ul>' : '<p class="muted">' + esc(emptyText) + '</p>'; }
+function reviewReason(item) {
+  var readiness = item.activation_readiness || {};
+  if (item.decision_kind === 'PERMISSION_REVIEW') {
+    return item.opportunity && item.opportunity.comparison_stale
+      ? '评估依据已变化。重新比较后还需核对权限。'
+      : '试用涉及额外权限。先核对版本、输入范围和执行条件。';
+  }
+  if (item.decision_kind === 'SPECIFIC_REQUIREMENT') {
+    return (item.validation_plan || {}).user_action || item.next_step;
+  }
+  if (item.decision_kind === 'FEEDBACK') {
+    if (readiness.blocker === 'CREDENTIAL_REQUIRED' || item.activation_notes === 'CREDENTIAL_REQUIRED') {
+      return '涉及凭据。可以选择是否继续隔离评估，无需在这里提供凭据。';
+    }
+    return '请选择继续隔离评估、保留参考或暂不采用。';
+  }
+  return item.opportunity && item.opportunity.trial_plan || item.next_step;
+}
+
 function decisionPanel(item) {
   if (!item.human_action_required) return '';
+  if (item.decision_kind === 'PERMISSION_REVIEW') {
+    return '<section class="detail-section decision-panel"><h2>需复核权限</h2><p>' + esc(reviewReason(item)) +
+      '这里没有发起授权或运行请求。</p></section>';
+  }
   if (item.validation_plan && item.validation_plan.status === 'HUMAN_GATE') return '<section class="detail-section decision-panel"><h2>需要你做什么</h2><p>' + esc(item.validation_plan.user_action) + '</p><p>已有评审批准保留；重复点击批准不会解决此执行条件。</p></section>';
   var selected = item.human_decision && item.human_decision.label || '';
-  var intro = selected ? '当前已记录“' + (FEEDBACK_LABELS[selected] || humanStatus(selected)) + '”。你可以重新选择，最后一次记录为准。' : '这项能力触及较高风险或较重集成边界，需要你明确选择后续方向。';
+  var intro = selected ? '当前已记录“' + (FEEDBACK_LABELS[selected] || humanStatus(selected)) + '”。你可以重新选择，最后一次记录为准。' : reviewReason(item);
   function option(label, copy, primary) { return '<button class="decision-button' + (primary ? ' primary' : '') + '" data-feedback-label="' + label + '" data-feedback-repository="' + esc(item.repository) + '" aria-pressed="' + (selected === label ? 'true' : 'false') + '">' + copy + '</button>'; }
-  return '<section class="detail-section decision-panel"><span class="section-label">需要你的决定</span><h2>下一步怎么处理</h2><p>' + esc(intro) + '</p><div class="decision-actions">' + option('APPROVE_FOR_REVIEW','可继续隔离评估',true) + option('WATCH','保留参考',false) + option('NOT_USEFUL','暂不采用',false) + '</div><small class="decision-safety">这里只记录你的处理意见，不会自动安装、运行，也不会接入 受保护项目。</small><p class="decision-message" aria-live="polite"></p></section>';
+  return '<section class="detail-section decision-panel"><span class="section-label">需要你的决定</span><h2>下一步怎么处理</h2><p>' + esc(intro) + '</p><div class="decision-actions">' + option('APPROVE_FOR_REVIEW','可继续隔离评估',true) + option('WATCH','保留参考',false) + option('NOT_USEFUL','暂不采用',false) + '</div><small class="decision-safety">这里只记录你的处理意见，不会自动安装、运行，也不会接入受保护项目。</small><p class="decision-message" aria-live="polite"></p></section>';
 }
 
 function capabilityCard(item, index) {
@@ -81,7 +104,7 @@ function renderHome() {
   var stale = (s.stale_reviews || []).slice(0,3);
   var stalePanel = stale.length ? '<section class="surface history-panel"><div class="section-head"><div><h2>需要复审 ' + (s.stale_reviews || []).length + '</h2><p>上游出现可能影响旧判断的变化</p></div></div><div class="history-list">' + stale.map(function (x) { return '<div class="history-row"><span class="timeline-dot warn"></span><div><a href="#capability/' + encodeURIComponent(x.source_name) + '"><strong>' + esc(displayName(x.source_name)) + '</strong></a><p>' + esc(x.trigger_reason || '上游变化待复核') + '</p></div></div>'; }).join('') + '</div></section>' : '';
   var healthCopy = issueCount ? issueCount + ' 项运行提醒' : '后台运行正常';
-  var metrics = [['用户能力',c.user_capabilities],['运行底座',c.infrastructure_capabilities],['已采用方法',c.adopted_methods],['等待验证',c.waiting_validation]].map(function (metric) { return '<div><strong>' + (metric[1] || 0) + '</strong><span>' + metric[0] + '</span></div>'; }).join('');
+  var metrics = [['用户能力',c.user_capabilities],['运行底座',c.infrastructure_capabilities],['已采用方法',c.adopted_methods],['待你选择',h.feedback_waiting]].map(function (metric) { return '<div><strong>' + (metric[1] == null ? '—' : metric[1]) + '</strong><span>' + metric[0] + '</span></div>'; }).join('');
   app.innerHTML = '<section class="home-stage deskmat-stage"><div class="home-status ' + (issueCount ? 'warn' : 'ok') + '"><span class="pulse-dot"></span><span>' + esc(healthCopy) + '</span><time>' + esc(date(new Date().toISOString())) + '</time></div><section class="home-focus intelligence-veil"><span class="kicker">今日重点情报</span><p class="focus-repo">' + esc(discovery.repository || 'TECHCHANCELLOR') + '</p><h1>' + esc(discovery.repository ? displayName(discovery.repository) : '让值得关注的技术浮出水面') + '</h1><p class="focus-summary">' + esc(discovery.repository ? discoverySummary : 'Radar 下一次完成扫描后，这里只会保留最值得你关注的一项发现。') + '</p><div class="home-metrics">' + metrics + '</div><div class="focus-actions"><a class="primary-button" href="#activity">查看判断 <span>→</span></a><span>已评审项目总数 ' + (c.reviewed_projects || 0) + '</span></div></section><section class="capability-gallery glass-panel"><div class="gallery-head"><div><span class="section-label">能力与方法</span><h2>现在真正可复用的资产</h2></div><a class="text-button" href="#capabilities" aria-label="浏览能力库">浏览全部 →</a></div><div class="gallery-grid">' + (featured || quietState('还没有可复用能力','通过验证或明确采用后，项目才会出现在这里。')) + '</div></section>' + opportunityPanel(s.opportunities || {}) + stalePanel + '</section>';
 }
 
@@ -89,7 +112,8 @@ var LIBRARY_SECTIONS = {
   mine: {label:'我的能力', categories:['USED','USABLE'], empty:'还没有可直接使用的能力', detail:'只有通过验证并可调用或已经真实使用的能力会出现在这里。'},
   infrastructure: {label:'运行底座',categories:[],empty:'暂无已验证底座',detail:'隔离、依赖构建和网络控制保障能力执行，单独统计，不计作用户能力增益。'},
   methods: {label:'方法库', categories:['ADOPTED_METHOD'], empty:'还没有已采用的方法', detail:'只有已经提炼并进入当前工作方式的方法会出现在这里。'},
-  pending: {label:'待处理', categories:['WAITING_VALIDATION','VALIDATING','HUMAN_DECISION'], empty:'当前没有待处理项目', detail:'只显示已有执行条件的队列、正在验证和具体待授权事项。'},
+  pending: {label:'待处理', categories:['WAITING_VALIDATION','VALIDATING','HUMAN_DECISION'], empty:'当前没有待处理项目', detail:'可直接反馈的项目、需复核的权限和实际排队的验证分开列出。'},
+  suggestions: {label:'评估建议', categories:['EVALUATION_SUGGESTED'], empty:'暂无评估建议', detail:'这些建议还没有排入验证队列。点开卡片可查看适用条件和试用计划。'},
   archive: {label:'观察与归档', categories:['WATCHLIST','NOT_ADOPTED','VALIDATION_FAILED','ARCHIVED'], empty:'当前没有观察或归档记录', detail:'有明确条件的观察与历史记录分开展示；没有后续计划的参考不占用观察清单。'}
 };
 
@@ -104,7 +128,42 @@ function renderCapabilities() {
 }
 
 function libraryItems(key) { if (key === 'infrastructure') return state.summary && state.summary.infrastructure_entities || []; if (key === 'mine') return state.summary && state.summary.capability_entities || []; if (key === 'methods') return state.summary && state.summary.method_entities || []; var section = LIBRARY_SECTIONS[key] || LIBRARY_SECTIONS.mine; return state.capabilities.filter(function (item) { return section.categories.indexOf(item.human_category) >= 0; }); }
-function filterCapabilities() { var q = document.querySelector('#cap-search').value.toLowerCase(); var route = document.querySelector('#cap-route').value; var section = LIBRARY_SECTIONS[state.librarySection] || LIBRARY_SECTIONS.mine; var list = libraryItems(state.librarySection).filter(function (item) { return (!q || (entityName(item) + ' ' + JSON.stringify(item)).toLowerCase().indexOf(q) >= 0) && (!route || item.best_route === route || item.domain === route); }); document.querySelector('#filter-count').textContent = list.length + ' 项'; document.querySelector('#library-section-copy').innerHTML = '<strong>' + esc(section.label) + '</strong><span>' + esc(section.detail) + '</span>'; if (state.librarySection === 'archive' && list.length) {
+function reviewRow(item) {
+  var label = item.decision_kind === 'FEEDBACK' ? '查看并选择' :
+              item.decision_kind === 'PERMISSION_REVIEW' ? '查看限制' : '查看详情';
+  var name = displayName(item.repository);
+  var summary = item.opportunity && item.opportunity.what_is_new || item.human_summary || item.capability_name;
+  return '<article class="review-row"><a class="card-open" href="#capability/' + encodeURIComponent(item.repository) +
+    '" aria-label="' + esc(label + ' · ' + item.repository) + '"></a><div class="review-source"><h3>' +
+    esc(name) + '</h3><span>' + esc(item.repository) + '</span></div><div class="review-copy"><p>' +
+    esc(summary || '') + '</p><strong>' + esc(reviewReason(item) || '') +
+    '</strong></div><span class="review-open">' + esc(label) + ' →</span></article>';
+}
+
+function groupedCards(items, group) {
+  var groups = new Map();
+  items.forEach(function (item) {
+    var title = group(item);
+    if (!groups.has(title)) groups.set(title, []);
+    groups.get(title).push(item);
+  });
+  return Array.from(groups, function (entry) {
+    return '<h2 class="collection-divider">' + esc(entry[0]) + ' · ' + entry[1].length + '</h2>' +
+      '<div class="review-list">' + entry[1].map(reviewRow).join('') + '</div>';
+  }).join('');
+}
+
+function filterCapabilities() { var q = document.querySelector('#cap-search').value.toLowerCase(); var route = document.querySelector('#cap-route').value; var section = LIBRARY_SECTIONS[state.librarySection] || LIBRARY_SECTIONS.mine; var list = libraryItems(state.librarySection).filter(function (item) { return (!q || (entityName(item) + ' ' + JSON.stringify(item)).toLowerCase().indexOf(q) >= 0) && (!route || item.best_route === route || item.domain === route); }); document.querySelector('#filter-count').textContent = list.length + ' 项'; document.querySelector('#library-section-copy').innerHTML = '<strong>' + esc(section.label) + '</strong><span>' + esc(section.detail) + '</span>';
+  if (state.librarySection === 'pending' && list.length) {
+    var titles = {FEEDBACK:'待你选择', SPECIFIC_REQUIREMENT:'需补充条件', PERMISSION_REVIEW:'需复核权限'};
+    var priority = {FEEDBACK:1, SPECIFIC_REQUIREMENT:2, PERMISSION_REVIEW:3};
+    list.sort(function (a,b) { return (priority[a.decision_kind] || 4) - (priority[b.decision_kind] || 4); });
+    document.querySelector('#cap-list').innerHTML = groupedCards(list, function (item) {
+      return titles[item.decision_kind] || '已排队或验证中';
+    });
+  } else if (state.librarySection === 'suggestions' && list.length) {
+    document.querySelector('#cap-list').innerHTML = groupedCards(list, primaryStatusLabel);
+  } else if (state.librarySection === 'archive' && list.length) {
     var watched = list.filter(function (item) { return item.human_category === 'WATCHLIST'; });
     var history = list.filter(function (item) { return item.human_category !== 'WATCHLIST'; });
     document.querySelector('#cap-list').innerHTML = '<h2 class="collection-divider">有条件观察 · ' + watched.length + '</h2>' + watched.map(entityCard).join('') + '<h2 class="collection-divider">可重新考虑 · ' + history.filter(function(x){return x.reconsiderable;}).length + '</h2>' + history.filter(function(x){return x.reconsiderable;}).map(entityCard).join('') + '<h2 class="collection-divider">失败、拒绝与其他历史 · ' + history.filter(function(x){return !x.reconsiderable;}).length + '</h2>' + history.filter(function(x){return !x.reconsiderable;}).map(entityCard).join('');
@@ -325,8 +384,23 @@ function routeFromHash() {
 }
 function restartViewEntrance() { app.classList.remove('view-enter'); void app.offsetWidth; app.classList.add('view-enter'); }
 function render() { document.body.dataset.currentView = state.view; if (state.view === 'home') renderHome(); if (state.view === 'capabilities') renderCapabilities(); if (state.view === 'activity') renderActivity(); if (state.view === 'system') renderSystem(); if (state.view === 'documents') renderDocuments(); restartViewEntrance(); }
-function applyTheme(value) { if (value === 'system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', value); localStorage.setItem('techchancellor-theme', value); }
-function initTheme() { var select = document.querySelector('#theme-select'); var saved = localStorage.getItem('techchancellor-theme') || 'system'; select.value = saved; applyTheme(saved); select.addEventListener('change', function () { applyTheme(select.value); }); }
+function initTheme() {
+  var select = document.querySelector('#theme-select');
+  var system = window.matchMedia('(prefers-color-scheme: dark)');
+  var key = 'techchancellor-theme';
+  var saved = localStorage.getItem(key);
+  select.value = saved === 'dark' || saved === 'light' ? saved : 'system';
+  function refreshTheme() {
+    var theme = select.value === 'system' ? (system.matches ? 'dark' : 'light') : select.value;
+    document.documentElement.setAttribute('data-theme', theme);
+  }
+  refreshTheme();
+  system.addEventListener('change', refreshTheme);
+  select.addEventListener('change', function () {
+    refreshTheme();
+    localStorage.setItem(key, select.value);
+  });
+}
 function updateHealth() { var health = state.summary && state.summary.health || {}; var count = (health.issues || []).length; var node = document.querySelector('#global-health'); node.className = 'rail-health ' + (count ? 'has-warning' : 'is-ok'); node.querySelector('span:last-child').textContent = count ? count + ' 项提醒' : '系统运行正常'; }
 function load() { app.innerHTML = '<div class="loading-state"><span></span><strong>正在读取本地情报库</strong></div>'; Promise.all([getJSON('/api/summary'),getJSON('/api/capabilities'),getJSON('/api/activity'),getJSON('/api/documents')]).then(function (values) { state.summary=values[0]; state.capabilities=values[1].items||[]; state.activity=values[2].items||[]; state.documents=values[3].items||[]; document.querySelector('#last-refresh').textContent='更新于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false}); updateHealth(); if (!routeFromHash()) render(); }).catch(function (error) { app.innerHTML='<div class="error-state"><strong>控制中心暂时无法读取数据</strong><p>'+esc(error.message)+'。请确认本地服务仍在运行。</p></div>'; }); }
 

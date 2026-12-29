@@ -79,7 +79,7 @@ class DashboardReadModelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             model.document_text("C:/Windows/win.ini")
 
-    def test_human_feedback_resolves_the_visible_decision_prompt(self):
+    def _blocked_source(self):
         db = Database(self.root / "state" / "intelligence.db")
         db.upsert_repository(RepositoryRecord(7, "owner/repo", "https://github.com/owner/repo"))
         db.record_chancellor_decision(7, {
@@ -100,7 +100,29 @@ class DashboardReadModelTests(unittest.TestCase):
             "notes": "Awaiting a human choice.",
         })
 
+        return db
+
+    def _advice(self, name="owner/repo", *, tier=2, recommendation="TRIAL_RECOMMENDED"):
+        from pti.opportunity_intelligence import record_opportunity
+        from test_opportunity_intelligence import opportunity
+        item = opportunity()
+        item["source"].update(name=name, url="https://github.com/" + name)
+        item["evidence"][0]["url"] = item["source"]["url"] + "/releases/tag/v2"
+        item["risk"]["tier"] = tier
+        item["recommendation"] = recommendation
+        if recommendation == "NO_ACTION":
+            item["output_kind"] = "NO_ACTION"
+        record_opportunity(self.root, item)
+
+    def _snapshot(self):
+        with patch("pti.health.probe_codex", return_value={}), patch("pti.health.probe_docker", return_value={}), \
+                patch("pti.health._task", return_value={"name": "test", "status": "NOT_INSTALLED"}):
+            return DashboardReadModel(self.root).snapshot()
+
+    def test_human_feedback_resolves_the_visible_decision_prompt(self):
+        db = self._blocked_source()
         before = DashboardReadModel(self.root).capabilities()[0]
+        self.assertEqual(before["decision_kind"], "FEEDBACK")
         self.assertTrue(before["requires_human_decision"])
         self.assertIsNone(before["human_decision"])
 
@@ -108,6 +130,53 @@ class DashboardReadModelTests(unittest.TestCase):
         after = DashboardReadModel(self.root).capabilities()[0]
         self.assertFalse(after["requires_human_decision"])
         self.assertEqual(after["human_decision"]["label"], "WATCH")
+
+        snapshot = self._snapshot()
+        self.assertEqual(snapshot["health"]["human_waiting"], 0)
+        self.assertEqual(snapshot["health"]["blocked_activation_records"], 1)
+
+    def test_archived_advice_clears_only_the_obsolete_choice_not_the_underlying_gate(self):
+        db = self._blocked_source()
+        self._advice(recommendation="NO_ACTION")
+        model = DashboardReadModel(self.root)
+        previous = db.path.read_bytes()
+        card, = model.capabilities()
+        self.assertEqual(card["human_category"], "ARCHIVED")
+        self.assertEqual(card["lifecycle_status"], card["human_category_label"])
+        self.assertFalse(card["human_action_required"])
+        self.assertFalse(card["requires_human_decision"])
+        self.assertEqual(card["activation_state"], "BLOCKED_HUMAN")
+        self.assertFalse(card["runnable"])
+        self.assertEqual(self._snapshot()["pending_cards"], [])
+        self.assertEqual(db.path.read_bytes(), previous)
+
+    def test_low_risk_advice_cannot_replace_a_current_formal_decision(self):
+        self._blocked_source()
+        self._advice()
+        card, = DashboardReadModel(self.root).capabilities()
+        self.assertEqual(card["human_category"], "HUMAN_DECISION")
+        self.assertEqual(card["decision_kind"], "FEEDBACK")
+        self.assertFalse(card["runnable"])
+
+    def test_human_gates_and_advice_are_distinct_from_queued_validation(self):
+        self._blocked_source()
+        self._advice("example/permission", tier=3)
+        self._advice("example/advice")
+        snapshot = self._snapshot()
+        cards = {item["repository"]: item for item in snapshot["pending_cards"]}
+        self.assertEqual(set(cards), {"owner/repo", "example/permission"})
+        self.assertEqual(cards["owner/repo"]["decision_kind"], "FEEDBACK")
+        review = cards["example/permission"]
+        self.assertEqual(review["decision_kind"], "PERMISSION_REVIEW")
+        self.assertTrue(review["requires_human_decision"])
+        self.assertFalse(review["runnable"])
+        self.assertEqual(snapshot["counts"]["evaluation_suggestions"], 1)
+        self.assertEqual(snapshot["counts"]["waiting_validation"], 0)
+        self.assertEqual(snapshot["counts"]["human_gated"], 2)
+        self.assertEqual(snapshot["health"]["human_waiting"], 2)
+        self.assertEqual(snapshot["health"]["feedback_waiting"], 1)
+        self.assertEqual(snapshot["health"]["permission_review"], 1)
+        self.assertEqual(snapshot["health"]["blocked_activation_records"], 1)
 
     def test_human_library_projection_separates_capabilities_methods_and_pending_work(self):
         db = Database(self.root / "state" / "intelligence.db")

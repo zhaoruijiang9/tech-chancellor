@@ -17,6 +17,15 @@ def card(repository, state, action="REFERENCE_ONLY", **extra):
 
 
 class HumanLibraryProjectionTests(unittest.TestCase):
+    def test_concluded_trial_does_not_show_a_prior_approval_prompt(self):
+        result = project_human_library_item(card(
+            "example/reviewed", "BLOCKED_HUMAN", gap_review_context={
+                "review_only": True, "selected": True, "gap_state": "SOLUTION_REQUIRES_APPROVAL",
+                "trial_observation": {"status": "SANDBOX_EVALUATED", "outcome": "NO_DELTA"},
+            }))
+        self.assertEqual(result["human_category"], "NOT_ADOPTED")
+        self.assertFalse(result["human_action_required"])
+
     def test_real_use_evidence_is_a_used_capability(self):
         result = project_human_library_item(card(
             "tt-a1i/archify",

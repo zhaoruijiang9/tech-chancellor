@@ -70,6 +70,17 @@ Chancellor also picks up already-admitted local backlog through the existing pac
 
 Review retries are persisted in `stage_b_packet_state`: at most three attempts per packet, with 60/120-second backoff before another attempt. Exhausted packets and evidence are retained for diagnosis, not deleted or silently completed. A replay reuses the authoritative decision for the same packet and scan, then reconciles projections without adding a second decision. Runner summaries are written to ignored `state/background-runner.jsonl`.
 
+In the capability library, **Pending** separates feedback choices, specific
+requirements, permission reviews and real validation work. Permission reviews
+have no approval button. **Evaluation suggestions** lists unqueued ideas
+including manual comparisons, unavailable prerequisites and stale comparisons.
+A recommendation does not schedule work or authorize execution.
+
+`health` and the dashboard share the resulting decision count. `human_waiting`
+is the sum of `feedback_waiting`, `specific_requirements` and `permission_review`.
+`blocked_activation_records` preserves the raw database count. A retained
+restriction can outlive a dismissed or archived suggestion.
+
 Health separates `background_processing_health`, automatable pending/stalled work, human waiting and explained terminal business outcomes. Normal backlog or an existing human gate is not a process failure. Historical duplicate decisions remain visible as history-only warnings; they are not removed to improve health.
 
 Scheduled program success and natural validation are separate. Health reads the
