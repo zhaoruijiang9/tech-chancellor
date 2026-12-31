@@ -72,9 +72,20 @@ class CliDispatchTests(unittest.TestCase):
         self.assertEqual(self.invoke("migrate-capabilities"), 0)
 
     def test_check_upstream_reaches_store(self):
-        with patch("pti.entrypoint.check_upstream", return_value={"failures": 0}) as check:
+        with patch("pti.entrypoint.GitHubFingerprintProvider.fetch") as fetch:
             self.assertEqual(self.invoke("check-upstream"), 0)
-        self.assertTrue(check.called)
+        fetch.assert_not_called()
+
+    def test_check_upstream_exit_code_distinguishes_incomplete_checks(self):
+        for status, failures, deferred, expected in (
+            ("NO_CHANGE", 0, 0, 0), ("CHANGE_DETECTED", 0, 0, 0),
+            ("PARTIAL_FAILURE", 0, 3, 1), ("FAILED", 1, 0, 1),
+            ("NOT_EVALUATED", 0, 0, 1),
+        ):
+            result = {"status": status, "failures": failures, "deferred": deferred}
+            with self.subTest(status=status), patch("pti.entrypoint.check_upstream", return_value=result) as check:
+                self.assertEqual(self.invoke("check-upstream"), expected)
+                check.assert_called_once()
 
     def test_review_upstream_reaches_store(self):
         with patch("pti.entrypoint.review_pending_deltas",
