@@ -59,6 +59,7 @@ class CodexOpportunityReviewer:
 
     def __call__(self, packet):
         from .stage_b import _prompt
+        from .host_review import OPPORTUNITY_LANGUAGE
         instructions = (
             'Use only the supplied packet. Do not use tools, browse, read local files or execute anything. '
             'Return the opportunity schema JSON in concise Chinese. WHAT CHANGED must distinguish current '
@@ -90,7 +91,7 @@ class CodexOpportunityReviewer:
             'Native context/skills/agent features can request MODEL_NATIVE_SUBSUMPTION reassessment, '
             'but do not retire a current method without local comparison and migration/rollback evidence. '
         )
-        return self.review_json(packet, schema(), instructions+'\n'+_prompt(packet))
+        return self.review_json(packet, schema(), instructions+'\n'+OPPORTUNITY_LANGUAGE+'\n'+_prompt(packet))
 
     def review_json(self, packet, output_schema, prompt):
         """Reuse the packet-only runner for bounded recipe/semantic comparisons."""

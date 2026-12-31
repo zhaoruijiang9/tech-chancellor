@@ -100,6 +100,16 @@ python run.py stage-b --limit 3
 
 ## 4. Decision formats
 
+### What the person reading the dashboard sees
+
+Write explanations in everyday simplified Chinese. Keep schema keys, enumerated
+values and `UNKNOWN` unchanged. For `WHAT_IS_IT` or `what_it_enables`, begin with
+a short description of a concrete task, such as “核对论文里的引文”. Aim for 26
+Chinese characters or fewer. Give one example in `WHAT_PROBLEM_DOES_IT_SOLVE` or
+`why_people_care`, such as “一段话写了三件事，引文可能只支持其中一件。”
+Put version identifiers, detailed evidence, costs and trial instructions in the
+other fields. Separate what a publisher promises from what was actually tested.
+
 ### Formal Chancellor packet
 
 Exactly the 15 string fields in `pti.chancellor_contract.REQUIRED_FIELDS`:

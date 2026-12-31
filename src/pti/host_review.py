@@ -18,6 +18,13 @@ from pathlib import Path
 from .models import utc_now
 from .protected_roots import check_target
 
+OPPORTUNITY_LANGUAGE = (
+    "Write explanations in plain Simplified Chinese, keeping all schema keys, enums and UNKNOWN exact. "
+    "Start what_it_enables with one concrete task in at most 26 Chinese characters, for example 核对论文里的引文. "
+    "Use one short everyday example in why_people_care. Keep dates, versions, commands, project names and "
+    "the trial procedure out of those sentences. Keep the evidence and limitations in the other fields. "
+    "Do not claim a successful trial without evidence."
+)
 MODE_VALUES = {"CODEX", "HOST"}
 OPPORTUNITY_FIELDS = (
     "what_is_new", "why_people_care", "what_it_enables", "personal_delta",
@@ -289,7 +296,7 @@ class HostOpportunityReviewer:
                 "packet": packet,
                 "decision_path": str(decision_path),
                 "instructions": ("Return a packet-only interpretation with exactly the listed fields "
-                                 "(optional capability_type). Do not use tools or execute candidate code."),
+                                 "(optional capability_type). Do not use tools or execute candidate code. " + OPPORTUNITY_LANGUAGE),
             })
         raise HostReviewPending(request_path, "OPPORTUNITY")
 

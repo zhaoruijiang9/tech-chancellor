@@ -1,4 +1,5 @@
 import json
+import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -94,6 +95,21 @@ SUGGESTION_LABELS = {
     "REVIEW_TRIAL_RESULT": "需核对试用结果",
     "ACTIVATION_RECOMMENDED": "建议评估接入",
 }
+
+
+def _registered_github_name(source, registered):
+    """Accept the older kind only for a known, canonical GitHub identity."""
+    name = source.get("name", "")
+    if source.get("type") == "GITHUB":
+        return name
+    if source.get("type") != "GITHUB_REPOSITORY" or not re.fullmatch(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+", name):
+        return None
+    canonical = registered.get(name.lower())
+    url = "https://github.com/" + name.lower()
+    if (canonical and name.split("/")[-1] not in (".", "..")
+            and source.get("url", "").lower() == url == canonical["url"].lower()):
+        return canonical["canonical_owner_repo"]
+    return None
 
 
 def _align_decision(card):
@@ -282,7 +298,7 @@ class DashboardReadModel:
         finally:
             connection.close()
 
-    def capabilities(self, filters: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    def capabilities(self, filters: dict[str, str] | None = None, *, observations=None, profile=None) -> list[dict[str, Any]]:
         if not self.db_path.is_file():
             return []
         try:
@@ -377,16 +393,34 @@ class DashboardReadModel:
         # Opportunity reviews use the same source identity but do not create a
         # legacy chancellor_decision row. Keep advisory-only records explicit.
         from .opportunity_intelligence import list_opportunities
-        known = {card['repository'].lower() for card in cards}
+        by_name = {card['repository'].lower(): card for card in cards}
         connection = self._connection()
         if connection:
             try:
                 reviewed = self._reviewed_projects(connection)
                 from .capability_flow import recorded_trial_outcomes,history_reason
+                from .dashboard_brief import trial_record
                 historical_trials=recorded_trial_outcomes(self.root,connection)
-                for op in list_opportunities(self.root,500,include_no_action=True)['items']:
-                    source=op['source']; name=source['name']
-                    if source['type'] != 'GITHUB':
+                registered = {}
+                if self._table_exists(connection, "capability_sources"):
+                    registered = {row["canonical_owner_repo"].lower(): row for row in connection.execute("""
+                        SELECT r.canonical_owner_repo, r.url FROM repositories r
+                        JOIN capability_sources s USING(github_repository_id)
+                        WHERE lower(r.canonical_owner_repo) = lower(s.canonical_name)
+                            AND lower(r.url) = lower(s.url)
+                            AND s.source_type IN ('GITHUB', 'GITHUB_REPOSITORY')
+                    """)}
+                if observations is None:
+                    observations = list_opportunities(self.root, 500, include_no_action=True)["items"]
+                for op in observations:
+                    source = op["source"]
+                    name = _registered_github_name(source, registered)
+                    if not name:
+                        continue
+                    existing = by_name.get(name.lower())
+                    previous = (existing or {}).get("opportunity")
+                    if previous and not previous["history_only"] and op["history_only"]:
+                        # A retired workflow must not displace the current source or its trial.
                         continue
                     row=connection.execute('SELECT github_repository_id,description FROM repositories WHERE lower(canonical_owner_repo)=?',(name.lower(),)).fetchone()
                     repository_id=row[0] if row else None
@@ -429,7 +463,6 @@ class DashboardReadModel:
                         'opportunity':op}
                     if reason['reason']=='DUPLICATE_SUPERSEDED':
                         projected['next_step']='来源已迁移；旧建议保留为历史，不重复试验同一核心。维护中的来源须依新证据另行判断。'
-                    existing=next((c for c in cards if c['repository'].lower()==name.lower()),None)
                     if existing:
                         existing['opportunity']=op
                         # A suggestion cannot evict a real queue entry, user feedback, or an owned capability.
@@ -441,12 +474,15 @@ class DashboardReadModel:
                             existing.update({k:projected[k] for k in ('human_category','human_category_label','updated_at',
                                 'reviewed_at','reconsiderable','history_reason','next_step','formal_reviewed','decision_kind')})
                     else:
+                        if repository_id and name.lower() in registered:
+                            projected.update(self._source_intelligence(connection, repository_id))
                         cards.append(projected)
-                    known.add(name.lower())
+                        by_name[name.lower()] = projected
                 sources={r[1].lower():(r[0],r[2]) for r in connection.execute('SELECT github_repository_id,canonical_owner_repo,description FROM repositories')}
                 for card in cards:
                     identity,description=sources.get(card['repository'].lower(),(None,''))
                     trial=historical_trials.get(identity)
+                    card['trial_record'] = trial_record(card, trial)
                     if card.get('human_category') in {'ARCHIVED','NOT_ADOPTED','VALIDATION_FAILED'} and (trial or description):
                         op=card.get('opportunity') or {}
                         reason=history_reason({'personal_delta':op.get('personal_delta') or {
@@ -473,7 +509,8 @@ class DashboardReadModel:
         if category:
             cards = [card for card in cards if card.get("best_route") == category]
         from .gap_engine import gap_projection
-        profile=gap_projection(self.root,self.db_path)['profile']
+        if profile is None:
+            profile = gap_projection(self.root, self.db_path)['profile']
         scopes={impl['source']['canonical_name'].lower():impl['verified_scope']
                 for cap in profile['capabilities'] for impl in cap['implementations'] if impl.get('verified_scope')}
         for card in cards:
@@ -695,12 +732,33 @@ class DashboardReadModel:
             return "产品文档"
         return "开发历史"
 
+    def runtime(self) -> dict[str, Any]:
+        """Slow probes are independent of the local library and navigation."""
+        return {"health": health_report(self.root),
+                "secure_execution": secure_execution_status(self.root),
+                "execution_profiles": profile_status(self.root)}
+
+    def workspace(self) -> dict[str, Any]:
+        """Read validated observations once. Do not send repeated historical profiles to the UI."""
+        return self._snapshot(fast=True)
+
     def snapshot(self) -> dict[str, Any]:
+        return self._snapshot(fast=False)
+
+    def _snapshot(self, *, fast: bool) -> dict[str, Any]:
         from .gap_engine import gap_projection
         from .opportunity_intelligence import list_opportunities
         gaps = gap_projection(self.root, self.db_path)
-        opportunities = list_opportunities(self.root)
-        cards = self.capabilities()
+        if fast:
+            result = list_opportunities(self.root, 500, include_no_action=True)
+            observations = [{k: v for k, v in op.items() if k != "personal_snapshot"}
+                            for op in result["items"]]
+            cards = self.capabilities(observations=observations, profile=gaps["profile"])
+            highlights = [op for op in observations if not op["history_only"] and op.get("attention") is not False]
+            opportunities = {"status": result["status"], "items": highlights[:3]}
+        else:
+            opportunities = list_opportunities(self.root)
+            cards = self.capabilities(profile=gaps["profile"])
         entities = self._entity_snapshot()
         owned_capabilities = entities["capability_entities"]
         for item in owned_capabilities:
@@ -716,25 +774,31 @@ class DashboardReadModel:
         validating = []
         recent = []
         reviewed_count = 0
+        dates = {}
+        scans = []
         connection = self._connection()
         if connection is not None:
             try:
-                reviewed_count = len(self._reviewed_projects(connection))
+                if fast:
+                    from .dashboard_brief import review_dates
+                    dates = review_dates(connection)
+                    reviewed_count = len(dates)
+                else:
+                    reviewed_count = len(self._reviewed_projects(connection))
                 recent = self._recent_discoveries(connection)
                 validating = self._validating(connection)
+                if fast and self._table_exists(connection, "scan_runs"):
+                    scans = [dict(row) for row in connection.execute("""
+                        SELECT started_at, completed_at, status, request_count, candidate_count,
+                               failure_count, failure_class
+                        FROM scan_runs ORDER BY started_at DESC, rowid DESC LIMIT 7
+                    """)]
             finally:
                 connection.close()
-        health = health_report(self.root, cards=cards)
-        return {
-            "product": "TechChancellor",
-            "name_zh": "技术丞相",
-            'personal_capability_profile': gaps['profile'],
-            'capability_gaps': gaps['gaps'],
-            'opportunities': opportunities,
-            "status": "异常" if health.get("status") == "NOT_EVALUATED" else "提醒" if str(health.get("status", "")).startswith("DEGRADED") else "正常",
-            "health": health,
-            "secure_execution": secure_execution_status(self.root),
-            "execution_profiles": profile_status(self.root),
+        summary = {
+            "opportunities": opportunities,
+            "recent_discoveries": recent,
+            **entities,
             "counts": {
                 "total": len(cards),
                 "reviewed_projects": reviewed_count,
@@ -758,11 +822,28 @@ class DashboardReadModel:
                 "not_adopted": sum(category in {"NOT_ADOPTED", "VALIDATION_FAILED", "ARCHIVED"} for category in categories),
                 "stale_reviews": len(stale_reviews),
             },
+        }
+        if fast:
+            from .dashboard_brief import explain
+            explain(self.root, summary, cards, dates)
+            for row in summary["stale_reviews"]:
+                row["created_at"] = _parse_time(row.get("created_at"))
+            summary["recent_scans"] = scans
+            return {"summary": summary, "items": cards, "activity": self.activity()}
+        health = health_report(self.root, cards=cards)
+        return {
+            **summary,
+            "product": "TechChancellor",
+            "name_zh": "技术丞相",
+            "personal_capability_profile": gaps["profile"],
+            "capability_gaps": gaps["gaps"],
+            "status": "异常" if health.get("status") == "NOT_EVALUATED" else "提醒" if str(health.get("status", "")).startswith("DEGRADED") else "正常",
+            "health": health,
+            "secure_execution": secure_execution_status(self.root),
+            "execution_profiles": profile_status(self.root),
             "latest_scan": health.get("latest_scan_run"),
             "latest_chancellor": health.get("latest_stage_b_run"),
-            "recent_discoveries": recent,
             "validating": validating,
-            **entities,
             "my_capabilities_cards": user_capabilities,
             "method_cards": adopted_methods,
             "pending_cards": [card for card in cards if card.get("human_category") in {"WAITING_VALIDATION", "VALIDATING", "HUMAN_DECISION"}],

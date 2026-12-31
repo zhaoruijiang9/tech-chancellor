@@ -1,0 +1,656 @@
+"use strict";
+
+const SECTIONS = {
+  mine: ['能用的工具', '可直接描述任务，也可以点开复制用法。'],
+  methods: ['借鉴的做法', '这些做法已经用在实际任务中，不用安装原项目。'],
+  pending: ['待处理', '只需要决定标着“等你选择”的项目。权限受限的项目会保持停用。'],
+  suggestions: ['值得试试', '还没加入工具箱，先看能帮什么忙、为什么还没用上。'],
+  archive: ['暂时搁置', '包括只留作参考、暂时用不上，以及试过但没带来改善的项目。'],
+  infrastructure: ['后台功能', '这些功能负责保护试用环境，不计入你能直接用的工具。']
+};
+const OUTCOMES = {tools:'已能用', methods:'借鉴做法', pending:'待处理', ideas:'值得试试', held:'暂时搁置', missing:'记录待补'};
+const PERIODS = {recent:'近三天', all:'全部时间'};
+const ACTIONS = {APPROVE_FOR_REVIEW:'继续评估', WATCH:'先留着', NOT_USEFUL:'暂时不用', TOO_RISKY:'风险太大'};
+const WORK_TYPES = {
+  method:'可以直接借鉴', try:'值得试一次', tested:'小范围试过',
+  materials:'下载没成功', compare:'需要重新比较', environment:'试用环境没准备好',
+  manual:'需要单独准备', check:'还没有结论', choice:'等你选择', permissions:'权限受限',
+  conditions:'需要补充条件', queued:'后台正在处理', used:'实际用过', ready:'可以使用'
+};
+
+function libraryItems(key) {
+  if (key === 'mine') return state.summary.capability_entities.filter(x=>x.personal_states.some(v=>v==='AVAILABLE'||v==='USED'));
+  if (key === 'methods') return state.summary.method_entities;
+  if (key === 'infrastructure') return state.summary.infrastructure_entities;
+  const statuses = {
+    pending:['HUMAN_DECISION','VALIDATING','WAITING_VALIDATION'], suggestions:['EVALUATION_SUGGESTED'],
+    archive:['WATCHLIST','NOT_ADOPTED','VALIDATION_FAILED','ARCHIVED']
+  };
+  return state.capabilities.filter(x=>statuses[key]?.includes(x.human_category) && !['tools','methods'].includes(x.brief.outcome));
+}
+function entityName(item) { return item.brief?.title || item.name || displayName(item.repository); }
+function searchText(item) {
+  return [entityName(item),sourceNames(item),item.brief?.detail,item.brief?.why,item.brief?.advice,
+          item.brief?.label,item.brief?.ask,item.name,item.best_route && category(item.best_route)].filter(Boolean).join(' ');
+}
+function cardLabel(item) {
+  if (item.method_id) return '实际用过';
+  if (item.capability_id) return item.kind === 'INFRASTRUCTURE' ? '后台功能' : item.personal_states.includes('USED') ? '实际用过' : '已验证';
+  return item.brief.label;
+}
+function labelClass(item) {
+  if (item.method_id || item.capability_id || ['methods','tools'].includes(item.brief.outcome)) return 'ok';
+  return {pending:'warn',ideas:'info'}[item.brief.outcome] || 'neutral';
+}
+function badge(item) {
+  return `<span class="status-chip ${labelClass(item)}">${esc(cardLabel(item))}</span>`;
+}
+function reviewRows(period) {
+  const model=state.summary.reviews;
+  return model.projects
+    .filter(p=>period==='all'||(p.date>=model.from&&p.date<=model.to))
+    .map(p=>{
+      const card=sourceFor(p.name), record=card?.trial_record;
+      const trial=!record?'unknown':record==='none'||record==='incomplete'?record:'finished';
+      const age=!p.first?'unknown':p.first<model.from?'repeat':'new';
+      return {card,day:p.date,trial,age,outcome:card?.brief.outcome||'missing'};
+    });
+}
+const TRIALS={finished:'完成过试用',incomplete:'试用中断',none:'无试用记录',unknown:'记录待补'};
+const AGES={new:'首次评审',repeat:'以前看过',unknown:'日期待补'};
+function trialSummary(rows) {
+  const count=key=>rows.filter(x=>x.trial===key).length;
+  const summary={finished:'完成过试用',incomplete:'试用中断',none:'没查到试用记录',unknown:'还需要补充记录'};
+  return Object.keys(summary).filter(k=>count(k)).map(k=>count(k)+' 个'+summary[k]).join('，')+'。';
+}
+function recentSummary(rows) {
+  const fresh=rows.filter(x=>x.age==='new');
+  const repeat=rows.filter(x=>x.age==='repeat');
+  const none=fresh.length&&fresh.every(x=>x.trial==='none');
+  const total=fresh.length+repeat.length;
+  if(!total)return '按最近一次评审去重，显示项目现在的结果。';
+  const parts=[fresh.length?'新看了 '+fresh.length+' 个':'',repeat.length?'复查了 '+repeat.length+' 个':'',
+    total<rows.length?rows.length-total+' 个日期待补':''];
+  return parts.filter(Boolean).join('，')+'。'+(none?'新看的项目都还没有软件试用记录。':'');
+}
+function reviewPanel(period) {
+  const rows = reviewRows(period);
+  const count = key=>rows.filter(x=>x.outcome === key).length;
+  const heading = period === 'recent' ? '这三天看了哪些项目？' : '看过的项目，后来怎么样了？';
+  const range=state.summary.reviews;
+  const shortDay=day=>Number(day.slice(5,7))+'月'+Number(day.slice(8))+'日';
+  const detail=period==='recent' ? shortDay(range.from)+'到'+shortDay(range.to)+'，'+recentSummary(rows) : trialSummary(rows);
+  const totalTools = libraryItems('mine').length;
+  const labels = Object.keys(OUTCOMES).filter(k=>k!=='missing'||count(k)>0);
+  const item = key=>{
+    const n=count(key);
+    const copy=`<b>${n}</b><span>${OUTCOMES[key]}</span>`;
+    return `<a class="outcome ${n?'':'zero '}${key}" href="#reviews/${period}/${key}">${copy}</a>`;
+  };
+  return `<div class="section-head"><h2>${heading}</h2>
+    <div class="switch" role="group" aria-label="选择评审时间">${Object.entries(PERIODS).map(([key,title])=>
+      `<button data-period="${key}" aria-pressed="${period===key}">${title}</button>`).join('')}</div></div>
+    ${!rows.length ? quietState('这段时间还没有评审记录',range.projects.length?'可以切换时间查看以前的结果。':'项目评完后，这里会列出有多少能用，有多少还没试。') : `
+    <a class="review-total" href="#reviews/${period}/all">看过 <b>${rows.length}</b> 个项目 ${icon('arrow')}</a>
+    <div class="outcome-bar" aria-hidden="true">${labels.filter(k=>count(k)).map(k=>`<i class="${k}" style="flex-grow:${count(k)}"></i>`).join('')}</div>
+    <div class="outcomes">${labels.map(item).join('')}</div>
+    <p class="plain-note">${esc(detail)}</p>`}
+    ${period==='all' && totalTools ? `<a class="foot-link" href="#capabilities/mine">工具箱共 ${totalTools} 项，也包括单独验证的工具 ${icon('arrow')}</a>` : ''}`;
+}
+function gettingStarted() {
+  const command='scan --config config/discovery.quickstart.json';
+  const code=text=>`<div class="command-example"><code>${text}</code>
+    <button class="text-button" data-copy="${text}">复制命令</button></div>`;
+  return `<section class="surface panel starter">
+    <h2>第一次使用</h2>
+    <ol><li><strong>先查一批公开项目</strong><p>会联网读取公开介绍，不会安装或运行这些项目。</p>
+      <details><summary>查看查找命令</summary>
+        <p>在工作目录打开终端，按安装方式任选一条。</p>
+        <h3>直接使用源码</h3>${code('python run.py '+command)}
+        <h3>使用已安装的命令行工具</h3>${code('techchancellor '+command)}
+        <p>查找完成后，点右上角刷新。</p>
+      </details></li>
+      <li><strong>在“动态”里看新发现</strong><p>核对用途和来源，看看有没有值得试的。</p></li>
+      <li><strong>到“工具箱”里找用法</strong><p>有了验证结果，就能按用途查找和复制用法。</p></li>
+    </ol>
+  </section>`;
+}
+function renderHome() {
+  const s=state.summary, pending=libraryItems('pending'), scans=s.recent_scans;
+  const blank=!scans.length&&!s.counts.total&&!s.reviews.projects.length&&!s.capability_entities.length&&!s.method_entities.length;
+  const choices=pending.filter(x=>x.decision_kind==='FEEDBACK');
+  const permission=pending.filter(x=>x.decision_kind==='PERMISSION_REVIEW').length;
+  const extra=pending.length-choices.length-permission;
+  const tools=libraryItems('mine');
+  const metrics=[['mine','能用的工具',tools.length],['methods','借鉴的做法',libraryItems('methods').length],
+    ['suggestions','值得试试',libraryItems('suggestions').length]];
+  const waiting=choices.slice(0,3).map(item=>`<a class="todo-item" href="${entityRoute(item)}">
+    <span><strong>${esc(entityName(item))}</strong><small>${esc((item.brief.advice || item.brief.why).split('。')[0]+'。')}</small></span>${icon('arrow')}</a>`).join('');
+  const frequent=tools.slice().sort((a,b)=>Number(b.personal_states.includes('USED'))-Number(a.personal_states.includes('USED'))).slice(0,4);
+  const ideas=libraryItems('suggestions').slice(0,3);
+  app.innerHTML=`<div class="home-stage">
+    <section class="desk-hero"><div class="hero-copy">
+      <span class="hero-date">${icon('clock')} 最近查找新项目　${esc(scans.length ? date(scans[0].started_at) : '暂无记录')}</span>
+      <h1>今天想做什么？</h1>
+      <button class="find-prompt" data-action="find">${icon('search')}<span>${blank?'查找工具、项目和文档':'试试“找论文”或“录音转文字”'}</span><kbd>Ctrl K</kbd></button>
+      <nav class="home-metrics" aria-label="工具箱快捷入口">${metrics.map(m=>`<a href="#capabilities/${m[0]}"><strong>${m[2]}</strong><span>${m[1]}</span></a>`).join('')}</nav>
+    </div></section>
+    ${blank?gettingStarted():`<section class="surface panel todo-panel">
+      ${sectionTitle('等你选择 · '+choices.length,'#capabilities/pending','全部待办')}
+      ${waiting || quietState('目前不用做决定','有需要你选择的项目时，会列在这里。')}
+      ${permission || extra ? `<a class="todo-more" href="#capabilities/pending">${icon('shield')}<span>${permission?'另有 '+permission+' 项权限受限，不会运行':''}${extra?'　其他待办 '+extra+' 项':''}</span>${icon('arrow')}</a>` : ''}
+    </section>`}
+    <div class="home-column">
+      <section class="surface panel" id="review-panel">${reviewPanel(state.period || 'recent')}</section>
+      ${ideas.length ? `<section class="surface panel recommendations">
+        ${sectionTitle('值得试试','#capabilities/suggestions','全部建议')}
+        ${ideas.map(item=>`<a class="recommendation" href="${entityRoute(item)}"><div>
+          <strong>${esc(entityName(item))}</strong><p>${esc(item.brief.detail || item.brief.why)}</p></div>${icon('arrow')}</a>`).join('')}
+      </section>` : ''}
+    </div>
+    <div class="home-column">
+      <section class="surface panel library-preview">
+        ${sectionTitle('现在就能用','#capabilities/mine','全部工具')}
+        <div class="shortcut-grid">${frequent.map(item=>`<a href="${entityRoute(item)}">${entityIcon(item)}
+          <span><strong>${esc(entityName(item))}</strong><small>${esc(cardLabel(item))}</small></span>
+        </a>`).join('') || quietState('暂时没有能用的工具','通过验证后会显示在这里。')}</div>
+      </section>
+      ${changesPanel(s.stale_reviews)}
+      ${!s.stale_reviews.length && scans.length ? scanChart(scans) : ''}
+    </div>
+  </div>`;
+}
+
+function reasonFor(item) {
+  if (item.capability_id) return item.personal_states.includes('USED') ? 'used' : 'ready';
+  return item.brief.reason || 'method_used';
+}
+function toolCard(item) {
+  return `<article class="capability-card">
+    <a class="card-open" href="${entityRoute(item)}" aria-label="查看${esc(entityName(item))}"></a>
+    <div class="card-top">${entityIcon(item)}${badge(item)}</div>
+    <h2>${esc(entityName(item))}</h2><p>${esc(summaryText(item))}</p>
+    <div class="card-foot">${item.kind==='INFRASTRUCTURE'?'查看说明':'看看怎么用'} ${icon('arrow')}</div>
+  </article>`;
+}
+function projectRow(item, record=null) {
+  const b=item.brief, aim=b.detail || b.why;
+  const action=b.reason==='choice'?'做选择':b.reason==='permissions'?'看限制':'查看';
+  const repeat=item.repository && state.repeated.has(b.title);
+  const compact=!record&&b.outcome==='held'&&!b.detail&&!b.advice;
+  return `<article class="review-row${compact?' compact':''}">
+    <a class="card-open" href="${entityRoute(item)}" aria-label="${esc(action+' · '+b.title+(repeat?' · '+item.repository:''))}"></a>
+    <div class="review-source"><h3>${esc(b.title)}</h3>
+      ${repeat?`<small>${esc(displayName(item.repository))}</small>`:''}
+      ${record?`<small>${esc(record.day||'日期待补')} · ${TRIALS[record.trial]}</small>`:''}</div>
+    ${compact?'':`<div class="review-copy"><p>${esc(aim)}</p>${b.advice?`<strong>${esc(b.advice)}</strong>`:record&&b.detail?`<strong>${esc(b.label)}</strong>`:''}</div>`}
+    <span class="review-open">${action} ${icon('arrow')}</span></article>`;
+}
+function searchField(id,label,value='') {
+  return `<label class="search-field">${icon('search')}<input type="search" id="${id}" placeholder="${esc(label)}" aria-label="${esc(label)}" value="${esc(value)}" autocomplete="off"></label>`;
+}
+function switchOptions(values,current,field,label){
+  return `<div class="switch" role="group" aria-label="${esc(label)}">${values.map(([key,text])=>
+    `<button data-${field}="${esc(key)}" aria-pressed="${key===current}">${field==='mode'?icon(key==='grid'?'grid':'list')+' ':''}${esc(text)}</button>`).join('')}</div>`;
+}
+function selectField(id, list, selected, label) {
+  return `<select id="${id}" aria-label="${esc(label)}">${list.map(([k,v])=>`<option value="${esc(k)}" ${selected===k?'selected':''}>${esc(v)}</option>`).join('')}</select>`;
+}
+function noMatch(what, reset='reset-list') {
+  return `<div class="quiet-state"><div><strong>没有找到匹配的${esc(what)}</strong>
+    <p>试试更短的词，或者换个筛选条件。</p><button class="text-button" data-action="${reset}">清除筛选</button></div></div>`;
+}
+function groupOptions(items) {
+  const groups=new Map();
+  items.forEach(item=>{
+    const key=reasonFor(item);
+    const group=groups.get(key)||{label:item.brief.label || cardLabel(item),count:0};
+    groups.set(key,{...group,count:group.count+1});
+  });
+  return Array.from(groups,([key,value])=>[key,value.label+' · '+value.count]);
+}
+function renderCapabilities(){
+  const section=state.librarySection, items=libraryItems(section);
+  const groups=groupOptions(items);
+  const tabs=Object.entries(SECTIONS).map(([key,[title]])=>`<a class="library-tab ${section===key?'active':''}" data-library-section="${key}"
+    href="#capabilities/${key}" ${section===key?'aria-current="page"':''}><span>${title}</span><strong>${libraryItems(key).length}</strong></a>`).join('');
+  const modes=['mine','infrastructure','methods'].includes(section);
+  app.innerHTML=`<div class="library-heading"><h1>工具箱</h1>
+    <a class="text-button" href="#reviews/all/all">查看 ${state.summary.reviews.projects.length} 个项目的评审结果 ${icon('arrow')}</a></div>
+    <nav class="library-tabs" aria-label="工具箱分类">${tabs}</nav>
+    <div class="library-toolbar">
+      ${searchField('cap-search','搜索用途或项目名',state.libraryQuery)}
+      ${groups.length>1 ? selectField('cap-route',[['','全部状态'],...groups],state.category,'按状态筛选') : ''}
+      ${modes ? switchOptions([['grid','卡片'],['rows','列表']],state.mode,'mode','显示方式') : ''}
+      <span id="filter-count" role="status"></span>
+    </div>
+    <div id="library-section-copy">${SECTIONS[section][1]}</div>
+    <div id="cap-list"></div>`;
+  if (!groups.some(([key])=>key===state.category)) state.category='';
+  filterCapabilities();
+}
+function filterCapabilities() {
+  const key=state.librarySection;
+  const modes=['mine','methods','infrastructure'].includes(key);
+  const all=libraryItems(key);
+  const list=all.filter(item=>(!state.category||reasonFor(item)===state.category) && matchesText(searchText(item),state.libraryQuery));
+  const target=app.querySelector('#cap-list');
+  const priority=['choice','conditions','permissions','queued','method','try','tested','check','materials','manual','environment','compare'];
+  const rank=x=>priority.includes(reasonFor(x)) ? priority.indexOf(reasonFor(x)) : priority.length;
+  if(!modes)list.sort((a,b)=>rank(a)-rank(b)||a.brief.label.localeCompare(b.brief.label,'zh-CN'));
+  const visible=list.slice(0,state.limit);
+  app.querySelector('#filter-count').textContent=list.length===all.length?list.length+' 项':list.length+' / '+all.length+' 项';
+  target.className=modes?'capability-grid '+state.mode:'project-list';
+  if (!list.length) {
+    target.innerHTML=all.length ? noMatch('项目') : quietState(key==='pending'?'目前没有待办':'暂时没有记录',SECTIONS[key][1]);
+    return;
+  }
+  if (modes) target.innerHTML=visible.map(toolCard).join('');
+  else {
+    const groups=new Map();
+    visible.forEach(item=>{
+      const heading=item.brief.label;
+      if (!groups.has(heading))groups.set(heading,[]);
+      groups.get(heading).push(item);
+    });
+    const totals=new Map();
+    list.forEach(x=>totals.set(x.brief.label,(totals.get(x.brief.label)||0)+1));
+    target.innerHTML=Array.from(groups,([label,entries])=>`<h2 class="collection-divider">${esc(label)} · ${totals.get(label)}</h2>
+      ${key==='archive'?`<p class="group-reason">${esc(entries[0].brief.why)}</p>`:''}
+      <div class="review-list">${entries.map(item=>projectRow(item)).join('')}</div>`).join('');
+  }
+  target.insertAdjacentHTML('beforeend',moreButton(list.length));
+}
+function moreButton(total) {
+  return total>state.limit?`<button class="more-button" data-action="show-more">再看 ${Math.min(30,total-state.limit)} 项　·　还有 ${total-state.limit} 项</button>`:'';
+}
+function renderReviews() {
+  const {reviewPeriod:period,outcome}=state;
+  const all=reviewRows(period);
+  const groups=[['all','全部'],...Object.entries(OUTCOMES).filter(([key])=>key!=='missing'||all.some(x=>x.outcome==='missing'))];
+  const tabs=groups.map(([key,label])=>{
+    const n=key==='all'?all.length:all.filter(x=>x.outcome===key).length;
+    return `<a class="library-tab ${key===outcome?'active':''}" href="#reviews/${period}/${key}" ${key===outcome?'aria-current="page"':''}>${label}<strong>${n}</strong></a>`;
+  }).join('');
+  const scope=period==='recent'?state.summary.reviews.from+' 至 '+state.summary.reviews.to:'全部评审记录';
+  const group=all.filter(x=>outcome==='all'||x.outcome===outcome);
+  const filterField=(id,key,labels,current,label)=>{
+    const options=Object.entries(labels).map(([k,text])=>[k,text,group.filter(x=>x[key]===k).length]).filter(x=>x[2]);
+    if(options.length<2)return '';
+    return selectField(id,[['',label],...options.map(([k,text,n])=>[k,text+' · '+n])],current,label);
+  };
+  const summary=all.length?trialSummary(all):'';
+  app.innerHTML=`${breadcrumb('评审结果','#home','首页')}
+    <div class="library-heading"><h1>评审结果</h1>
+    <div class="switch">${Object.entries(PERIODS).map(([k,title])=>`<a href="#reviews/${k}/${outcome}" ${k===period?'aria-current="page"':''}>${title}</a>`).join('')}</div></div>
+    <p class="description">${esc(scope)}，每个项目只算一次，显示现在的结果。${period==='recent'&&all.length?esc(recentSummary(all)):''}</p>
+    ${summary?`<p class="trial-summary">软件试用记录（含以前）　${esc(summary)}</p>`:''}
+    <nav class="library-tabs outcome-tabs" aria-label="按结果查看">${tabs}</nav>
+    <div class="library-toolbar">${searchField('review-search','搜索评过的项目',state.libraryQuery)}
+      ${period==='recent'?filterField('review-age','age',AGES,state.age,'首次和复查'):''}
+      ${filterField('review-trial','trial',TRIALS,state.trial,'全部试用情况')}
+      <span id="filter-count" role="status"></span></div><div id="review-list" class="project-list"></div>`;
+  filterReviews();
+}
+function filterReviews() {
+  const list=reviewRows(state.reviewPeriod).filter(x=>state.outcome==='all'||x.outcome===state.outcome);
+  const matching=list.filter(x=>(!state.age||x.age===state.age)&&(!state.trial||x.trial===state.trial)
+      &&(!state.libraryQuery||(x.card&&matchesText(searchText(x.card),state.libraryQuery))))
+    .sort((a,b)=>b.day.localeCompare(a.day));
+  app.querySelector('#filter-count').textContent=matching.length+' 项';
+  const target=app.querySelector('#review-list');
+  if (!matching.length) {
+    if (list.length) target.innerHTML=noMatch('项目');
+    else if (state.outcome==='tools'&&state.reviewPeriod==='recent') {
+      target.innerHTML=`<section class="surface panel"><h2>这批项目还没有成为可用工具</h2>
+        <p class="description">看完项目介绍只能判断值不值得试。试用中断、没有记录，都不能算试用没通过。</p>
+        <a class="foot-link" href="#reviews/recent/all">查看这批项目的去向 ${icon('arrow')}</a>
+        <a class="foot-link" href="#reviews/all/tools">看看以前有哪些项目已经能用 ${icon('arrow')}</a></section>`;
+    } else target.innerHTML=quietState('这类结果目前为零','可以选择上方的其他结果查看。');
+    return;
+  }
+  target.innerHTML=`<div class="review-list">${matching.slice(0,state.limit).map(record=>record.card?projectRow(record.card,record):
+    '<div class="missing-record">有评审记录，暂时没有可显示的项目说明。</div>').join('')}</div>${moreButton(matching.length)}`;
+}
+
+function copyPrompt(ask) {
+  if (!ask) return '';
+  return `<section class="prompt-box">
+    <h2>可以这样问</h2><p>${esc(ask)}</p>
+    <button class="primary-button" data-copy="${esc(ask)}">复制这句话</button>
+  </section>`;
+}
+function decisionPanel(item) {
+  if (!item.human_action_required) return '';
+  if (item.decision_kind !== 'FEEDBACK') {
+    return `<section class="decision-panel locked">${icon('shield')}<div><h2>${esc(item.brief.label)}</h2>
+      <p>${esc(item.brief.why)}</p></div></section>`;
+  }
+  if (state.uncertain.has(item.repository)){
+    return `<section class="decision-panel"><p class="decision-message" role="alert">无法确认结果。请先刷新核对，再决定是否重试。</p>
+      <button class="primary-button" data-action="refresh">刷新并核对</button></section>`;
+  }
+  const recorded=state.acknowledged.get(item.repository);
+  if (recorded) return savedPanel(item.repository);
+  const options=[['APPROVE_FOR_REVIEW','继续评估','再检查是否值得试'],['WATCH','先留着','保留资料，暂时不试'],['NOT_USEFUL','暂时不用','从待办里移走']];
+  return `<section class="decision-panel"><h2>你想怎么处理？</h2><p>这里只记录意见，不会安装软件、读取你的文件或授予权限。</p>
+    <div class="decision-actions">${options.map(([key,label,help])=>
+      `<button data-feedback-label="${key}" data-feedback-repository="${esc(item.repository)}" ${state.saving.has(item.repository)?'disabled':''}>
+        <strong>${label}</strong><small>${help}</small></button>`).join('')}</div>
+    <p class="decision-message" role="status"></p></section>`;
+}
+function savedPanel(repo) {
+  const saved=state.acknowledged.get(repo);
+  const next=libraryItems('pending').find(x=>x.repository!==repo&&x.decision_kind==='FEEDBACK'&&!state.acknowledged.has(x.repository));
+  return `<div class="decision-panel saved" role="status">${icon('check')}<div>
+    <h2>已记录“${esc(ACTIONS[saved.label])}”</h2>
+    <p>${saved.stale?'列表还没更新。刷新即可，不用重复提交。':'只记录了你的选择，没有运行或安装软件。'}</p>
+    <a class="text-button" href="${next?entityRoute(next):'#capabilities/pending'}">${next?'处理下一项':'返回待办'} ${icon('arrow')}</a></div></div>`;
+}
+function sourceLine(name) {
+  if (!name) return '';
+  return `<p class="source-name">来源项目　${sourceLink(name)}</p>`;
+}
+function renderEntityDetail(item) {
+  const b=item.brief, method=!!item.method_id, background=item.kind==='INFRASTRUCTURE';
+  const sources=method?[item.source_name]:(item.implementations||[]).map(x=>x.source_name);
+  const section=method?'methods':background?'infrastructure':'mine';
+  const title=entityName(item);
+  const details=(item.operational_scopes||[]).map(scope=>`<h3>试过的范围</h3><p>${esc(scope.verified_scope)}</p>
+    <h3>没试过的情况</h3>${bulletList(scope.untested_paths,'暂无其他记录。')}`).join('');
+  state.detailId=item.capability_id || item.method_id;
+  app.innerHTML=`${breadcrumb(title,'#capabilities/'+section,SECTIONS[section][0])}
+    <section class="surface detail-hero">
+      <div class="detail-title">${entityIcon(item)}<h1>${esc(title)}</h1>${badge(item)}</div>
+      <p class="lead">${esc(b.detail)}</p>
+      ${copyPrompt(b.ask)}
+      <div class="detail-foot">${method?'这种做法有实际使用记录，没有因此安装整套软件。':background?'由系统在后台使用，不需要手动启动。':
+        item.personal_states.includes('USED')?'这项工具已经用在实际任务中。':'用样例验证过，还没有实际使用记录。'}</div>
+      ${sources.map(sourceLine).join('')}
+    </section>
+    <details class="surface disclosure"><summary>查看原始说明和验证记录</summary>
+      <div class="evidence"><h2>${esc(item.name)}</h2><p>${esc(item.description)}</p>
+      ${method ? bulletList((item.use_evidence||[]).map(x=>x.mechanism),'暂无更多记录。'):details}
+      ${!method&&sources[0]&&sourceFor(sources[0])?operationInsight(sourceFor(sources[0])):''}</div></details>`;
+}
+function originalReview(item) {
+  const op=item.opportunity||{};
+  const sections=[
+    ['项目原名',item.repository],['项目说明',op.what_is_new||item.human_summary||item.capability_name],
+    ['解决什么问题',item.problem_solved],['判断记录',item.classification_reason],
+    ['与原有工具相比',op.personal_delta?.expected_improvement],['目前的办法',op.personal_delta?.baseline],
+    ['还有哪些不确定',op.personal_delta?.uncertainties],['需要的权限',op.risk?.permissions],
+    ['风险控制',op.risk?.containment],['建议的验证步骤',op.trial_plan],['下一步',item.next_step],
+    ['版本',op.source?.revision||item.pinned_version],['最近更新',item.updated_at&&date(item.updated_at)]
+  ];
+  const links=(op.evidence||[]).map(row=>safeLink(row.url)).filter(Boolean);
+  return `<div class="evidence"><dl>${sections.filter(pair=>pair[1]).map(([name,v])=>`<div><dt>${name}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+    ${item.main_limitations?.length?'<h3>限制</h3>'+bulletList(item.main_limitations,''):''}
+    ${item.when_to_use?.length?'<h3>适用条件</h3>'+bulletList(item.when_to_use,''):''}
+    ${links.map((url,i)=>`<a href="${url}" target="_blank" rel="noopener noreferrer">原始资料 ${i+1} ↗</a>`).join('　')}
+    ${flowInsight(item)}${sourceInsight(item)}${candidatePipelineInsight(item)}${operationInsight(item)}
+    <details><summary>内部状态</summary><pre>${esc(JSON.stringify({human_category:item.human_category,activation_state:item.activation_state,
+      activation_tier:item.activation_tier,semantic_action:item.semantic_action,trial_status:op.trial_observation?.status,
+      trial_outcome:op.trial_observation?.outcome,preparation:op.automatic_trial?.reason},null,2))}</pre></details></div>`;
+}
+function renderCapabilityDetail(item) {
+  const b=item.brief;
+  const sources=[...libraryItems('mine'),...libraryItems('methods')].filter(ent=>
+    [ent.source_name,...(ent.implementations||[]).map(x=>x.source_name)].some(name=>name?.toLowerCase()===item.repository.toLowerCase()));
+  const link=safeLink(item.url);
+  const section={pending:'pending',ideas:'suggestions',methods:'methods',tools:'mine'}[b.outcome]||'archive';
+  const saved=state.acknowledged.get(item.repository);
+  const record=item.human_decision?.label;
+  const updates=state.summary.stale_reviews.filter(x=>x.source_name?.toLowerCase()===item.repository.toLowerCase());
+  const events=state.activity.filter(x=>x.repository===item.repository).slice(0,6);
+  state.detailId=item.repository;
+  app.innerHTML=`${breadcrumb(b.title,'#capabilities/'+section,SECTIONS[section][0])}
+    <section class="surface detail-hero">
+      <div class="detail-title"><h1>${esc(b.title)}</h1>${badge(item)}</div>
+      <p class="lead">${esc(b.detail||b.why)}</p>
+      ${b.advice?`<div class="advice"><h2>我的建议</h2><p>${esc(b.advice)}</p></div>`:''}
+      ${!saved&&b.detail&&!item.human_action_required?`<p class="why">${esc(b.why)}</p>`:''}
+      ${saved?savedPanel(item.repository):record&&!item.human_action_required?`<p class="why">已记录你的选择　${esc(ACTIONS[record]||'已处理')}</p>`:decisionPanel(item)}
+      ${copyPrompt(b.ask)}
+      ${updates.map(row=>`<p class="why">发现新版本，正在核对会不会影响原来的判断。${esc(changeDescription(row))}</p>`).join('')}
+      ${sources.map(source=>`<a class="text-button" href="${entityRoute(source)}">查看用法　${esc(entityName(source))} ${icon('arrow')}</a>`).join('')}
+      <div class="detail-foot"><span>项目来源</span>${link?`<a href="${link}" target="_blank" rel="noopener noreferrer">${esc(item.repository)} ↗</a>`:esc(item.repository)}</div>
+    </section>
+    <details class="surface disclosure"><summary>查看原始评审、英文资料与技术记录</summary>${originalReview(item)}</details>
+    ${events.length?`<details class="surface disclosure"><summary>查看最近记录</summary>${events.map(row=>`<p>${esc(date(row.time))}　${esc(row.detail)}</p>`).join('')}</details>`:''}`;
+}
+function changeDescription(row) {
+  const tag = row.new_release_tag && row.old_release_tag !== row.new_release_tag;
+  const before = tag ? row.old_release_tag : (row.old_head_sha || '').slice(0,8);
+  const after = tag ? row.new_release_tag : (row.new_head_sha || '').slice(0,8);
+  return after ? (before || '首次记录') + ' → ' + after : '上游内容变更';
+}
+function changesPanel(rows) {
+  if (!rows.length) return '';
+  return `<section class="surface panel changes-panel">
+    ${sectionTitle('新版待核对 · '+rows.length,'#activity/changes','查看全部')}
+    <div class="source-list">${rows.slice(0,4).map(row=>`<div>${icon('branch')}<div>
+      <strong>${sourceLink(row.source_name, sourceFor(row.source_name)?.brief.title || row.source_name)}</strong><small>${esc(changeDescription(row))}</small>
+    </div><time>${esc(shortTime(row.created_at))}</time></div>`).join('')}</div></section>`;
+}
+function recentList(items) {
+  return `<div class="source-list">${items.map(item=>{
+    const url = safeLink(item.url);
+    const source = sourceFor(item.repository);
+    const link = source ? sourceLink(item.repository,entityName(source))
+      : url ? `<a target="_blank" rel="noopener noreferrer" href="${url}">${esc(item.repository)} ↗</a>` : esc(item.repository);
+    return `<div>${icon('search')}<div><strong>${link}</strong><small>${esc(source?.brief?.label || '新发现，还没有记录')}</small></div>
+      <time>${esc(shortTime(item.time))}</time></div>`;
+  }).join('')}</div>`;
+}
+function scanChart(scans) {
+  if (!scans.length) return '';
+  const max = Math.max(1, ...scans.map(x=>Number(x.candidate_count) || 0));
+  const bars = scans.map((run,i)=>{
+    const ok = run.status === 'SCAN_SUCCESS' && run.completed_at;
+    const count = run.candidate_count == null ? '—' : Number(run.candidate_count);
+    const label = date(run.started_at)+' · '+ count +' 个项目 · '+scanStatus(run);
+    return `<button class="scan-bar ${ok?'ok':'warn'}" data-scan="${i}" aria-label="${esc(label)}" title="${esc(label)}" aria-pressed="${i===0}">
+      <span>${count}</span><i style="--value:${Math.max(0,Number(count)||0)/max}"></i>
+      <small>${esc(shortTime(run.started_at).split(' ')[0])}</small></button>`;
+  });
+  return `<section class="surface panel scan-panel">
+    ${sectionTitle('近 '+scans.length+' 次查找',state.view==='system'?'':'#system','运行状态')}
+    <div class="chart-key"><span>找到的项目数</span><span class="chart-ok">完成</span><span class="chart-warn">未完整结束</span></div>
+    <div class="scan-chart" role="group" aria-label="按时间查看每次查找的结果">${bars.reverse().join('')}</div>
+    <div id="scan-detail" aria-live="polite">${scanDetail(scans[0])}</div>
+  </section>`;
+}
+function scanStatus(run) {
+  if (!run.completed_at) return '未记录结束时间';
+  if (run.status === 'SCAN_SUCCESS') return '查找完成';
+  if (run.failure_class === 'RATE_LIMIT') return '网站限制了查询次数，结果不完整';
+  if (run.failure_class === 'NETWORK') return '网络中断，结果不完整';
+  return '部分来源未完成';
+}
+function scanDetail(run) {
+  return `<strong>${esc(scanStatus(run))}</strong><span>${esc(date(run.started_at))} · ${esc(run.request_count ?? '—')} 次请求 · ${esc(run.candidate_count ?? '—')} 个项目</span>`;
+}
+
+const EVENTS = {
+  ADMITTED:'进入初选', LOCALLY_SCREENED:'完成初选', WAITING_CHANCELLOR:'等进一步评审',
+  CHANCELLOR_DECIDED:'已评审', SCAN_SUCCESS:'查找完成', SCAN_NOT_EVALUATED:'未能查完',
+  ACTIVE_PATTERN:'留作参考', REFERENCE_ONLY:'留作参考', WATCH:'以后再看', ARCHIVE:'暂时搁置',
+  NO_MATERIAL_USE:'没有用于实际任务', USED:'已用于实际任务', TRIAL_ENABLED:'通过试用',
+  BLOCKED_HUMAN:'等待确认', IGNORE:'暂时不用', VALIDATION_FAILED:'验证没有通过'
+};
+function renderActivity(){
+  const s=state.summary;
+  app.innerHTML=`<div class="library-heading"><h1>最近动态</h1></div>
+    <div class="activity-toolbar">
+      ${switchOptions([['all','处理记录'],['discoveries','新发现'],['changes','新版待核对 · '+s.stale_reviews.length],['scans','查找记录']],state.activityFilter,'activity','按内容查看')}
+      ${state.activityFilter!=='scans'?searchField('activity-search','查找相关项目',state.activityQuery):''}
+    </div><div id="events"></div>`;
+  filterActivity();
+}
+function filterActivity() {
+  const s=state.summary, out=app.querySelector('#events'), q=state.activityQuery;
+  const matches=name=>queryMatch((name||'')+' '+(sourceFor(name)?.brief?.title || ''),q);
+  let content='';
+  if (state.activityFilter==='changes') {
+    content=s.stale_reviews.filter(x=>matches(x.source_name)).map(row=>{
+      const item=sourceFor(row.source_name);
+      return `<div class="event-row"><span class="symbol">${icon('branch')}</span><div>
+        <strong>${sourceLink(row.source_name,item?entityName(item):row.source_name)}</strong>
+        <p>${esc(changeDescription(row))}　还没换用新版</p><details>
+        <summary>查看版本说明原文</summary><p>${esc(row.change_summary || '没有附加说明')}</p></details>
+        </div><time>${esc(shortTime(row.created_at))}</time></div>`;
+    }).join('');
+  } else if (state.activityFilter==='scans') {
+    out.innerHTML=scanChart(s.recent_scans)||quietState('暂无查找记录','查找新项目后，会在这里显示结果。');
+    return;
+  } else if (state.activityFilter==='discoveries') {
+    const list=s.recent_discoveries.filter(x=>matches(x.repository));
+    if (list.length) content=recentList(list);
+  } else {
+    content=state.activity.filter(x=>queryMatch([sourceFor(x.repository)?.brief.title,x.repository,EVENTS[x.machine_status]].join(' '),q)).map(row=>{
+      const title=sourceFor(row.repository)?.brief.title || row.repository || '查找新项目';
+      const verb=EVENTS[row.machine_status]||'有一条新记录';
+      return `<div class="event-row"><span class="symbol">${icon(row.type==='radar'?'search':'clock')}</span>
+        <div><strong>${sourceLink(row.repository,title)}</strong><p>${esc(verb)}</p>
+        <details><summary>查看原始记录</summary><p>${esc(row.repository)}　${esc(row.detail || row.status)}</p></details></div>
+        <time>${esc(shortTime(row.time))}</time></div>`;
+    }).join('');
+  }
+  out.innerHTML=content?`<section class="surface event-feed">${content}</section>`:q?noMatch('记录','reset-activity'):
+    quietState(state.activityFilter==='changes'?'没有等待核对的新版本':'暂无记录','有变化时会显示在这里。');
+}
+function runLabel(run) {
+  if (!run) return '暂无记录';
+  if (!run.completed_at) return '没有结束记录';
+  if (run.status==='NOT_DUE') return '还没到检查时间';
+  if (run.status==='NOT_EVALUATED') return '未能检查';
+  if (run.status==='CHANCELLOR_HOST_REVIEW_REQUIRED') return '等候复查';
+  if (run.deferred_count) return '有些项目推迟';
+  if (run.status==='PARTIAL_FAILURE' || run.failure_count || run.failure_class || run.exit_status || /FAIL|NOT_EVALUATED/.test(run.status||'')) return '未全部完成';
+  return '已完成';
+}
+function systemIssues(h){
+  const issues=h.issues||[];
+  const list=[];
+  function add(keys,title,detail){
+    if (keys.some(x=>issues.includes(x))) {
+      list.push([title,detail]);
+      keys.forEach(k=>known.add(k));
+    }
+  }
+  const known=new Set();
+  add(['SCHEDULER_NATURAL_VALIDATION_FAILED','TASK_LAST_RESULT_NONZERO','AUTONOMOUS_LOOP_PARTIAL_FAILURE'],
+    '上次后台任务只完成了一部分','已有结果已保留。没有查到的部分，不能当作没有更新。');
+  const upstream=issues.filter(x=>x.startsWith('UPSTREAM_CHECK_')||x==='UPSTREAM_UNRESOLVED_FAILURE'||x==='UPSTREAM_DEFERRED');
+  const limited=upstream.some(x=>x.includes('RATE_LIMIT'))||h.latest_upstream_run?.failure_class==='RATE_LIMIT';
+  add(upstream,limited?'网站限制了查询次数':'部分项目没能查到新版',
+    limited?'要等网站恢复查询额度再查，不影响已保存的工具。':'已保留上次成功检查的版本，等待下次核对。');
+  add(['CODEX_NETWORK_UNREACHABLE'],'联系不上在线助手','网络检查没有通过。本地的工具和资料仍然可以查看。');
+  add(['PIPELINE_STALLED','BACKGROUND_REVIEW_FAILURE','HOST_REVIEW_NEEDS_ATTENTION'],'有项目没能完成评审','需要核对材料，暂时没有可靠结论。');
+  add(['SCHEDULER_QUERY_FAILED','SCHEDULER_EVENTS_UNAVAILABLE'],'无法确认计划任务状态','本机暂时读不到完整的运行记录。');
+  add(['DATABASE_NOT_INITIALIZED'],'还没建立本地资料库','需要完成项目初始化。');
+  if(h.runtime_probes?.docker?.status==='STOPPED'){
+    list.push(['隔离试用环境没有启动','需要在隔离环境里运行的工具目前没法试。查资料和浏览工具箱不受影响。']);
+  }
+  const other=issues.filter(x=>!known.has(x));
+  if(other.length)list.push(['还有 '+other.length+' 条运行提醒','展开下方的技术记录查看原因。']);
+  return list;
+}
+function loading(text) { return `<div class="loading-state" role="status"><span></span>${esc(text)}</div>`; }
+function unavailable(text,action) {
+  return `<div class="error-state" role="alert"><strong>${esc(text)}</strong><button class="primary-button" data-action="${action}">重新读取</button></div>`;
+}
+function renderSystem(){
+  if (state.runtime!=='ok') {
+    app.innerHTML=state.runtime==='loading'?loading('正在核对后台运行记录…'):unavailable('暂时读不到后台状态，工具箱仍然可用。','reload-status');
+    return;
+  }
+  const h=state.summary.health, issues=systemIssues(h);
+  const upstream=h.latest_upstream_run||{};
+  const queued=h.active_pending||0;
+  const failed=(h.unresolved_upstream_sources||[]).length;
+  const deferred=h.upstream_deferred_count ?? (h.deferred_upstream_sources||[]).length;
+  const statusRows=[
+    ['search','查找新项目',h.latest_scan_run,h.latest_scan_run? '找到 '+(h.latest_scan_run.candidate_count??'—')+' 个项目':''],
+    ['file','评审项目',h.latest_stage_b_run,queued?'还有 '+queued+' 项待评审':h.latest_stage_b_run?'没有待评审的项目':'还没有评审记录'],
+    ['branch','检查版本变化',h.latest_upstream_run,h.latest_upstream_run?'本次检查 '+(upstream.checked_count||0)+' 项'+(failed?' · 还有 '+failed+' 项检查失败':'')+(deferred?' · '+deferred+' 项推迟':''):'还没有版本检查记录'],
+  ];
+  const title=issues.length?'有 '+issues.length+' 类运行提醒':h.status==='HEALTHY'?'后台运行正常':'后台状态待核实';
+  app.innerHTML=`<div class="library-heading"><h1>运行状态</h1><button class="text-button" data-action="reload-status">${icon('refresh')} 重新检查</button></div>
+    <div class="status-grid"><section class="surface panel"><h2>${title}</h2>
+      ${issues.map(([title,detail])=>`<div class="notice-row"><strong>${esc(title)}</strong><p>${esc(detail)}</p></div>`).join('')||'<p>目前没有新的运行提醒。</p>'}
+    </section><section class="surface panel"><h2>最近一次运行</h2>
+      ${statusRows.map(([symbol,title,row,info])=>`<div class="event-row">${icon(symbol)}<div><strong>${title}</strong>
+        <p>${esc(info)}</p><small>${esc(date(row?.started_at))}</small></div><span class="status-chip ${runLabel(row)==='已完成'?'ok':'warn'}">${runLabel(row)}</span></div>`).join('')}
+      <a href="#activity/changes" class="foot-link">查看待核对的新版 · ${state.summary.stale_reviews.length} ${icon('arrow')}</a></section></div>
+    ${scanChart(state.summary.recent_scans)}
+    <details class="surface disclosure"><summary>查看后台组件、运行环境与技术记录</summary><div id="technical-system"></div></details>`;
+  app.querySelector('.disclosure').addEventListener('toggle',function(){
+    const pane=this.querySelector('#technical-system');
+    if (this.open && !pane.childElementCount) technicalSystem(pane);
+  });
+}
+
+const DOC_NAMES = {
+  README:'项目介绍', 'README.zh-CN':'项目介绍（中文）', USAGE:'使用指南', CONTRIBUTING:'参与开发',
+  CURRENT_PROJECT_STATE:'当前进展', CAPABILITY_FLOW:'工具从发现到使用的过程',CAPABILITY_RENEWAL:'工具更新与替换',
+  CAPABILITY_ROUTING:'怎么为任务选择工具',AUTONOMOUS_INTELLIGENCE:'后台如何查找和评审项目',
+  AUTONOMOUS_TRIAL:'自动试用的条件', AUTONOMOUS_CAPABILITY_GROWTH_V1:'自动扩充工具箱的规则',
+  BOUNDED_FACT_CHAIN_CONTROLLER:'怎样控制事实核对的范围', BOUNDED_INTERACTIVE_FACT_CHAIN:'按步骤核对事实',
+  CAPABILITY_ACQUISITION_BATCH:'批量筛选工具', CAPABILITY_BOOTSTRAP:'工具箱初始化',
+  CAPABILITY_EXPANSION_RESEARCH:'扩充工具的调研记录', CAPABILITY_EXPANSION_SPRINT:'扩充工具的阶段记录',
+  CAPABILITY_YIELD_REBALANCE:'调整筛选工具的优先级',TRADINGAGENTS_SCOPED_TRIAL:'研究助手的有限试用',
+  EVIDENCE_CONDITIONED_SYNTHESIS:'从证据得出有条件的结论', EVIDENCE_DIRECTED_RETRIEVAL_METHOD:'根据证据补查资料',
+  EXECUTABLE_TRIAL_CONTRACT:'工具试用的要求',FRONTIER_SIGNALS:'新技术线索来自哪里',
+  CAPABILITY_USAGE_EVENT_FUTURE:'怎样记录工具使用情况',HIGH_LEVERAGE_CAPABILITIES:'优先考虑哪些工具',
+  SECURE_EXECUTION:'如何安全地试用工具', PROACTIVE_INTELLIGENCE:'主动寻找新工具',PROBE_AI_WORKFLOW_TRIAL:'助手工作流程试用',
+  GAPS:'还有哪些事情做不到',REPOMIX_VALUE_TRIAL:'代码整理工具试用',PERSONAL_CODEX_GIT_POLICY_OVERRIDE:'项目提交和发布约定',
+  REVIEW_HANDOFF:'如何交接评审任务',RISK_TIERS:'不同风险的处理方式',QUALIFICATION:'怎样确认工具能用',
+  TECHCHANCELLOR_V1_PRODUCT_ARCHITECTURE:'技术丞相的整体设计', VALUE_FIRST_ACQUISITION:'按实际价值选择工具',
+  MY_CAPABILITIES:'我的工具清单','v0.2.0':'第二版发布说明','product-value-recovery':'改进工具的实际使用效果'
+};
+function docName(item) {
+  const source=sourceFor(item.title);
+  if (source) return entityName(source);
+  const key=item.path.split('/').pop().replace(/\.md$/i,'').replace(/_\d{8}$/,'').replace(/^\d{4}-\d\d-\d\d-/,'');
+  if (Object.hasOwn(DOC_NAMES,key)) return DOC_NAMES[key];
+  if (key.startsWith('control-center')||key.startsWith('human-control')) return '界面与交互设计'+(key.endsWith('design')?'方案':'记录');
+  if (key.startsWith('capability-')) return '工具箱设计'+(key.endsWith('design')?'方案':'记录');
+  return item.title;
+}
+function renderDocuments(){
+  if(state.docs!=='ok') {
+    app.innerHTML=state.docs==='loading'?loading('正在整理文档…'):unavailable('暂时读不到文档清单。','reload-docs');
+    return;
+  }
+  const categories=[...new Set(state.documents.map(item=>item.category))];
+  app.innerHTML=`<div class="library-heading"><h1>文档</h1></div>
+    <div class="library-toolbar">${searchField('doc-search','搜索标题或文件名',state.documentQuery)}
+      ${selectField('doc-category',[['','全部分类'],...categories.map(x=>[x,x])],state.documentCategory,'按分类筛选')}
+      <span role="status" id="filter-count"></span></div><div id="doc-list"></div>`;
+  filterDocuments();
+}
+function filterDocuments(){
+  const docs=state.documents.filter(item=>(!state.documentCategory||item.category===state.documentCategory)
+    && queryMatch([docName(item),item.title,item.path].join(' '),state.documentQuery));
+  app.querySelector('#filter-count').textContent=docs.length+' 份';
+  app.querySelector('#doc-list').innerHTML=docs.length ? `<div class="surface document-library">${docs.map(item=>
+    `<a class="document-row" href="#document/${encodeURIComponent(item.path)}">${icon('file')}<strong>${esc(docName(item))}</strong>
+      <span>${esc(item.category)}</span><time>${esc(shortTime(item.modified))}</time>${icon('arrow')}</a>`).join('')}</div>`
+    :state.documents.length ? noMatch('文档','reset-docs') : quietState('还没有文档','这里会列出可阅读的本地报告和项目说明。');
+}
+async function openDocument(path){
+  const page=state.page;
+  app.innerHTML=loading('正在读取文档…');
+  try {
+    const doc=await getJSON('/api/document?path='+encodeURIComponent(path));
+    if (page!==state.page) return;
+    const entry=state.documents.find(item=>item.path===path);
+    const label=entry?docName(entry):'文档原文';
+    app.innerHTML=`${breadcrumb(label,'#documents','文档')}<article class="surface markdown-reader">
+      <header><h1>${esc(label)}</h1><small>${esc(path)}</small></header><div class="markdown">${doc.html}</div></article>`;
+  } catch (_) {
+    if (page===state.page) app.innerHTML=breadcrumb('读取失败','#documents','文档')+unavailable('文档找不到或暂时无法读取。','retry-document');
+  }
+}

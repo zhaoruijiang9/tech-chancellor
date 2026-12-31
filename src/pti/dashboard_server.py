@@ -162,6 +162,8 @@ class DashboardServer:
             static_assets = {
                 "app.css": "text/css; charset=utf-8",
                 "app.js": "text/javascript; charset=utf-8",
+                "views.js": "text/javascript; charset=utf-8",
+                "evidence.js": "text/javascript; charset=utf-8",
                 "advisor-studio-v2.png": "image/png",
                 "capability-studio-v2.png": "image/png",
             }
@@ -194,6 +196,8 @@ class DashboardServer:
                     if content_type != "application/json" or length <= 0 or length > 4096:
                         raise ValueError("feedback request must be a small JSON object")
                     payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                    if not isinstance(payload, dict):
+                        raise ValueError("feedback must be a JSON object")
                     repository = str(payload.get("repository", "")).strip()
                     label = str(payload.get("label", "")).strip()
                     note = str(payload.get("note", "")).strip()
@@ -217,7 +221,14 @@ class DashboardServer:
                         name = path.removeprefix("/assets/")
                         if name in self.static_assets and Path(name).name == name:
                             self._send(200, (asset_root / name).read_bytes(), self.static_assets[name])
-                            return
+                        else:
+                            self._send(404, b"Not Found", "text/plain; charset=utf-8")
+                        return
+                    if path == "/api/workspace":
+                        self._api(model.workspace())
+                        return
+                    if path == "/api/runtime":
+                        self._api(model.runtime())
                         return
                     if path == "/api/summary":
                         self._api(model.snapshot())

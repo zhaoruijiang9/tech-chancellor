@@ -87,6 +87,36 @@ class DashboardServerTests(unittest.TestCase):
             finally:
                 server.stop()
 
+    def test_workspace_runtime_and_split_scripts_can_load_independently(self):
+        with tempfile.TemporaryDirectory() as directory:
+            server = DashboardServer(Path(directory), port=0)
+            _, url = server.start()
+            try:
+                with patch.object(server.model, "workspace", return_value={"items": []}) as workspace, \
+                        patch.object(server.model, "runtime", return_value={"health": {}}) as runtime, \
+                        patch.object(server.model, "snapshot", side_effect=AssertionError("slow combined endpoint")):
+                    with urlopen(url + "/api/workspace") as response:
+                        self.assertEqual(json.load(response), {"items": []})
+                        self.assertEqual(response.headers["Cache-Control"], "no-store")
+                    workspace.assert_called_once_with()
+                    runtime.assert_not_called()
+                    with urlopen(url + "/api/runtime") as response:
+                        self.assertEqual(json.load(response), {"health": {}})
+                    runtime.assert_called_once_with()
+                with urlopen(url) as response:
+                    html = response.read().decode("utf8")
+                for script in ("app.js", "views.js", "evidence.js"):
+                    path = "/assets/" + script
+                    self.assertIn(path, html)
+                    with urlopen(url + path) as response:
+                        self.assertEqual(response.headers.get_content_type(), "text/javascript")
+                        self.assertTrue(response.read())
+                with self.assertRaises(HTTPError) as missing:
+                    urlopen(url + "/assets/not-registered.js")
+                self.assertEqual(missing.exception.code, 404)
+            finally:
+                server.stop()
+
     def test_markdown_escapes_html_and_rejects_script_links(self):
         rendered = render_markdown("# Title\n\n<script>alert(1)</script>\n\n[x](javascript:alert(1))")
         self.assertNotIn("<script>", rendered)
@@ -124,6 +154,13 @@ class DashboardServerTests(unittest.TestCase):
                 with self.assertRaises(HTTPError) as error:
                     urlopen(bad)
                 self.assertEqual(error.exception.code, 400)
+                malformed = Request(url + "/api/feedback", data=b"[]", method="POST", headers={
+                    "Content-Type": "application/json", "Origin": url,
+                })
+                with self.assertRaises(HTTPError) as malformed_error:
+                    urlopen(malformed)
+                self.assertEqual(malformed_error.exception.code, 400)
+                self.assertEqual(len(db.get_feedback(7)), 1)
             finally:
                 server.stop()
 

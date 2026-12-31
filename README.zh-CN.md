@@ -1,69 +1,54 @@
 # 技术丞相 · TechChancellor
 
-**一个 local-first 的个人技术能力进化系统。**
+**在自己电脑上找工具、看试用结果、留住好用的做法。**
 
-技术丞相持续把外部技术变化转化为可调用的新能力与更好的工作方式，
-再通过真实任务结果更新个人能力组合。它希望减少寻找、准备和维护有用技术的人工工作，
-也发现用户尚未意识到的新可能。
+比如你想核对论文引文，直接搜“引文”。点开项目，可以看到它能帮什么忙、试过没有、现在能不能用。项目原名、版本和技术细节留在展开区。
 
-[English](README.md) · [使用文档](docs/USAGE.md) · [V1 产品设计](docs/design/TECHCHANCELLOR_V1_PRODUCT_ARCHITECTURE.md)
+[英文版](README.md) · [使用文档](docs/USAGE.md) · [产品设计](docs/design/TECHCHANCELLOR_V1_PRODUCT_ARCHITECTURE.md)
 
-## 当前开发状态
+![技术丞相首次打开时的首页](docs/images/control-center.jpg)
 
-当前开发分支包含大量 **v0.2.0 发布之后的开发提交**。
-已有 release 和 tag 保持不动；当前没有发布 V1。
+## 怎么看结果
 
-- 已实现：有界发现和评审、受支持的低风险准备与试用、有限范围激活、能力与使用证据，以及建议式续新。
-- **Host Bridge 已就绪**：Codex／本地工作流可通过显式入口，选择原生处理、已有 delivery、
-  已采用方法或组合，并关联真实下游交付与使用结果。见[宿主消费契约](docs/CAPABILITY_ROUTING.md)。
-- **V1 Stage 1 = PENDING_REAL_EXTERNAL_USE**：原生任务交付与桥接契约已经验证，
-  仍需一个自然适合现有 external delivery 的真实任务完成消费。
-  执行成功不等于消费，消费不等于有帮助，有帮助也不等于 preferred。
-- Autonomous growth 已在受支持路径实现；尚不能据此声称稳定无人值守、广泛自动获取，
-  或所有 AVAILABLE 能力都在高频、有效地使用。
+- **能用的工具**有验证记录。点开可以复制一段示例用法。“实际用过”表示已经用于真实任务。
+- **借鉴的做法**已经用在任务中。可以只采用其中的思路，原项目无需因此安装。
+- **值得试试**说明有潜在用途。先看适合什么任务、还缺什么条件，再考虑要不要试。
+- **待处理**里只有“等你选择”需要你拿主意。选择“继续评估”只会记录意见。权限受限的项目在这里不能授权。
+- **暂时搁置**包含用不上、只作参考、缺少证据和试过但效果不明显的项目，可以按原因筛选。
 
-当前批准的设计基线是 [Product Reset / Architecture Review](TECHCHANCELLOR_PRODUCT_RESET_AND_V1_ARCHITECTURE_REVIEW.md)
-和 [TechChancellor V1 Product Architecture](docs/design/TECHCHANCELLOR_V1_PRODUCT_ARCHITECTURE.md)。
-两份文档保留当时的设计状态与代码定位，用于解释设计方向和验收条件，不代表 V1 已经完成。
+首页能切换近三天和全部时间。点数字可以看项目清单，再按首次评审、复查或软件试用情况筛选。
+同一项目评过多次只算一个，分类按当前结果显示。没有试用记录的项目不能算作试用失败。
+工具箱按能做的事计数，还包括单独验证的工具。同一个项目也可能提供多种用途，两个总数可能不同。
 
-![技术丞相控制中心：独立空白安装](docs/images/control-center.jpg)
+按 `Ctrl + K` 全局搜索，按 `/` 在当前列表查找。打开详情再返回，会回到之前的位置。
+界面用中文简述用途。确认来源、查看原始评审或检查技术记录时，点开详情下方的说明。
 
-## 核心闭环
+## 当前进展
 
-**观察变化 → 理解 → 比较 → 获取与验证 → 激活 → 使用 → 续新**
+开发分支已在 v0.2.0 之后继续更新。已发布版本和标签保持不变，V1 尚未发布。
 
-主动演进与真实任务消费并行：一条发现新能力和新版本，一条让已有路线参与用户工作。
-当前 Gap、任务和 GitHub 热度都不是探索的前置条件。
-现有来源覆盖仓库信号，以及有界的技能、研究、方法和官方发布观察；具体覆盖取决于已配置适配器。
+系统会从公开项目、研究资料、技能目录和官方发布中寻找新选择，逐项比较用途、成本、权限和已有工具。
+具体覆盖范围取决于本机配置。已有工具能解决的问题，只有试出明确改善才值得换。
+对以前做不到的事，可以先用一个有代表性的例子验证。发现新版时，会单独检查它是否改变原来的判断。
+[后台任务](docs/AUTONOMOUS_INTELLIGENCE.md)和[版本跟踪](docs/CAPABILITY_RENEWAL.md)都有适用范围，目前不会自动替换或淘汰现有工具。
 
-[主动技术情报](docs/PROACTIVE_INTELLIGENCE.md)比较新变化能提供什么、已有路线、成本与真实权限。
-新增一种有用工作方式，可以通过一次有代表性的有界试验有限保留；替代已有路线则需要范围明确的改善证据。
-AVAILABLE 表示可用范围，不直接证明日常收益。
-
-真实任务进入时，宿主提供目标、选定输入和当前授权。
-适合已有 delivery 时复用受控执行器；原生处理更合适时保留原生路线。
-结果实际进入后续交付，才形成消费记录。
-[能力续新](docs/CAPABILITY_RENEWAL.md)继续比较当前实现与挑战者；自动替换和淘汰仍未开放。
-
-[后台循环](docs/AUTONOMOUS_INTELLIGENCE.md)复用现有发现、评审和受支持的获取路径，
-在有界范围内工作，低价值观察可以安静结束。
-[V1 路线图](docs/design/TECHCHANCELLOR_V1_PRODUCT_ARCHITECTURE.md#j-实施阶段迁移优先级与停止条件)
-不会让首次真实消费验收阻塞正常主动发现。
-
-**来源不等于实现，实现不等于能力。** 一个仓库可以提供多项能力，多种实现也可以提供相同能力。收藏项目不是“拥有能力”的证明。
+Codex 或本地工作流可以根据任务选用自身功能、已验证的工具或已经采用的做法。
+[如何为任务选择工具](docs/CAPABILITY_ROUTING.md)说明了怎样记录真实使用。
+第一阶段还需要一次合适的真实任务，用上通过这个入口调用的外部工具结果。仅运行成功仍不足以证明它帮到了用户。
+[设计评审](TECHCHANCELLOR_PRODUCT_RESET_AND_V1_ARCHITECTURE_REVIEW.md)和[路线图](docs/design/TECHCHANCELLOR_V1_PRODUCT_ARCHITECTURE.md)列出了后续目标与验收条件。
 
 ## 维护与更新
 
-在控制中心的“系统状态”页查看调度、待评审材料和组件状态。
-[本机盘点、Codex 版本和官方技能目录](docs/USAGE.md#local-capability-maintenance)默认关闭。
+到“状态”页查看最近一次查找、评审和检查新版的结果。到“动态”页查看具体变化。
+[本机工具、Codex 版本和官方技能目录检查](docs/USAGE.md#local-capability-maintenance)默认关闭。
 在本地 `config/local_inventory.json` 中将 `enabled` 和 `official_skill_catalog` 设为 `true` 后，
 运行 `python run.py official-skill-catalog` 获取官方目录。以后可用
 `python run.py official-skill-catalog --cached --query cli` 离线搜索。查询不会安装技能。
-[宿主评审](docs/REVIEW_HANDOFF.md)优先导入已有答复，等待中的请求保留在队列中。
+[评审交接](docs/REVIEW_HANDOFF.md)优先读取已有答复，等待中的请求会保留。
 
 ## 五分钟开始（Windows）
 
-需要 Python 3.11+ 和 Git。运行依赖仅为 Python 标准库；Codex、GitHub 登录和计划任务不是基础启动要求。
+需要 Python 3.11+ 和 Git。启动基础页面只需要 Python 标准库，无需登录 GitHub、安装 Codex 或启用计划任务。
 
 ```powershell
 git clone https://github.com/zhaoruijiang9/tech-chancellor.git
@@ -77,7 +62,7 @@ python -m venv .venv
 
 也可双击 `打开技术丞相.cmd`，默认打开桌面式本地窗口。`init` 可重复执行，不覆盖已有本地选择，不安装能力或计划任务。新用户从空个人状态开始，不继承作者的评审、能力或授权记录。
 
-在另一终端开始一次有界、只读的公开发现：
+在同一目录打开另一个终端。以下命令依次查找公开项目、整理资料和查看已有工具。
 
 ```powershell
 .venv\Scripts\python.exe run.py scan --config config/discovery.quickstart.json
@@ -85,41 +70,39 @@ python -m venv .venv
 .venv\Scripts\python.exe run.py my-capabilities
 ```
 
-匿名 API 可能限流，系统会明确报告降级；基础页面仍可用。这一步不会调用 Codex、安装项目或执行第三方代码。
+匿名查询可能遇到网站的次数限制。未完成的检查会单独说明，已保存的内容仍然可以看。查找过程不会调用 Codex、安装项目或运行第三方代码。
 
 ## 真实案例
 
-[awesome-claude-skills](https://github.com/ComposioHQ/awesome-claude-skills) 的只读索引经过版本固定、检疫、静态审查、回滚演练、功能测试和评估，成为可用的 Skill 生态发现能力。随后 Radar 的真实生产调用提供了 USED 证据。
+技术丞相曾检查 [awesome-claude-skills](https://github.com/ComposioHQ/awesome-claude-skills) 的只读目录，核对了具体版本，测试查询功能并演练了回退。后来一次真实查找用到了这个目录，并找到了 [context-engineering-kit](https://github.com/NeoLabHQ/context-engineering-kit)。
 
-它发现 [context-engineering-kit](https://github.com/NeoLabHQ/context-engineering-kit)，经有界 README 取证、统一候选准入，进入正式 Chancellor。实际最终判断是 **REFERENCE_ONLY（仅作参考）**：重叠较高，暂无已证明的增量收益，因此没有安装、没有执行。
-
-技术丞相不仅判断“装什么”，也判断“不值得装什么”。案例不会作为个人状态注入新用户安装。
+进一步读完项目说明后，发现它和现有做法重叠较多，缺少实际改善的证据。最终只保留资料，没有安装或运行该项目。新安装的工具箱不会继承这个案例。
 
 ## 安全边界
 
-**SAFE_BY_CONTAINMENT**：自动路径只允许低风险、有界、可回滚、已有安全适配器支持的行为。初步语义筛选不是最终 Chancellor 决策。
+自动试用只覆盖已有测试办法、风险低、范围明确而且可以回退的任务。
+v0.2.0 不会自动运行任意第三方代码。开发版增加了可选的[隔离试用环境](docs/SECURE_EXECUTION.md)，只支持通过本机隔离验证、指定版本且有明确执行计划的任务。
+涉及凭据、服务权限、金融账户或受保护项目时，仍需遵守各自的授权要求。
 
-已发布的 v0.2.0 **不会自动执行任意第三方 Python、Node、CLI 或 MCP 服务**。发布后开发增加了可选的 [Docker/WSL2 有界执行底座](docs/SECURE_EXECUTION.md)，需要本机真实隔离验证和明确的固定版本执行计划，并非任意项目执行授权；凭据、服务、权限、金融账户及受保护项目仍保留人工边界。
-
-数据库、用户批准、安装版本、active pointer、使用回执、缓存和个人报告仅保留本地。`CONFIG != STATE`：通用说明不代表任何人已经拥有或批准采用该能力。
+数据库、个人选择、安装版本、当前使用的版本、运行记录、缓存和个人报告留在本机。通用配置文件里列出的工具需要在本机单独验证。
 
 ## 可选配置
 
-- 安全执行：可选 Docker Desktop / WSL2 Linux 底座，仅支持经评审的离线、有界任务。新安装默认未配置，必须完成本机真实隔离验证；基础产品不要求安装 Docker。详见[边界和限制](docs/SECURE_EXECUTION.md)。
-- Codex CLI：正式 Stage B 和上游语义复审需要它；基础页面不需要。模型优先级为环境变量 → 本地忽略配置 → CLI 默认，不绑定作者的模型名。可选[宿主技能模板](integrations/codex/personal-tech-intelligence/SKILL.md)使用前需调整本地 PTI 路径；初始化不会全局安装技能。
-- GitHub 认证：可用进程环境变量提高公开 API 额度，不要把 token 写入仓库。
-- Windows 计划任务：明确、可撤销的可选部署，初始化不会创建。
-- Obsidian：可选 Markdown 阅读器，控制中心自身也能阅读文档。
+- **隔离试用**可使用 Docker Desktop 和 WSL2，只支持经评审的有限任务。新安装默认未配置。详见[适用范围和限制](docs/SECURE_EXECUTION.md)。
+- **自动评审**可以使用 Codex CLI。模型优先读取环境变量，其次是本地配置，最后使用命令行工具的默认设置。也可使用[评审交接](docs/REVIEW_HANDOFF.md)。[技能模板](integrations/codex/personal-tech-intelligence/SKILL.md)需要先调整本机路径，初始化不会全局安装。
+- **GitHub 登录**可以提高公开查询次数。通过进程环境变量提供访问令牌，避免写进仓库。
+- **Windows 计划任务**需要单独启用，可以撤销。初始化不会创建。
+- **阅读文档**可以直接用“文档”页，也可以用 Obsidian。
 
 [详细配置、调度、维护命令和升级](docs/USAGE.md)
 
 ## 从 v0.1.0 升级
 
-先停止自己的后台运行，将 `state/`、本地配置和安装目录备份到 checkout 外，再更新代码并运行 `python run.py init`。迁移是幂等的，保留有效历史记录，不需要删除数据库。Git 更新可能移除旧版本曾跟踪的个人文件，升级前的外部备份不可省略。
+先停止本机后台运行，将 `state/`、本地配置和安装目录备份到项目目录以外。旧版本曾把部分个人文件纳入版本管理，更新代码可能移除这些文件。备份后更新代码并运行 `python run.py init`。这一步可以重复执行，会保留有效历史记录，无需删除数据库。
 
 ## 反馈与交流
 
-欢迎反馈有用或噪声推荐、能力方向、安装体验以及过于保守或激进的激活边界。
+欢迎告诉我们哪些推荐有用、哪些让你分心、哪些地方难懂，以及安装和试用时遇到的问题。
 
 - [Bug / 功能建议：GitHub Issues](https://github.com/zhaoruijiang9/tech-chancellor/issues)
 - [公开讨论：GitHub Discussions](https://github.com/zhaoruijiang9/tech-chancellor/discussions)

@@ -119,6 +119,47 @@ class DashboardReadModelTests(unittest.TestCase):
                 patch("pti.health._task", return_value={"name": "test", "status": "NOT_INSTALLED"}):
             return DashboardReadModel(self.root).snapshot()
 
+    def test_registered_github_alias_keeps_active_workflow_and_links_to_evidence(self):
+        from pti.opportunity_intelligence import list_opportunities
+        path = self.root / "state" / "intelligence.db"
+        Database(path).upsert_repository(RepositoryRecord(7, "owner/repo", "https://github.com/owner/repo"))
+        store = CapabilityStore(path)
+        store.upsert_source("github:7", "GITHUB_REPOSITORY", "owner/repo", "https://github.com/owner/repo", 7)
+        self._advice()
+        active = list_opportunities(self.root, 1)["items"][0]
+        active["source"].update(type="GITHUB_REPOSITORY", name="Owner/Repo")
+        old = dict(active, history_only=True, next_action="RECOMPARE", workflow="previous")
+        model = DashboardReadModel(self.root)
+        for items in ([active, old], [old, active]):
+            with patch("pti.opportunity_intelligence.list_opportunities", return_value={"items": items}):
+                cards = model.capabilities()
+                self.assertEqual(len(cards), 1)
+                self.assertEqual(cards[0]["repository"], "owner/repo")
+                self.assertEqual(cards[0]["source_id"], "github:7")
+                self.assertEqual(cards[0]["opportunity"]["workflow"], active["workflow"])
+                self.assertFalse(cards[0]["runnable"])
+        for invalid in ({"url": "https://github.com/elsewhere/repo"}, {"name": "unknown/repo"}):
+            bad = dict(active, source={**active["source"], **invalid})
+            with patch("pti.opportunity_intelligence.list_opportunities", return_value={"items": [bad]}):
+                self.assertEqual(model.capabilities(), [])
+
+    def test_fast_workspace_avoids_probes_and_historical_profiles(self):
+        self._blocked_source()
+        self._advice()
+        model = DashboardReadModel(self.root)
+        expected = self._snapshot()
+        with patch("pti.dashboard_read_model.health_report", side_effect=AssertionError("slow probe")), \
+                patch("pti.dashboard_read_model.secure_execution_status", side_effect=AssertionError("slow probe")):
+            fast = model.workspace()
+        self.assertEqual(fast["summary"]["counts"], expected["counts"])
+        self.assertEqual(fast["summary"]["opportunities"]["items"][0]["opportunity_id"],
+                         expected["opportunities"]["items"][0]["opportunity_id"])
+        self.assertNotIn("personal_snapshot", json.dumps(fast))
+        self.assertNotIn("not_adopted_cards", fast["summary"])
+        self.assertNotIn("health", fast["summary"])
+        self.assertEqual(len(fast["items"]), 1)
+        self.assertIn("personal_snapshot", model.capabilities()[0]["opportunity"])
+
     def test_human_feedback_resolves_the_visible_decision_prompt(self):
         db = self._blocked_source()
         before = DashboardReadModel(self.root).capabilities()[0]

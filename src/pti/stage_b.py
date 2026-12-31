@@ -47,7 +47,11 @@ def stage_b_model(root: Path) -> str | None:
 
 
 def _prompt(packet: dict[str, Any]) -> str:
-    bootstrap = ('Distinguish ADDITIVE capability from REPLACEMENT/OVERLAPPING capability. '
+    bootstrap = ('Write explanations in plain Simplified Chinese. Keep schema keys, enums and UNKNOWN exact. '
+                 'For formal review, start WHAT_IS_IT with a concrete everyday task in at most 26 Chinese characters, '
+                 'for example 核对论文里的引文. Write one short example in WHAT_PROBLEM_DOES_IT_SOLVE. '
+                 'Keep commit IDs, dates, commands and test procedures out of those two sentences. '
+                 'Distinguish ADDITIVE capability from REPLACEMENT/OVERLAPPING capability. '
                  'AVAILABLE means a verified useful optional callable surface, not best-in-class or a default winner. '
                  'For low-risk reversible ADDITIVE capabilities, functional success, explicit new usefulness and '
                  'acceptable operating cost can support ownership without beating manual/model steps. '

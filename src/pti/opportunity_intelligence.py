@@ -223,9 +223,12 @@ def list_opportunities(root, limit=3, include_no_action=False):
         if archived and not include_no_action:
             continue
         stale = item['profile_digest'] != current
+        # Updating a comparison must never make an unapproved permission request
+        # look like a normal suggestion. Preserve staleness as a separate flag.
+        proposed = review_action(item)
         action = ('NO_ACTION' if archived or item['recommendation'] == 'NO_ACTION' else
                   'WATCH' if item['recommendation'] == 'WATCH' and watch and watch['active'] else
-                  'RECOMPARE' if stale else review_action(item))
+                  'RECOMPARE' if stale and proposed != 'HUMAN_REVIEW' else proposed)
         method = item['output_kind'] == 'METHOD'
         matching = [] if method else [t for t in trials['items'] if t.get('opportunity_id') == item['opportunity_id']
                     and t.get('source_pin') == item['source']['revision']]
@@ -242,7 +245,7 @@ def list_opportunities(root, limit=3, include_no_action=False):
                 action = 'REVIEW_TRIAL_RESULT'
         # A verified candidate-specific/manual trial is equally real. Origin
         # controls execution authority, not whether measured value ends pending.
-        if (observation and observation.get('status') == 'SANDBOX_EVALUATED'
+        if (action != 'HUMAN_REVIEW' and observation and observation.get('status') == 'SANDBOX_EVALUATED'
                 and item['recommendation'] == 'TRIAL_RECOMMENDED'):
             if observation['outcome'] in {'USEFUL_DELTA','SIGNIFICANT_DELTA'}:
                 action = 'ACTIVATION_RECOMMENDED'

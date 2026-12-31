@@ -34,6 +34,19 @@ context. They define direction and acceptance criteria, not completed V1 behavio
 
 ![TechChancellor Control Center, clean installation](docs/images/control-center.jpg)
 
+## Reading the dashboard
+
+Press `Ctrl + K` to find a task, or `/` to search the current list. The Chinese
+dashboard shows a short task description first. Expand a project to read the
+original review, trial evidence and source. Recording a preference never installs
+software or grants permission.
+
+Select a review count to inspect the corresponding projects. The recent view
+separates first reviews from repeat reviews. The trial filter covers all available
+trial history for those projects. An interrupted trial and a project without a
+trial record are displayed separately. The toolbox counts verified tasks and
+can include tools tested separately from the formal review process.
+
 ## The Loop
 
 **Observe → Understand → Compare → Acquire & Verify → Activate → Use → Renew**

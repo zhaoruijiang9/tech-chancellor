@@ -51,6 +51,16 @@ class OpportunityTests(unittest.TestCase):
   data=opportunity();data['risk']['tier']=3;record_opportunity(self.root,data)
   item=list_opportunities(self.root)['items'][0]
   self.assertEqual(item['next_action'],'HUMAN_REVIEW');self.assertFalse(item['runnable'])
+ def test_stale_comparison_cannot_hide_a_permission_gate(self):
+  from pti.storage import Database
+  db=Database(self.root/'state/intelligence.db');db.initialize()
+  entry=opportunity();entry['risk']['tier']=3;record_opportunity(self.root,entry)
+  with db._connect() as c:
+   c.execute("INSERT INTO methods(method_id,name,description) VALUES('new','new','reference')")
+  item=list_opportunities(self.root)['items'][0]
+  self.assertTrue(item['comparison_stale'])
+  self.assertEqual(item['next_action'],'HUMAN_REVIEW')
+  self.assertFalse(item['runnable'])
  def test_changed_profile_marks_comparison_stale_without_overwriting_history(self):
   from pti.storage import Database
   db=Database(self.root/'state/intelligence.db');db.initialize();a=record_opportunity(self.root,opportunity())
