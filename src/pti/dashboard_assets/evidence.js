@@ -1,6 +1,5 @@
 var STATUS_MAP = {'USED':'已经实际使用','USABLE':'现在可以使用','ADOPTED_METHOD':'已采用的方法','EVALUATION_SUGGESTED':'评估建议','WAITING_VALIDATION':'已排队，待验证','VALIDATING':'正在验证','HUMAN_DECISION':'需要你决定','WATCHLIST':'继续观察','NOT_ADOPTED':'暂不采用','VALIDATION_FAILED':'验证未通过','ARCHIVED':'已归档','TRIAL_ENABLED':'可直接使用','ACTIVE_PATTERN':'知识参考','REFERENCE_ONLY':'知识参考','QUARANTINE_READY':'等待验证','CANDIDATE_FOR_QUARANTINE':'进入验证','BLOCKED_HUMAN':'需要你决定','FAILED_VALIDATION':'验证未通过','REVIEWED':'已完成判断','SCAN_SUCCESS':'扫描完成','SCAN_NOT_EVALUATED':'扫描需要注意','CHANCELLOR_SUCCESS':'处理完成','CHANCELLOR_SUCCESS_NO_PENDING':'处理完成，无待办','RUNNING':'运行中','COMPLETED':'已完成','SUCCESS':'正常','DEGRADED':'有运行提醒','DEGRADED_HISTORY_ONLY':'有历史提醒','NOT_EVALUATED':'需要注意'};
 var FEEDBACK_LABELS = {'APPROVE_FOR_REVIEW':'可继续隔离评估','WATCH':'保留参考','NOT_USEFUL':'暂不采用','TOO_RISKY':'风险过高，暂不采用'};
-var DELTA_LABELS = {'NO_RELEVANT_CHANGE':'变化不影响原判断','REVIEW_STILL_VALID':'原判断仍适用','REVIEW_UPDATED':'判断已更新','REVALIDATION_REQUIRED':'需要重新验证','OWNER_DECISION_MAY_CHANGE':'可能需要重新决定'};
 function humanStatus(value) { return STATUS_MAP[value] || String(value || '暂无').replace(/_/g, ' '); }
 function statusClass(value) { var s = String(value || ''); if (['USED','USABLE','ADOPTED_METHOD','TRIAL_ENABLED','SUCCESS','正常','REACHABLE','OBSERVED','CURRENT_STABLE','OK'].indexOf(s) >= 0) return 'ok'; if (s === 'UNREACHABLE' || s === 'STOPPED' || s === 'STALE' || s === 'PARTIAL' || s === 'REVIEW_AVAILABLE_VERSION') return 'warn'; if (s.indexOf('FAIL') >= 0 || s.indexOf('NOT_ADOPTED') >= 0 || s === '异常' || s === 'NOT_EVALUATED') return 'bad'; if (s.indexOf('BLOCKED') >= 0 || s === 'HUMAN_DECISION' || s.indexOf('DEGRADED') >= 0 || s.indexOf('NEED') >= 0 || s.indexOf('提醒') >= 0) return 'warn'; if (s.indexOf('QUARANTINE') >= 0 || s.indexOf('CANDIDATE') >= 0 || s === 'VALIDATING' || s === 'RUNNING') return 'info'; return 'neutral'; }
 function chip(value, label) { return '<span class="status-chip ' + statusClass(value) + '"><span class="status-dot" aria-hidden="true"></span>' + esc(label || humanStatus(value)) + '</span>'; }
@@ -18,8 +17,24 @@ function sourceInsight(item) {
   var linked = mappings.map(function (entry) { var owned = (state.summary && state.summary.capability_entities || []).some(function (x) { return x.capability_id === entry.capability_id; }); return '<li>' + (owned ? '<a href="#ability/' + encodeURIComponent(entry.capability_id) + '">' + esc(entry.name) + '</a>' : esc(entry.name)) + '<span> · ' + esc(entry.implementation_name) + '</span></li>'; }).join('');
   var deferred = ['RATE_LIMIT_DEFERRED','REQUEST_BUDGET_EXCEEDED'].includes(freshness.last_error_code) ||
     (state.summary?.health?.deferred_upstream_sources || []).some(row=>row.source_id===item.source_id);
-  var reviewState = deferred ? '上次检查推迟，暂时不知道有没有新版' : freshness.last_check_status === 'CHECK_FAILED' ? '最近尝试失败，等待退避后重试；已有版本证据保留' : freshness.review_freshness === 'STALE' ? '上游已变化，等待重新判断' : freshness.review_freshness === 'CURRENT' ? '已对当前版本完成复审' : freshness.last_upstream_check ? '已建立监测基线，旧评审版本未核对' : '尚未检查上游';
-  return '<section class="surface history-panel"><div class="section-head"><div><h2>来源与版本</h2><p>上游变化不会自动改动本地能力</p></div></div><dl class="clean-list"><div><dt>对应能力</dt><dd><ul>' + (linked || '<li>暂无结构化映射</li>') + '</ul></dd></div><div><dt>当前发布</dt><dd>' + esc(freshness.current_release_tag || '无发布记录') + '</dd></div><div><dt>评审时发布</dt><dd>' + esc(freshness.reviewed_release_tag || '待核对') + '</dd></div><div><dt>最近成功检查</dt><dd>' + esc(date(freshness.last_upstream_check)) + '</dd></div><div><dt>最近尝试</dt><dd>' + esc(date(freshness.last_upstream_attempt)) + '</dd></div><div><dt>最近变化</dt><dd>' + esc(date(freshness.last_upstream_change)) + '</dd></div><div><dt>评审状态</dt><dd>' + esc(reviewState) + '</dd></div>' + (review.review_outcome ? '<div><dt>最新复审</dt><dd>' + esc(DELTA_LABELS[review.review_outcome] || review.review_outcome) + '</dd></div>' : '') + '</dl></section>';
+  const sameVersion=freshness.current_head_sha && freshness.current_head_sha===freshness.reviewed_head_sha &&
+    freshness.current_release_tag===freshness.reviewed_release_tag;
+  const reviewState=deferred?'上次检查推迟，暂时不知道有没有新版':
+    freshness.last_check_status==='CHECK_FAILED'?'上次没查到最新情况，保留上次成功的记录':
+    freshness.review_freshness==='STALE'?'发现新变化，还没有核对完':
+    sameVersion && freshness.review_freshness==='CURRENT'?'已核对上次查到的版本':
+    freshness.last_upstream_check?'已记下版本，尚未核对这一版':'尚未检查版本';
+  const original=String(review.review_evidence||'').replace(/^HOST_REVIEW [0-9a-f]{64} /,'');
+  const rows=[['上次查到的版本',freshness.current_release_tag||'没有发布记录'],
+    ['核对过的版本',freshness.reviewed_release_tag||'待核对'],
+    ['最近成功检查',date(freshness.last_upstream_check)],['最近尝试',date(freshness.last_upstream_attempt)],
+    ['最近变化',date(freshness.last_upstream_change)],['检查结果',reviewState]];
+  if(review.review_outcome) rows.push(['上次判断',versionLabel(review)],['核对时间',date(review.reviewed_at)]);
+  return `<section class="surface history-panel"><div class="section-head"><div>
+    <h2>来源与版本</h2><p>检查更新不会自动更换工具。</p></div></div><dl class="clean-list">
+    <div><dt>对应工具</dt><dd><ul>${linked||'<li>没有对应的工具</li>'}</ul></dd></div>
+    ${rows.map(([key,value])=>`<div><dt>${key}</dt><dd>${esc(value)}</dd></div>`).join('')}
+    </dl>${original?`<details><summary>上次判断的依据</summary><p>${esc(original)}</p></details>`:''}</section>`;
 }
 
 var READINESS_LABELS = {READY_WITH_EXISTING_ADAPTER:'现有适配器可继续',NEEDS_SAFE_ADAPTER:'需要安全适配器',REQUIRES_OS_SANDBOX:'需要系统级隔离',HUMAN_GATE:'需要人工决定',NO_MEANINGFUL_DELTA:'暂无明确增益',WAITING_UPSTREAM_CHANGE:'等待上游变化',NOT_WORTH_ACTIVATING:'当前不值得激活',NEEDS_DEPENDENCY_BUILD:'需要依赖构建与来源审查',NEEDS_RUNTIME_NETWORK:'需要受控运行时联网',NEEDS_CREDENTIAL_CHANNEL:'需要凭据通道审查',NEEDS_SERVICE_LIFECYCLE:'需要服务生命周期控制',NEEDS_SENSITIVE_HOST_ACCESS:'需要敏感主机访问授权',NEEDS_TASK_ADAPTER_AND_EVALUATION:'需要任务适配与价值评估'};

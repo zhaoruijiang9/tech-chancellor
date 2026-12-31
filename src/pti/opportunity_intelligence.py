@@ -175,6 +175,12 @@ def review_action(item):
 
 def list_opportunities(root, limit=3, include_no_action=False):
     """Deduplicate sources/workflows; retain observations, bound visible advice."""
+    result = opportunity_inventory(root, include_no_action=include_no_action)
+    return {**result, 'items': result['items'][:max(0, min(int(limit), 500))]}
+
+
+def opportunity_inventory(root, *, include_no_action):
+    """Read all validated workflows for local joins, before display limits."""
     path = _directory(root)
     latest, errors = {}, []
     if not path.exists():
@@ -281,7 +287,7 @@ def list_opportunities(root, limit=3, include_no_action=False):
                      'trial_observation':observation, 'automatic_trial':progress, 'renewal_reassessment':renewal_review})
     rows.sort(key=lambda item: (item['next_action'] not in {'TRIAL_RECOMMENDED', 'METHOD_TRIAL_RECOMMENDED'},
                                item['recommendation'] == 'NO_ACTION', item['opportunity_id']))
-    return {'status': 'PARTIAL' if errors else 'OK', 'items': rows[:max(0, min(int(limit), 500))],
+    return {'status': 'PARTIAL' if errors else 'OK', 'items': rows,
             'errors': errors, 'opportunity_count': len(latest)}
 
 

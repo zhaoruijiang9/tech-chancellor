@@ -164,7 +164,7 @@ function showMissing() {
     <button class="primary-button" data-action="find">换个名字查找</button></div></section>`;
 }
 function renderRoute(route) {
-  const [type,key='',value='']=route.split('/');
+  const [type,key='',value='',reason='',age='']=route.split('/');
   switch(type){
     case 'home':
       markView('home','首页'); renderHome(); break;
@@ -174,6 +174,10 @@ function renderRoute(route) {
     case 'reviews':
       state.reviewPeriod=Object.hasOwn(PERIODS,key)?key:'all';
       state.outcome=Object.hasOwn(OUTCOMES,value)?value:'all';
+      if(!history.state?.filters) {
+        if(/^[a-z_]+$/.test(reason))state.category=reason;
+        if(state.reviewPeriod==='recent'&&Object.hasOwn(AGES,age))state.age=age;
+      }
       markView('capabilities','评审结果'); renderReviews(); break;
     case 'method':
     case 'ability': {
@@ -223,6 +227,9 @@ function updateHealth(){
   const status=document.querySelector('#global-health');
   const h=state.summary?.health;
   const ok=state.runtime==='ok';
+  const runner=ok?h.runtime_probes?.docker?.status:'';
+  document.body.dataset.isolation=state.runtime==='loading'?'loading':runner==='RUNNING'?'ready':
+    ['STOPPED','NOT_INSTALLED'].includes(runner)?'offline':'unknown';
   const issues=ok?systemIssues(h).length:0;
   const success=ok&&!issues&&h.status==='HEALTHY';
   const summary=state.runtime==='loading'?'核对中':!ok?'状态未知':issues?issues+' 类提醒':success?'运行正常':'待核实';
@@ -232,13 +239,13 @@ function updateHealth(){
   status.title=summary;
 }
 let runtimeRequest=0, docRequest=0;
-async function loadRuntime() {
+async function loadRuntime(refresh=false) {
   const request=++runtimeRequest;
   state.runtime='loading';
   updateHealth();
   if(state.view==='system')renderSystem();
   try {
-    const data=await getJSON('/api/runtime');
+    const data=await getJSON('/api/runtime'+(refresh?'?refresh=1':''));
     if(request!==runtimeRequest)return;
     if(!data?.health?.status)throw new Error('missing status');
     Object.assign(state.summary,data);
@@ -299,7 +306,7 @@ async function load() {
     routeFromHash();
     if(refresh)announce('项目和工具已更新');
     if(finder.open)showResults();
-    loadRuntime();
+    loadRuntime(refresh);
     loadDocs();
   }catch(error){
     console.error(error);
@@ -448,8 +455,9 @@ function onFilter(event){
     state.libraryQuery=value;state.limit=30;
     if(id==='cap-search')filterCapabilities();else filterReviews();
   }else if(id==='cap-route'){state.category=value;state.limit=30;filterCapabilities();}
-  else if(id==='review-trial'||id==='review-age'){
-    state[id==='review-age'?'age':'trial']=value;state.limit=30;filterReviews();
+  else if(['review-trial','review-age','review-reason'].includes(id)){
+    const key={'review-age':'age','review-trial':'trial','review-reason':'category'}[id];
+    state[key]=value;state.limit=30;filterReviews();
   }
   else if(id==='activity-search'){state.activityQuery=value;filterActivity();}
   else if(id==='doc-search'){state.documentQuery=value;filterDocuments();}
@@ -491,7 +499,7 @@ function handleButton(button) {
   }
   switch(d.action){
     case 'refresh':load();break;
-    case 'reload-status':loadRuntime();break;
+    case 'reload-status':loadRuntime(true);break;
     case 'reload-docs':loadDocs();break;
     case 'retry-document':routeFromHash();break;
     case 'find':openFinder();break;

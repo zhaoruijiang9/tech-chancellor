@@ -103,6 +103,9 @@ class DashboardServerTests(unittest.TestCase):
                     with urlopen(url + "/api/runtime") as response:
                         self.assertEqual(json.load(response), {"health": {}})
                     runtime.assert_called_once_with()
+                    with urlopen(url + "/api/runtime?refresh=1") as response:
+                        self.assertEqual(json.load(response), {"health": {}})
+                    runtime.assert_called_with(refresh=True)
                 with urlopen(url) as response:
                     html = response.read().decode("utf8")
                 for script in ("app.js", "views.js", "evidence.js"):

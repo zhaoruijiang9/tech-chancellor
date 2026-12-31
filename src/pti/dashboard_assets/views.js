@@ -1,14 +1,14 @@
 "use strict";
 
 const SECTIONS = {
-  mine: ['能用的工具', '可直接描述任务，也可以点开复制用法。'],
+  mine: ['已验证工具', '这些工具在指定任务里试过。点开能看到用途，也能复制示例。'],
   methods: ['借鉴的做法', '这些做法已经用在实际任务中，不用安装原项目。'],
   pending: ['待处理', '只需要决定标着“等你选择”的项目。权限受限的项目会保持停用。'],
   suggestions: ['值得试试', '还没加入工具箱，先看能帮什么忙、为什么还没用上。'],
   archive: ['暂时搁置', '包括只留作参考、暂时用不上，以及试过但没带来改善的项目。'],
   infrastructure: ['后台功能', '这些功能负责保护试用环境，不计入你能直接用的工具。']
 };
-const OUTCOMES = {tools:'已能用', methods:'借鉴做法', pending:'待处理', ideas:'值得试试', held:'暂时搁置', missing:'记录待补'};
+const OUTCOMES = {tools:'已验证', methods:'借鉴做法', pending:'待处理', ideas:'值得试试', held:'暂时搁置', missing:'记录待补'};
 const PERIODS = {recent:'近三天', all:'全部时间'};
 const ACTIONS = {APPROVE_FOR_REVIEW:'继续评估', WATCH:'先留着', NOT_USEFUL:'暂时不用', TOO_RISKY:'风险太大'};
 const WORK_TYPES = {
@@ -42,8 +42,18 @@ function labelClass(item) {
   if (item.method_id || item.capability_id || ['methods','tools'].includes(item.brief.outcome)) return 'ok';
   return {pending:'warn',ideas:'info'}[item.brief.outcome] || 'neutral';
 }
-function badge(item) {
-  return `<span class="status-chip ${labelClass(item)}">${esc(cardLabel(item))}</span>`;
+function badge(item, showRuntime=true) {
+  const normal=`<span class="status-chip ${labelClass(item)}">${esc(cardLabel(item))}</span>`;
+  if (!showRuntime || !item.requires_isolation) return normal;
+  return `<span class="runtime-badge">${normal}<span class="status-chip warn">暂时不能运行</span></span>`;
+}
+function runtimeNotice(count, single=false) {
+  if (!count) return '';
+  return `<div class="runtime-note" role="status">
+    <a href="#system">${icon('shield')}<span>${single?'这项工具':count+' 项工具'}需要隔离环境，目前无法运行。<b>查看原因</b></span></a>
+    <span class="runtime-pending">正在检查运行条件…</span>
+    <span class="runtime-unknown">暂时无法确认隔离环境是否已启动。</span>
+  </div>`;
 }
 function reviewRows(period) {
   const model=state.summary.reviews;
@@ -53,7 +63,7 @@ function reviewRows(period) {
       const card=sourceFor(p.name), record=card?.trial_record;
       const trial=!record?'unknown':record==='none'||record==='incomplete'?record:'finished';
       const age=!p.first?'unknown':p.first<model.from?'repeat':'new';
-      return {card,day:p.date,trial,age,outcome:card?.brief.outcome||'missing'};
+      return {card,day:p.date,trial,age,outcome:card?.brief.outcome||'missing',reason:card?.brief.reason||'missing'};
     });
 }
 const TRIALS={finished:'完成过试用',incomplete:'试用中断',none:'无试用记录',unknown:'记录待补'};
@@ -62,6 +72,27 @@ function trialSummary(rows) {
   const count=key=>rows.filter(x=>x.trial===key).length;
   const summary={finished:'完成过试用',incomplete:'试用中断',none:'没查到试用记录',unknown:'还需要补充记录'};
   return Object.keys(summary).filter(k=>count(k)).map(k=>count(k)+' 个'+summary[k]).join('，')+'。';
+}
+function trialDetail(row) {
+  if (row.trial!=='finished') return TRIALS[row.trial];
+  const result=row.card.trial_record;
+  if (result==='little') return '试过，改善不明显';
+  if (result==='unclear') return '试过，效果还不确定';
+  if (row.outcome==='tools') return '试过，已加入工具箱';
+  return result==='useful'?'试过，有帮助':'通过了试用';
+}
+function completedSummary(rows) {
+  const finished=rows.filter(x=>x.trial==='finished');
+  if (!finished.length) return '';
+  const counts=new Map();
+  for (const row of finished) {
+    const result=trialDetail(row).replace(/^试过，/,'');
+    counts.set(result,(counts.get(result)||0)+1);
+  }
+  const parts=Array.from(counts).sort((a,b)=>b[1]-a[1]);
+  const past=finished.every(x=>x.age==='repeat')&&state.reviewPeriod==='recent';
+  if (finished.length===1) return (past?'试过的是以前看过的项目，':'试过的项目')+parts[0][0]+'。';
+  return (past?'完成过试用的都是复查项目。':'')+'完成试用的 '+finished.length+' 个里，'+parts.map(([label,n])=>n+' 个'+label).join('，')+'。';
 }
 function recentSummary(rows) {
   const fresh=rows.filter(x=>x.age==='new');
@@ -97,7 +128,7 @@ function reviewPanel(period) {
   return `<div class="section-head"><h2>${heading}</h2>
     <div class="switch" role="group" aria-label="选择评审时间">${Object.entries(PERIODS).map(([key,title])=>
       `<button data-period="${key}" aria-pressed="${period===key}">${title}</button>`).join('')}</div></div>
-    ${!rows.length ? quietState('这段时间还没有评审记录',range.projects.length?'可以切换时间查看以前的结果。':'项目评完后，这里会列出有多少能用，有多少还没试。') : `
+    ${!rows.length ? quietState('这段时间还没有评审记录',range.projects.length?'可以切换时间查看以前的结果。':'项目评完后，这里会列出有多少通过验证，有多少还没试。') : `
     <a class="review-total" href="#reviews/${period}/all">看过 <b>${rows.length}</b> 个项目 ${icon('arrow')}</a>
     <div class="outcome-bar" aria-hidden="true">${labels.filter(k=>count(k)).map(k=>`<i class="${k}" style="flex-grow:${count(k)}"></i>`).join('')}</div>
     <div class="outcomes">${labels.map(item).join('')}</div>
@@ -129,7 +160,7 @@ function renderHome() {
   const permission=pending.filter(x=>x.decision_kind==='PERMISSION_REVIEW').length;
   const extra=pending.length-choices.length-permission;
   const tools=libraryItems('mine');
-  const metrics=[['mine','能用的工具',tools.length],['methods','借鉴的做法',libraryItems('methods').length],
+  const metrics=[['mine','已验证工具',tools.length],['methods','借鉴的做法',libraryItems('methods').length],
     ['suggestions','值得试试',libraryItems('suggestions').length]];
   const waiting=choices.slice(0,3).map(item=>`<a class="todo-item" href="${entityRoute(item)}">
     <span><strong>${esc(entityName(item))}</strong><small>${esc((item.brief.advice || item.brief.why).split('。')[0]+'。')}</small></span>${icon('arrow')}</a>`).join('');
@@ -157,13 +188,13 @@ function renderHome() {
     </div>
     <div class="home-column">
       <section class="surface panel library-preview">
-        ${sectionTitle('现在就能用','#capabilities/mine','全部工具')}
+        ${sectionTitle('工具用法','#capabilities/mine','全部工具')}
+        ${runtimeNotice(tools.filter(x=>x.requires_isolation).length)}
         <div class="shortcut-grid">${frequent.map(item=>`<a href="${entityRoute(item)}">${entityIcon(item)}
           <span><strong>${esc(entityName(item))}</strong><small>${esc(cardLabel(item))}</small></span>
-        </a>`).join('') || quietState('暂时没有能用的工具','通过验证后会显示在这里。')}</div>
+        </a>`).join('') || quietState('还没有通过验证的工具','通过验证后会显示在这里。')}</div>
       </section>
-      ${changesPanel(s.stale_reviews)}
-      ${!s.stale_reviews.length && scans.length ? scanChart(scans) : ''}
+      ${changesPanel(s) || (scans.length ? scanChart(scans) : '')}
     </div>
   </div>`;
 }
@@ -189,7 +220,7 @@ function projectRow(item, record=null) {
     <a class="card-open" href="${entityRoute(item)}" aria-label="${esc(action+' · '+b.title+(repeat?' · '+item.repository:''))}"></a>
     <div class="review-source"><h3>${esc(b.title)}</h3>
       ${repeat?`<small>${esc(displayName(item.repository))}</small>`:''}
-      ${record?`<small>${esc(record.day||'日期待补')} · ${TRIALS[record.trial]}</small>`:''}</div>
+      ${record?`<small>${esc(record.day||'日期待补')} · ${esc(trialDetail(record))}</small>`:''}</div>
     ${compact?'':`<div class="review-copy"><p>${esc(aim)}</p>${b.advice?`<strong>${esc(b.advice)}</strong>`:record&&b.detail?`<strong>${esc(b.label)}</strong>`:''}</div>`}
     <span class="review-open">${action} ${icon('arrow')}</span></article>`;
 }
@@ -232,6 +263,7 @@ function renderCapabilities(){
       <span id="filter-count" role="status"></span>
     </div>
     <div id="library-section-copy">${SECTIONS[section][1]}</div>
+    ${section==='mine'?runtimeNotice(items.filter(x=>x.requires_isolation).length):''}
     <div id="cap-list"></div>`;
   if (!groups.some(([key])=>key===state.category)) state.category='';
   filterCapabilities();
@@ -271,6 +303,30 @@ function filterCapabilities() {
 function moreButton(total) {
   return total>state.limit?`<button class="more-button" data-action="show-more">再看 ${Math.min(30,total-state.limit)} 项　·　还有 ${total-state.limit} 项</button>`:'';
 }
+const REASON_NAMES={
+  reference:'只留作参考', overlap:'相比现有办法没明显优势', later:'等有新变化再看',
+  evidence:'还看不出实际效果', task:'暂时用不上', method:'先借鉴做法',
+  manual:'需要单独准备试用', ready:'已用样例验证', permissions:'还缺权限'
+};
+function reviewReasons(rows) {
+  const groups=new Map();
+  for(const row of rows) {
+    const key=row.reason;
+    const entry=groups.get(key)||{key,label:REASON_NAMES[key]||row.card?.brief.label||'记录待补',count:0};
+    entry.count++;
+    groups.set(key,entry);
+  }
+  return Array.from(groups.values()).sort((a,b)=>b.count-a.count);
+}
+function firstReviewBreakdown(rows) {
+  const fresh=rows.filter(x=>x.age==='new');
+  if (!fresh.length) return '';
+  const groups=reviewReasons(fresh);
+  return `<div class="reason-breakdown"><h3>新看的 ${fresh.length} 个项目去了哪里？</h3>
+    ${groups.map(({key,label,count})=>`<a href="#reviews/recent/all/${esc(key)}/new">
+      <span>${esc(label)}</span><meter min="0" max="${fresh.length}" value="${count}" aria-hidden="true"></meter>
+      <b>${count} 个</b>${icon('arrow')}</a>`).join('')}</div>`;
+}
 function renderReviews() {
   const {reviewPeriod:period,outcome}=state;
   const all=reviewRows(period);
@@ -286,22 +342,29 @@ function renderReviews() {
     if(options.length<2)return '';
     return selectField(id,[['',label],...options.map(([k,text,n])=>[k,text+' · '+n])],current,label);
   };
+  const reasons=reviewReasons(group);
+  if(!reasons.some(x=>x.key===state.category))state.category='';
+  if(!group.some(x=>x.age===state.age))state.age='';
+  if(!group.some(x=>x.trial===state.trial))state.trial='';
   const summary=all.length?trialSummary(all):'';
   app.innerHTML=`${breadcrumb('评审结果','#home','首页')}
     <div class="library-heading"><h1>评审结果</h1>
     <div class="switch">${Object.entries(PERIODS).map(([k,title])=>`<a href="#reviews/${k}/${outcome}" ${k===period?'aria-current="page"':''}>${title}</a>`).join('')}</div></div>
     <p class="description">${esc(scope)}，每个项目只算一次，显示现在的结果。${period==='recent'&&all.length?esc(recentSummary(all)):''}</p>
-    ${summary?`<p class="trial-summary">软件试用记录（含以前）　${esc(summary)}</p>`:''}
+    ${summary?`<div class="trial-summary"><p>软件试用记录　${esc(summary)}</p>
+      ${all.some(x=>x.trial==='finished')?`<p>${esc(completedSummary(all))}</p>`:''}</div>`:''}
     <nav class="library-tabs outcome-tabs" aria-label="按结果查看">${tabs}</nav>
-    <div class="library-toolbar">${searchField('review-search','搜索评过的项目',state.libraryQuery)}
+    <div class="library-toolbar"${group.length?'':' hidden'}>${searchField('review-search','搜索评过的项目',state.libraryQuery)}
       ${period==='recent'?filterField('review-age','age',AGES,state.age,'首次和复查'):''}
       ${filterField('review-trial','trial',TRIALS,state.trial,'全部试用情况')}
+      ${reasons.length>1?selectField('review-reason',[['','全部原因'],...reasons.map(x=>[x.key,x.label+' · '+x.count])],state.category,'按原因筛选'):''}
       <span id="filter-count" role="status"></span></div><div id="review-list" class="project-list"></div>`;
   filterReviews();
 }
 function filterReviews() {
   const list=reviewRows(state.reviewPeriod).filter(x=>state.outcome==='all'||x.outcome===state.outcome);
   const matching=list.filter(x=>(!state.age||x.age===state.age)&&(!state.trial||x.trial===state.trial)
+      &&(!state.category||x.reason===state.category)
       &&(!state.libraryQuery||(x.card&&matchesText(searchText(x.card),state.libraryQuery))))
     .sort((a,b)=>b.day.localeCompare(a.day));
   app.querySelector('#filter-count').textContent=matching.length+' 项';
@@ -309,11 +372,12 @@ function filterReviews() {
   if (!matching.length) {
     if (list.length) target.innerHTML=noMatch('项目');
     else if (state.outcome==='tools'&&state.reviewPeriod==='recent'&&reviewRows('recent').length) {
-      target.innerHTML=`<section class="surface panel"><h2>这批项目还没有成为可用工具</h2>
-        <p class="description">看完项目介绍只能判断值不值得试。试用中断、没有记录，都不能算试用没通过。</p>
+      target.innerHTML=`<section class="surface panel"><h2>为什么没有新增工具？</h2>
+        <p class="description">看完介绍只能判断值不值得试。试用中断或没有记录，都不能算试用失败。</p>
+        ${firstReviewBreakdown(reviewRows('recent'))}
         ${reviewRows('recent').some(x=>x.outcome==='ideas')?`<a class="foot-link" href="#reviews/recent/ideas">看看有哪些做法或工具值得试 ${icon('arrow')}</a>`:''}
         <a class="foot-link" href="#reviews/recent/all">查看这批项目的去向 ${icon('arrow')}</a>
-        <a class="foot-link" href="#reviews/all/tools">看看以前有哪些项目已经能用 ${icon('arrow')}</a></section>`;
+        <a class="foot-link" href="#reviews/all/tools">看看以前哪些项目通过了验证 ${icon('arrow')}</a></section>`;
     } else target.innerHTML=quietState('这类结果目前为零','可以选择上方的其他结果查看。');
     return;
   }
@@ -369,8 +433,10 @@ function renderEntityDetail(item) {
   state.detailId=item.capability_id || item.method_id;
   app.innerHTML=`${breadcrumb(title,'#capabilities/'+section,SECTIONS[section][0])}
     <section class="surface detail-hero">
-      <div class="detail-title">${entityIcon(item)}<h1>${esc(title)}</h1>${badge(item)}</div>
+      <div class="detail-title">${entityIcon(item)}<h1>${esc(title)}</h1>${badge(item,false)}</div>
       <p class="lead">${esc(b.detail)}</p>
+      ${runtimeNotice(item.requires_isolation, true)}
+      ${versionNotices(sources)}
       ${copyPrompt(b.ask)}
       <div class="detail-foot">${method?'这种做法有实际使用记录，没有因此安装整套软件。':background?'由系统在后台使用，不需要手动启动。':
         item.personal_states.includes('USED')?'这项工具已经用在实际任务中。':'用样例验证过，还没有实际使用记录。'}</div>
@@ -409,18 +475,18 @@ function renderCapabilityDetail(item) {
   const section={pending:'pending',ideas:'suggestions',methods:'methods',tools:'mine'}[b.outcome]||'archive';
   const saved=state.acknowledged.get(item.repository);
   const record=item.human_decision?.label;
-  const updates=state.summary.stale_reviews.filter(x=>x.source_name?.toLowerCase()===item.repository.toLowerCase());
   const events=state.activity.filter(x=>x.repository===item.repository).slice(0,6);
   state.detailId=item.repository;
   app.innerHTML=`${breadcrumb(b.title,'#capabilities/'+section,SECTIONS[section][0])}
     <section class="surface detail-hero">
       <div class="detail-title"><h1>${esc(b.title)}</h1>${badge(item)}</div>
       <p class="lead">${esc(b.detail||b.why)}</p>
+      ${runtimeNotice(sources.some(x=>x.requires_isolation), true)}
+      ${versionNotices([item.repository])}
       ${b.advice?`<div class="advice"><h2>我的建议</h2><p>${esc(b.advice)}</p></div>`:''}
       ${!saved&&b.detail&&!item.human_action_required?`<p class="why">${esc(b.why)}</p>`:''}
       ${saved?savedPanel(item.repository):record&&!item.human_action_required?`<p class="why">已记录你的选择　${esc(ACTIONS[record]||'已处理')}</p>`:decisionPanel(item)}
       ${copyPrompt(b.ask)}
-      ${updates.map(row=>`<p class="why">发现新版本，正在核对会不会影响原来的判断。${esc(changeDescription(row))}</p>`).join('')}
       ${sources.map(source=>`<a class="text-button" href="${entityRoute(source)}">查看用法　${esc(entityName(source))} ${icon('arrow')}</a>`).join('')}
       <div class="detail-foot"><span>项目来源</span>${link?`<a href="${link}" target="_blank" rel="noopener noreferrer">${esc(item.repository)} ↗</a>`:esc(item.repository)}</div>
     </section>
@@ -433,13 +499,65 @@ function changeDescription(row) {
   const after = tag ? row.new_release_tag : (row.new_head_sha || '').slice(0,8);
   return after ? (before || '首次记录') + ' → ' + after : '上游内容变更';
 }
-function changesPanel(rows) {
+const VERSION_LABELS={
+  NO_RELEVANT_CHANGE:'不影响原来的用法', REVIEW_STILL_VALID:'原来的判断仍适用',
+  REVIEW_UPDATED:'已更新判断', REVALIDATION_REQUIRED:'换新版前要再试一次',
+  OWNER_DECISION_MAY_CHANGE:'值得重新考虑'
+};
+function versionLabel(row) {
+  return row.review_outcome ? VERSION_LABELS[row.review_outcome] || '已核对说明' : '还没核对完';
+}
+function needsTrial(row) { return row.review_outcome==='REVALIDATION_REQUIRED'; }
+function versionNotices(sources) {
+  const names=new Set(sources.filter(Boolean).map(name=>name.toLowerCase()));
+  const rows=[...state.summary.stale_reviews,...(state.summary.version_reviews||[])];
+  return rows.filter(row=>names.has(row.source_name.toLowerCase())).map(row=>{
+    const prefix=names.size>1?displayName(row.source_name)+' · ':'';
+    const detail=row.summary || (!row.review_outcome?'发现了更新，还不清楚会不会影响原来的用法。':
+      needsTrial(row)?'此前的验证只对当时试过的版本有效。':'查看版本记录可以了解上次核对的范围。');
+    return `<div class="version-note${needsTrial(row)?' retest':''}">
+      <strong>${esc(prefix+versionLabel(row))}</strong><p>${esc(detail)}</p>
+      <details><summary>查看版本记录</summary>
+        <p>${esc(changeDescription(row))} · ${esc(date(row.reviewed_at||row.created_at))}</p>
+      </details></div>`;
+  }).join('');
+}
+function changesPanel(s) {
+  const pending=s.stale_reviews;
+  const updates=(s.version_reviews||[]).filter(row=>needsTrial(row)&&sourceFor(row.source_name)?.brief.outcome==='tools');
+  const rows=pending.length?pending:updates;
   if (!rows.length) return '';
+  const heading=pending.length?'新版待核对':'工具升级前要再试';
   return `<section class="surface panel changes-panel">
-    ${sectionTitle('新版待核对 · '+rows.length,'#activity/changes','查看全部')}
-    <div class="source-list">${rows.slice(0,4).map(row=>`<div>${icon('branch')}<div>
-      <strong>${sourceLink(row.source_name, sourceFor(row.source_name)?.brief.title || row.source_name)}</strong><small>${esc(changeDescription(row))}</small>
-    </div><time>${esc(shortTime(row.created_at))}</time></div>`).join('')}</div></section>`;
+    ${sectionTitle(heading+' · '+rows.length,'#activity/changes','所有变化')}
+    <div class="source-list">${rows.slice(0,3).map(row=>`<div>${icon('branch')}<div>
+      <strong>${sourceLink(row.source_name,sourceFor(row.source_name)?.brief.title || row.source_name)}</strong>
+      <small>${esc(row.summary || (pending.length?'还不清楚是否影响原来的用法。':'以前的验证只适用于试过的版本。'))}</small>
+    </div></div>`).join('')}</div></section>`;
+}
+function versionFeed(summary, query) {
+  const matches=row=>queryMatch([row.source_name,sourceFor(row.source_name)?.brief?.title,
+    row.summary,versionLabel(row),row.old_release_tag,row.new_release_tag].join(' '),query);
+  const pending=summary.stale_reviews.filter(matches);
+  const done=(summary.version_reviews||[]).filter(matches);
+  const tool=row=>sourceFor(row.source_name)?.brief.outcome==='tools';
+  const groups=[['还没核对完',pending],['工具升级前要再试',done.filter(row=>needsTrial(row)&&tool(row))],
+    ['其他项目采用前要再试',done.filter(row=>needsTrial(row)&&!tool(row))],
+    ['已核对的其他变化',done.filter(row=>!needsTrial(row))]];
+  const group=([label,rows])=>!rows.length?'':`<section class="version-group"><h2>${label} · ${rows.length}</h2>
+    <div class="surface event-feed">${rows.map(row=>{
+      const item=sourceFor(row.source_name);
+      const info=row.summary || (needsTrial(row)?'还没验证新版在原来的任务里是否好用。':versionLabel(row));
+      return `<div class="event-row"><span class="symbol">${icon('branch')}</span><div>
+        <strong>${sourceLink(row.source_name,item?entityName(item):row.source_name)}</strong>
+        <p>${esc(info)}</p><details>
+        <summary>${row.change_summary?'查看版本和原文':'查看版本记录'}</summary>
+        <p>${esc(row.source_name)}　${esc(changeDescription(row))}　${esc(versionLabel(row))}${row.change_summary?'\n'+esc(row.change_summary):''}</p>
+        </details></div><time>${esc(shortTime(row.reviewed_at||row.created_at))}</time></div>`;
+    }).join('')}</div></section>`;
+  const content=groups.map(group).join('');
+  return content?`<p class="description">每个项目只显示最近查到的版本。核对说明不会自动升级工具。</p>${content}`:
+    query?noMatch('版本记录','reset-activity'):quietState('暂无版本变化','有变化时会显示在这里。');
 }
 function recentList(items) {
   return `<div class="source-list">${items.map(item=>{
@@ -491,7 +609,7 @@ function renderActivity(){
   const s=state.summary;
   app.innerHTML=`<div class="library-heading"><h1>最近动态</h1></div>
     <div class="activity-toolbar">
-      ${switchOptions([['all','处理记录'],['discoveries','新发现'],['changes','新版待核对 · '+s.stale_reviews.length],['scans','查找记录']],state.activityFilter,'activity','按内容查看')}
+      ${switchOptions([['all','处理记录'],['discoveries','新发现'],['changes','版本变化'+(s.stale_reviews.length?' · '+s.stale_reviews.length+' 待核对':'')],['scans','查找记录']],state.activityFilter,'activity','按内容查看')}
       ${state.activityFilter!=='scans'?searchField('activity-search','查找相关项目',state.activityQuery):''}
     </div><div id="events"></div>`;
   filterActivity();
@@ -501,14 +619,8 @@ function filterActivity() {
   const matches=name=>queryMatch((name||'')+' '+(sourceFor(name)?.brief?.title || ''),q);
   let content='';
   if (state.activityFilter==='changes') {
-    content=s.stale_reviews.filter(x=>matches(x.source_name)).map(row=>{
-      const item=sourceFor(row.source_name);
-      return `<div class="event-row"><span class="symbol">${icon('branch')}</span><div>
-        <strong>${sourceLink(row.source_name,item?entityName(item):row.source_name)}</strong>
-        <p>${esc(changeDescription(row))}　还没换用新版</p><details>
-        <summary>查看版本说明原文</summary><p>${esc(row.change_summary || '没有附加说明')}</p></details>
-        </div><time>${esc(shortTime(row.created_at))}</time></div>`;
-    }).join('');
+    out.innerHTML=versionFeed(s,q);
+    return;
   } else if (state.activityFilter==='scans') {
     out.innerHTML=scanChart(s.recent_scans)||quietState('暂无查找记录','查找新项目后，会在这里显示结果。');
     return;
@@ -526,7 +638,7 @@ function filterActivity() {
     }).join('');
   }
   out.innerHTML=content?`<section class="surface event-feed">${content}</section>`:q?noMatch('记录','reset-activity'):
-    quietState(state.activityFilter==='changes'?'没有等待核对的新版本':'暂无记录','有变化时会显示在这里。');
+    quietState('暂无记录','有变化时会显示在这里。');
 }
 function runLabel(run) {
   if (!run) return '暂无记录';
@@ -560,12 +672,17 @@ function systemIssues(h){
   const rateDeferred=deferred.some(x=>x.reason==='RATE_LIMIT_DEFERRED')||h.latest_upstream_run?.deferred_reason==='RATE_LIMIT_DEFERRED';
   add(['UPSTREAM_DEFERRED'],deferred.length?'有 '+deferred.length+' 个项目推迟检查':'本次有项目没查完',
     (rateDeferred?'网站暂时限制了查询次数。':'本轮已达到查询次数上限。')+'这些项目还没查完，不能判定是否有更新。',deferred);
-  add(['CODEX_NETWORK_UNREACHABLE'],'联系不上在线助手','网络检查没有通过。本地的工具和资料仍然可以查看。');
+  const direct=h.runtime_probes?.codex?.via==='DIRECT';
+  add(['CODEX_NETWORK_UNREACHABLE'],direct?'后台直连检查没通过':'后台联网检查没通过',
+    (direct?'这次检查没有经过代理。':'')+'你正在用的助手可能仍能正常工作。');
   add(['PIPELINE_STALLED','BACKGROUND_REVIEW_FAILURE','HOST_REVIEW_NEEDS_ATTENTION'],'有项目没能完成评审','需要核对材料，暂时没有可靠结论。');
   add(['SCHEDULER_QUERY_FAILED','SCHEDULER_EVENTS_UNAVAILABLE'],'无法确认计划任务状态','本机暂时读不到完整的运行记录。');
   add(['DATABASE_NOT_INITIALIZED'],'还没建立本地资料库','需要完成项目初始化。');
-  if(h.runtime_probes?.docker?.status==='STOPPED'){
-    list.push(['隔离试用环境没有启动','需要在隔离环境里运行的工具目前没法试。查资料和浏览工具箱不受影响。']);
+  const runner=h.runtime_probes?.docker?.status;
+  if(runner==='STOPPED'||(runner==='NOT_INSTALLED'&&libraryItems('mine').some(x=>x.requires_isolation))){
+    const title=runner==='STOPPED'?'隔离环境没有启动':'还没安装隔离环境';
+    const step=runner==='STOPPED'?'如需运行，先打开 Docker Desktop，等它启动后再点“重新检查”。':'需要先准备隔离环境才能运行这些工具。';
+    list.push([title,step+'查资料和浏览工具箱不受影响。']);
   }
   const other=issues.filter(x=>!known.has(x));
   if(other.length)list.push(['还有 '+other.length+' 条运行提醒','展开下方的技术记录查看原因。']);
@@ -607,7 +724,7 @@ function renderSystem(){
     </section><section class="surface panel"><h2>最近一次运行</h2>
       ${statusRows.map(([symbol,title,row,info])=>`<div class="event-row">${icon(symbol)}<div><strong>${title}</strong>
         <p>${esc(info)}</p><small>${esc(date(row?.started_at))}</small></div><span class="status-chip ${runLabel(row)==='已完成'?'ok':'warn'}">${runLabel(row)}</span></div>`).join('')}
-      <a href="#activity/changes" class="foot-link">查看待核对的新版 · ${state.summary.stale_reviews.length} ${icon('arrow')}</a></section></div>
+      <a href="#activity/changes" class="foot-link">查看版本变化和核对结果 ${icon('arrow')}</a></section></div>
     ${scanChart(state.summary.recent_scans)}
     <details class="surface disclosure"><summary>查看后台组件、运行环境与技术记录</summary><div id="technical-system"></div></details>`;
   app.querySelector('.disclosure').addEventListener('toggle',function(){

@@ -220,7 +220,7 @@ def _decision_counts(root, cards):
     }
 
 
-def health_report(root: str | Path, *, cards=None) -> dict:
+def health_report(root: str | Path, *, cards=None, refresh_probes=False) -> dict:
     root = Path(root).resolve()
     state = root / "state"
     db_path = state / "intelligence.db"
@@ -448,7 +448,8 @@ def health_report(root: str | Path, *, cards=None) -> dict:
                     status = "DEGRADED"
         except (KeyError, TypeError, ValueError):
             pass
-    probes = {"codex": probe_codex(), "docker": probe_docker()}
+    options = {"ttl": 0} if refresh_probes else {}
+    probes = {"codex": probe_codex(**options), "docker": probe_docker(**options)}
     if probes["codex"].get("network") == "UNREACHABLE":
         issues.append("CODEX_NETWORK_UNREACHABLE")
     from .secure_execution import secure_execution_status

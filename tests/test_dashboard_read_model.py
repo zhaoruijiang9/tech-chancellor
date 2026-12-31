@@ -35,6 +35,76 @@ class DashboardReadModelTests(unittest.TestCase):
         self.assertEqual(snapshot["method_entities"], [])
         self.assertEqual(snapshot["stale_reviews"], [])
 
+    def test_version_advice_requires_exact_latest_target_and_plain_summary(self):
+        from pti.upstream_intelligence import Fingerprint
+        store = CapabilityStore(self.root / "state/intelligence.db")
+        store.upsert_source("github:7", "GITHUB_REPOSITORY", "owner/tool", "https://github.com/owner/tool", 7)
+        model = DashboardReadModel(self.root)
+        stamp = "2026-10-01T12:00:00Z"
+
+        def revision(letter, tag=None):
+            return Fingerprint(letter * 40, tag, None, None, None, None)
+
+        store.record_source_baseline("github:7", revision("a"), stamp)
+        digest = "1" * 64
+        intro = "新版改变了读取方式，换版本前要再试一次。"
+        for target, text, expected in [
+            (revision("b"), f"HOST_REVIEW {digest} {intro}technical notes", intro),
+            (revision("b", "v2"), "旧记录没有独立的中文摘要。", ""),
+            (revision("c", "v2"), f"HOST_REVIEW {digest} Changed HTTP 响应。", ""),
+            (revision("d", "v2"), f"HOST_REVIEW {digest} <script>代码</script>。", ""),
+        ]:
+            store.record_source_check("github:7", target, stamp, True, True, "REVIEW_UPDATED",
+                                      "HEAD_SHA", "third party release text")
+            pending = model.workspace()["summary"]
+            self.assertEqual(pending["version_reviews"], [])
+            self.assertEqual(len(pending["stale_reviews"]), 1)
+            record = store.list_delta_reviews("PENDING")[0]
+            store.complete_delta_review(record["id"], "REVALIDATION_REQUIRED", text, stamp)
+            current = model.workspace()["summary"]
+            self.assertFalse(current["stale_reviews"])
+            self.assertEqual(len(current["version_reviews"]), 1)
+            item = current["version_reviews"][0]
+            self.assertEqual(item["review_outcome"], "REVALIDATION_REQUIRED")
+            self.assertEqual(item["summary"], expected)
+            self.assertNotIn(digest, json.dumps(item))
+            self.assertNotIn("third party", json.dumps(item))
+        # A newer head alone invalidates version-specific advice even if no
+        # new review was requested and the release tag did not change.
+        store.record_source_check("github:7", revision("e", "v2"), stamp, True, False, None, "HEAD_SHA")
+        self.assertFalse(model.workspace()["summary"]["version_reviews"])
+
+    def test_manual_status_refresh_bypasses_only_the_probe_cache(self):
+        model = DashboardReadModel(self.root)
+        with patch("pti.health.probe_codex", return_value={}) as codex, \
+                patch("pti.health.probe_docker", return_value={}) as docker, \
+                patch("pti.health._task", return_value={"name": "test", "status": "NOT_INSTALLED"}):
+            model.runtime()
+            for probe in (codex, docker):
+                probe.assert_called_once_with()
+            model.runtime(refresh=True)
+            for probe in (codex, docker):
+                probe.assert_called_with(ttl=0)
+
+    def test_large_archive_preserves_projects_beyond_the_public_listing_limit(self):
+        from pti.opportunity_intelligence import record_opportunity, list_opportunities
+        from test_opportunity_intelligence import opportunity
+        # Reuse one real profile while creating distinct, valid test receipts.
+        with patch("pti.opportunity_intelligence.personal_snapshot", return_value={}):
+            for i in range(501):
+                data = opportunity()
+                name = f"example/tool-{i}"
+                data.update(recommendation="NO_ACTION", output_kind="NO_ACTION")
+                data["source"].update(name=name, url=f"https://github.com/{name}")
+                record_opportunity(self.root, data)
+            short = list_opportunities(self.root, 650, include_no_action=True)
+            self.assertEqual(len(short["items"]), 500)
+            self.assertFalse(short["errors"])
+            full = DashboardReadModel(self.root).workspace()
+            self.assertEqual(len(full["items"]), 501)
+            self.assertEqual(full["summary"]["counts"]["reviewed_projects"], 0)
+            self.assertNotIn("personal_snapshot", json.dumps(full))
+
     def test_upstream_monitor_failure_is_a_visible_dashboard_reminder(self):
         with patch("pti.dashboard_read_model.health_report", return_value={
             "status": "DEGRADED", "issues": ["UPSTREAM_CHECK_NETWORK_FAILED"],
@@ -131,7 +201,7 @@ class DashboardReadModelTests(unittest.TestCase):
         old = dict(active, history_only=True, next_action="RECOMPARE", workflow="previous")
         model = DashboardReadModel(self.root)
         for items in ([active, old], [old, active]):
-            with patch("pti.opportunity_intelligence.list_opportunities", return_value={"items": items}):
+            with patch("pti.opportunity_intelligence.opportunity_inventory", return_value={"items": items}):
                 cards = model.capabilities()
                 self.assertEqual(len(cards), 1)
                 self.assertEqual(cards[0]["repository"], "owner/repo")
@@ -140,7 +210,7 @@ class DashboardReadModelTests(unittest.TestCase):
                 self.assertFalse(cards[0]["runnable"])
         for invalid in ({"url": "https://github.com/elsewhere/repo"}, {"name": "unknown/repo"}):
             bad = dict(active, source={**active["source"], **invalid})
-            with patch("pti.opportunity_intelligence.list_opportunities", return_value={"items": [bad]}):
+            with patch("pti.opportunity_intelligence.opportunity_inventory", return_value={"items": [bad]}):
                 self.assertEqual(model.capabilities(), [])
 
     def test_fast_workspace_avoids_probes_and_historical_profiles(self):

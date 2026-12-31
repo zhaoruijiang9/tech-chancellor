@@ -148,6 +148,16 @@ kbd {margin-left:auto;font-family:inherit;font-size:12px;white-space:nowrap;bord
 .outcome span::before {content:"";display:inline-block;width:8px;height:8px;border-radius:3px;margin-right:6px;background:var(--tone)}
 .outcome.zero b {color:var(--muted)}
 a.outcome:hover {color:var(--accent);background:var(--paper-2)}
+.reason-breakdown {max-width:780px;margin:20px 0}
+.reason-breakdown h3 {margin-bottom:8px}
+.reason-breakdown a {display:grid;grid-template-columns:minmax(10em,1fr) minmax(60px,2fr) 5em auto;gap:14px;align-items:center;min-height:44px;border-radius:9px;padding:5px 10px}
+.reason-breakdown a:hover {background:var(--paper-2)}
+.reason-breakdown b {text-align:right}
+.reason-breakdown svg {color:var(--accent)}
+.reason-breakdown meter {width:100%;height:14px;accent-color:var(--accent)}
+.reason-breakdown meter::-webkit-meter-bar {background:var(--paper-2);border:0}
+.reason-breakdown meter::-webkit-meter-optimum-value {background:var(--sage);border-radius:4px}
+.library-toolbar[hidden] {display:none}
 .trial-summary {font-size:15px;margin:10px 0 17px;padding:12px 17px;border-radius:11px;color:var(--ink);background:var(--accent-soft)}
 .plain-note,.description {color:var(--muted);font-size:14px;margin-top:10px}
 
@@ -175,6 +185,16 @@ a.outcome:hover {color:var(--accent);background:var(--paper-2)}
 .capability-card:hover,.capability-card:focus-within {border-color:var(--accent);box-shadow:var(--raise)}
 .card-open {position:absolute;inset:0;z-index:1;border-radius:inherit}
 .status-chip,.tag {display:inline-flex;align-items:center;width:max-content;max-width:100%;border-radius:8px;padding:4px 10px;font-size:13px;font-weight:550;line-height:1.5;color:var(--muted);background:var(--paper-2)}
+.runtime-badge {display:contents}
+.runtime-badge>.warn,.runtime-note,.runtime-note>* {display:none}
+body[data-isolation=offline] .runtime-badge>.ok {display:none}
+body[data-isolation=offline] .runtime-badge>.warn {display:inline-flex}
+.runtime-note {font-size:14px;margin:12px 0;padding:10px 14px;border-radius:10px;color:var(--muted);background:var(--paper-2)}
+body[data-isolation=offline] .runtime-note {display:block;color:var(--warning);background:var(--warning-soft)}
+body[data-isolation=offline] .runtime-note a {display:flex;align-items:center;gap:9px}
+.runtime-note a b {white-space:nowrap;text-decoration:underline;text-underline-offset:3px}
+body[data-isolation=loading] .runtime-note,body[data-isolation=loading] .runtime-pending,
+body[data-isolation=unknown] .runtime-note,body[data-isolation=unknown] .runtime-unknown {display:block}
 .status-chip.ok {color:var(--accent-strong);background:var(--accent-soft)}
 .status-chip.warn {color:var(--warning);background:var(--warning-soft)}
 .status-chip.bad {color:var(--danger);background:var(--danger-soft)}
@@ -224,6 +244,13 @@ a.outcome:hover {color:var(--accent);background:var(--paper-2)}
 .advice,.decision-panel.saved {background:var(--accent-soft)}
 .prompt-box h2,.advice h2,.decision-panel h2 {font-size:17px;color:var(--ink)}
 .advice p,.prompt-box p,.decision-panel p {margin-top:6px;font-size:16px}
+.version-note {padding-left:14px;margin-top:20px;border-left:3px solid var(--line-strong)}
+.version-note.retest {border-color:var(--warning)}
+.version-note.retest strong {color:var(--warning)}
+.version-note p {margin:4px 0;overflow-wrap:anywhere}
+.version-note details {font-size:14px;color:var(--muted)}
+.version-group {margin-top:24px}
+.version-group .event-feed {margin-top:10px}
 .why {color:var(--muted);font-size:15px;margin-top:15px}
 .prompt-box .primary-button {margin-top:16px}
 .decision-actions {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:16px}
@@ -411,6 +438,8 @@ body:has(#finder[open]) {overflow:hidden}
   .outcome {flex:0 0 calc(33.33% - 6px)}
   .outcome b {font-size:21px}
   .page-count,.finder-foot,kbd {display:none}
+  .reason-breakdown a {grid-template-columns:minmax(0,1fr) 4em auto;gap:9px;padding:5px 0;font-size:14px}
+  .reason-breakdown meter {display:none}
   .library-toolbar,.activity-toolbar {gap:10px;margin-top:13px}
   .search-field {width:100%}
   .library-heading {margin-bottom:12px;gap:8px}

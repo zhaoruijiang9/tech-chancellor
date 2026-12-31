@@ -392,7 +392,7 @@ class DashboardReadModel:
                 card.update(history_reason=reason,reconsiderable=reason['reconsiderable'])
         # Opportunity reviews use the same source identity but do not create a
         # legacy chancellor_decision row. Keep advisory-only records explicit.
-        from .opportunity_intelligence import list_opportunities
+        from .opportunity_intelligence import opportunity_inventory
         by_name = {card['repository'].lower(): card for card in cards}
         connection = self._connection()
         if connection:
@@ -411,7 +411,7 @@ class DashboardReadModel:
                             AND s.source_type IN ('GITHUB', 'GITHUB_REPOSITORY')
                     """)}
                 if observations is None:
-                    observations = list_opportunities(self.root, 500, include_no_action=True)["items"]
+                    observations = opportunity_inventory(self.root, include_no_action=True)["items"]
                 for op in observations:
                     source = op["source"]
                     name = _registered_github_name(source, registered)
@@ -732,9 +732,9 @@ class DashboardReadModel:
             return "产品文档"
         return "开发历史"
 
-    def runtime(self) -> dict[str, Any]:
+    def runtime(self, *, refresh: bool = False) -> dict[str, Any]:
         """Slow probes are independent of the local library and navigation."""
-        return {"health": health_report(self.root),
+        return {"health": health_report(self.root, refresh_probes=refresh),
                 "secure_execution": secure_execution_status(self.root),
                 "execution_profiles": profile_status(self.root)}
 
@@ -747,10 +747,11 @@ class DashboardReadModel:
 
     def _snapshot(self, *, fast: bool) -> dict[str, Any]:
         from .gap_engine import gap_projection
-        from .opportunity_intelligence import list_opportunities
+        from .opportunity_intelligence import list_opportunities, opportunity_inventory
+        from .dashboard_brief import needs_isolation
         gaps = gap_projection(self.root, self.db_path)
         if fast:
-            result = list_opportunities(self.root, 500, include_no_action=True)
+            result = opportunity_inventory(self.root, include_no_action=True)
             observations = [{k: v for k, v in op.items() if k != "personal_snapshot"}
                             for op in result["items"]]
             cards = self.capabilities(observations=observations, profile=gaps["profile"])
@@ -763,7 +764,10 @@ class DashboardReadModel:
         owned_capabilities = entities["capability_entities"]
         for item in owned_capabilities:
             personal=next((c for c in gaps['profile']['capabilities'] if c['capability_id']==item['capability_id']),{})
-            item['operational_scopes']=[i['verified_scope'] for i in personal.get('implementations',[]) if i.get('verified_scope')]
+            implementations = personal.get("implementations", [])
+            item["operational_scopes"] = [i["verified_scope"] for i in implementations if i.get("verified_scope")]
+            if fast:
+                item["requires_isolation"] = needs_isolation(implementations)
         infrastructure = [x for x in owned_capabilities if x['kind']=='INFRASTRUCTURE']
         user_capabilities = [x for x in owned_capabilities if x['kind']=='USER_CAPABILITY']
         entities['capability_entities'] = user_capabilities
@@ -776,11 +780,16 @@ class DashboardReadModel:
         reviewed_count = 0
         dates = {}
         scans = []
+        versions = []
         connection = self._connection()
         if connection is not None:
             try:
                 if fast:
-                    from .dashboard_brief import review_dates
+                    from .dashboard_brief import review_dates, version_reviews
+                    if self._table_exists(connection, "delta_review_queue"):
+                        versions = version_reviews(connection)
+                        for version in versions:
+                            version["reviewed_at"] = _parse_time(version["reviewed_at"])
                     dates = review_dates(connection)
                     reviewed_count = len(dates)
                 else:
@@ -829,6 +838,7 @@ class DashboardReadModel:
             for row in summary["stale_reviews"]:
                 row["created_at"] = _parse_time(row.get("created_at"))
             summary["recent_scans"] = scans
+            summary["version_reviews"] = versions
             return {"summary": summary, "items": cards, "activity": self.activity()}
         health = health_report(self.root, cards=cards)
         return {

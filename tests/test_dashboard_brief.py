@@ -5,7 +5,7 @@ import unittest
 from datetime import date
 from pathlib import Path
 
-from pti.dashboard_brief import brief_key, explain, review_dates, trial_record
+from pti.dashboard_brief import brief_key, explain, needs_isolation, review_dates, trial_record
 
 
 class BriefTests(unittest.TestCase):
@@ -16,6 +16,14 @@ class BriefTests(unittest.TestCase):
         (self.root / "state").mkdir()
         self.notes = self.root / "state" / "dashboard-text.zh.json"
         self.summary = {"capability_entities": [], "infrastructure_entities": [], "method_entities": []}
+
+    def test_isolation_warning_needs_explicit_contracts_for_all_routes(self):
+        for adapter in ("BOUNDED_SCOPED", "BOUNDED_TEXT_TRANSFORM", "BOUNDED_CODE_EXTRACTION"):
+            route = {"task_scope": [{"adapter_type": adapter}]}
+            self.assertTrue(needs_isolation([route]))
+            for other in ({}, {"task_scope": []}, {"task_scope": [{"adapter_type": "READ_ONLY_MARKDOWN_INDEX"}]}):
+                self.assertFalse(needs_isolation([route, other]))
+        self.assertFalse(needs_isolation([]))
 
     def test_review_dates_exclude_unfinished_and_orphan_history(self):
         db = sqlite3.connect(":memory:")

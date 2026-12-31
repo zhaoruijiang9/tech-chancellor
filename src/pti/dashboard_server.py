@@ -228,7 +228,8 @@ class DashboardServer:
                         self._api(model.workspace())
                         return
                     if path == "/api/runtime":
-                        self._api(model.runtime())
+                        refresh = parse_qs(parsed.query).get("refresh") == ["1"]
+                        self._api(model.runtime(refresh=True) if refresh else model.runtime())
                         return
                     if path == "/api/summary":
                         self._api(model.snapshot())

@@ -72,6 +72,43 @@ def _sentence(value, limit):
     return text
 
 
+def version_reviews(connection):
+    """Only show a conclusion for the exact revision we last checked."""
+    rows = connection.execute("""
+        SELECT q.id, s.canonical_name source_name, q.reviewed_at, q.review_outcome,
+               q.old_release_tag, q.new_release_tag, q.old_head_sha, q.new_head_sha,
+               substr(q.review_evidence, 1, 180) evidence
+        FROM delta_review_queue q
+        JOIN capability_sources s USING(source_id)
+        JOIN source_freshness f USING(source_id)
+        WHERE q.id IN (SELECT MAX(id) FROM delta_review_queue
+                       WHERE status='REVIEWED' GROUP BY source_id)
+          AND f.review_freshness='CURRENT'
+          AND f.current_head_sha=q.new_head_sha AND f.current_release_tag IS q.new_release_tag
+          AND f.reviewed_head_sha=q.new_head_sha AND f.reviewed_release_tag IS q.new_release_tag
+        ORDER BY q.reviewed_at DESC, q.id DESC
+    """)
+    reviews = []
+    for record in rows:
+        item = dict(record)
+        # Never promote raw release notes, unstructured legacy text or a digest
+        # into advice. A host review may open with one short Chinese sentence.
+        match = re.match(r"^HOST_REVIEW [0-9a-f]{64} ([^。；\n]+)。", item.pop("evidence") or "")
+        sentence = _sentence(match[1], 64) if match else ""
+        item["summary"] = sentence + "。" if sentence else ""
+        reviews.append(item)
+    return reviews
+
+
+def needs_isolation(implementations):
+    """Warn only when every known route requires the isolated runner."""
+    isolated = {"BOUNDED_SCOPED", "BOUNDED_TEXT_TRANSFORM", "BOUNDED_CODE_EXTRACTION"}
+    return bool(implementations) and all(
+        impl.get("task_scope") and all(scope.get("adapter_type") in isolated for scope in impl["task_scope"])
+        for impl in implementations
+    )
+
+
 def _public_description(card):
     op = card.get("opportunity") or {}
     text = str(op.get("what_is_new") or card.get("human_summary") or card.get("capability_name") or "")
