@@ -341,7 +341,49 @@ def suggestions(skills: list[dict], entries: list[dict], policy: dict, previous:
     if previous and previous.get("status") == "OBSERVED":
         old = {(s["name"],s.get("path")):s for s in previous["skills"]}
         new = {(s["name"],s.get("path")):s for s in skills}
+        # Cache directory paths include the host's version. A uniquely
+        # registered skill from the same managed plugin/scope can therefore
+        # move without becoming a new capability. Only pair unambiguous
+        # observations; never collapse different providers, duplicate
+        # registrations, missing identities or opaque entries.
+        def managed_key(row):
+            source = row.get("source") or {}
+            if (source.get("class") != "MANAGED_PLUGIN_CACHE"
+                    or not source.get("identity") or not source.get("version")
+                    or not row.get("scope") or not row.get("path")
+                    or not row.get("sha256")):
+                return None
+            return (row["name"].casefold(), row["scope"], source["identity"])
+        old_keys = Counter(managed_key(row) for row in previous["skills"])
+        new_keys = Counter(managed_key(row) for row in skills)
+        removed = {managed_key(row): key for key, row in old.items()
+                   if key not in new and managed_key(row) is not None
+                   and old_keys[managed_key(row)] == 1}
+        paired_old = set()
         for k,s in new.items():
+            mk = managed_key(s)
+            if k not in old and mk in removed and new_keys[mk] == 1:
+                former_key = removed[mk]
+                former = old[former_key]
+                paired_old.add(former_key)
+                source, former_source = s["source"], former["source"]
+                changed = former["sha256"] != s["sha256"]
+                version_changed = former_source["version"] != source["version"]
+                action = "REVIEW_MANAGED_VERSION_CHANGE" if version_changed else "REVIEW_MANAGED_ENTRY_RELOCATED"
+                reason = (f"Same observed managed registration: {source['identity']} "
+                          f"{former_source['version']} -> {source['version']}; "
+                          f"entry SHA-256 {'changed' if changed else 'unchanged'}; "
+                          f"enablement {'changed' if former['enabled'] != s['enabled'] else 'unchanged'}. "
+                          "Whole-package compatibility and runtime use are not established.")
+                add(s["name"], action, reason, "HOST_MANAGED_ONLY")
+                # Last-complete is replaced at the next observation; retain
+                # the exact before/after facts in this advisory comparison.
+                items[-1]["before"] = {k: former.get(k) for k in ("path","sha256","enabled","scope")}
+                items[-1]["before"]["version"] = former_source["version"]
+                items[-1]["after"] = {k: s.get(k) for k in ("path","sha256","enabled","scope")}
+                items[-1]["after"]["version"] = source["version"]
+                items[-1]["managed_identity"] = source["identity"]
+                continue
             former = old.get(k)
             if former and former.get("sha256") and s.get("sha256") and former["sha256"] != s["sha256"]:
                 add(s["name"],"REVIEW_CONTENT_CHANGE","SKILL.md SHA-256 changed since prior real observation; not an upstream release")
@@ -350,7 +392,7 @@ def suggestions(skills: list[dict], entries: list[dict], policy: dict, previous:
             elif not former:
                 add(s["name"],"REVIEW_NEW_REGISTRATION","New since previous real observation; assess actual utility")
         for k,s in old.items():
-            if k not in new:
+            if k not in new and k not in paired_old:
                 add(s["name"],"REVIEW_REMOVED_REGISTRATION","Previous observed entry absent; distinguish deliberate change or scope/loader issue")
     return items
 

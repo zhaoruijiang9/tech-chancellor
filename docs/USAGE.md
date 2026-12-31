@@ -239,6 +239,12 @@ entries, aliases and plugin caches. It does not run skill scripts, install
 packages, enable plugins or change the registry. A listed skill can still fail
 at runtime. Host-managed entries missing from the HOME listing are counted
 separately. A partial observation leaves the last complete baseline intact.
+When exactly one complete prior and current registration share the same managed
+plugin identity, skill name and scope, a change of cache path is reported as a
+managed version or entry relocation, with old/new version, path, SHA-256 and
+enablement facts, rather than a misleading new-and-removed skill pair. Ambiguous
+duplicates or changed providers are not merged. This remains advisory, not an
+upgrade, compatibility test, or request to change the host-managed package.
 `protected_skills` and `retired_intentionally` are optional lists of names.
 Each `official_pins` entry maps a skill to a pinned GitHub tree `url` and
 a `files` map of relative filenames to Git blob IDs. Pins are compared locally.
@@ -298,3 +304,23 @@ comparison is `official-skills-maintenance.md`; verified entry descriptions
 are under `official-skill-previews/`. The system view and
 `personal-profile` expose summaries. Observations never count as adoption,
 end-to-end use or a measured benefit.
+
+### Inspecting official skill packages
+
+Use `python run.py official-skill-package NAME` to fetch the file list and
+metadata for one package from the last complete official catalogue. The command
+checks the expected tree and entry IDs, rejects links and special files, and
+flags files that may be executable. It never downloads the program files,
+executes them, installs a package or changes the local skill.
+
+Add `--cached` to use saved metadata for the same commit and tree offline.
+A local content comparison requires a current matching official pin, a unique
+enabled user registration and an exact entry in the catalogue. Managed,
+protected and intentionally retired entries are skipped. A manual comparison
+can show extra filenames without reading their contents.
+
+The background cycle rotates through up to two eligible pins per pass, using
+the cache first. For missing metadata it records the attempt before fetching,
+up to once per name per UTC day. Scheduled comparison summaries only contain
+status and counts. `VERIFIED_PACKAGE_METADATA` describes the remote file list.
+Read the local comparison separately. Neither result certifies safety or use.

@@ -570,6 +570,12 @@ def run_cycle(root, limit=None, now=None, *, collect_new=True):
             if collect_new:
                 refresh_official_catalog(root,now)
                 official_skill_catalog = catalog_summary(root)
+                from .official_skill_package import observe_pinned_packages
+                try:
+                    official_skill_catalog['pinned_packages'] = observe_pinned_packages(root,now)
+                except (OSError,ValueError,KeyError,TypeError,AttributeError) as error:
+                    official_skill_catalog['pinned_packages'] = {'status':'OBSERVATION_FAILED','reason':type(error).__name__}
+
             else:
                 official_skill_catalog = {'status':'FROZEN_FOR_BACKLOG_VALIDATION'}
         except (OSError,ValueError,KeyError,TypeError,AttributeError) as error:

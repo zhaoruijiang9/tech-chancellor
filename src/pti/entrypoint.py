@@ -25,7 +25,7 @@ from pti import __version__
 ACTION_GROUPS = {
     "Inspect": ("personal-profile", "health", "opportunities", "pending-count", "my-capabilities",
                 "search-capabilities", "dashboard", "prune"),
-    "Observe": ("local-inventory", "official-release-watch", "official-skill-catalog", "official-skill-preview"),
+    "Observe": ("local-inventory", "official-release-watch", "official-skill-catalog", "official-skill-preview", "official-skill-package"),
     "Discover and review": ("scan", "autonomous-cycle", "stage-b", "host-review", "check-upstream",
                             "review-upstream", "review-delta", "opportunity-record", "repair-stranded-candidates"),
     "Work with tasks": ("route-task", "use-task", "record-use", "transform-text", "extract-code",
@@ -55,6 +55,8 @@ def _action_help():
               "  official-skill-catalog --cached --query cli  Search saved names offline",
               "  official-skill-preview NAME                  Fetch a pinned description",
               "  official-skill-preview NAME --cached         Read a saved match offline",
+              "  official-skill-package NAME                 Inspect pinned package metadata",
+              "  official-skill-package NAME --cached        Compare saved package offline",
               "  Use --root DIR outside your project. Cached reads never fall back to a fetch."]
     return "\n".join(lines)
 
@@ -62,18 +64,21 @@ def _action_help():
 def _skill_observer(args, parser, root):
     from pti.official_skill_catalog import NAME, cached_catalog, preview, refresh
     from pti.official_release_watch import _reason
-    is_preview = args.action == "official-skill-preview"
-    if args.label is not None or (not is_preview and args.repo is not None):
+    is_named_skill = args.action in {"official-skill-preview", "official-skill-package"}
+    if args.label is not None or (not is_named_skill and args.repo is not None):
         parser.error("unexpected official skill argument")
-    if is_preview and (not args.repo or not NAME.fullmatch(args.repo)):
-        parser.error("official-skill-preview requires one catalogue name, e.g. cli-creator")
-    if is_preview or not args.cached:
+    if is_named_skill and (not args.repo or not NAME.fullmatch(args.repo)):
+        parser.error(f"{args.action} requires one catalogue name, e.g. cli-creator")
+    if is_named_skill or not args.cached:
         if args.query or args.limit is not None:
             parser.error("filter with official-skill-catalog --cached --query TEXT --limit N")
     elif args.limit is not None and not 1 <= args.limit <= 200:
         parser.error("catalogue --limit must be between 1 and 200")
     try:
-        if is_preview:
+        if args.action == "official-skill-package":
+            from pti.official_skill_package import inspect_package
+            result = inspect_package(root, args.repo, cached=args.cached)
+        elif is_named_skill:
             result = preview(root, args.repo, cached=args.cached)
         elif args.cached:
             result = cached_catalog(root, queries=args.query, limit=args.limit or 200)
@@ -82,7 +87,7 @@ def _skill_observer(args, parser, root):
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
         result = {"status": "OBSERVATION_UNAVAILABLE", "reason": _reason(error)}
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if result["status"] in {"VERIFIED_ENTRY_DESCRIPTION", "OBSERVED"} else 1
+    return 0 if result["status"] in {"VERIFIED_ENTRY_DESCRIPTION", "VERIFIED_PACKAGE_METADATA", "OBSERVED"} else 1
 
 
 def main(project_root: Path | None = None) -> int:
@@ -95,7 +100,7 @@ def main(project_root: Path | None = None) -> int:
     parser.add_argument("action", nargs="?", choices=actions, metavar="ACTION", default="scan")
     parser.add_argument("--pending", action="store_true", help="list current HOST requests only")
     parser.add_argument("--cached", action="store_true",
-                        help="read the saved official skills catalogue or preview offline")
+                        help="read the saved official skills catalogue, preview or package metadata offline")
     parser.add_argument("repo", nargs="?")
     parser.add_argument("label", nargs="?")
     parser.add_argument("note", nargs="?", default="")
@@ -139,10 +144,10 @@ def main(project_root: Path | None = None) -> int:
         result = pending_reviews(root, limit=args.limit)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result["status"] in {"OK", "ATTENTION_REQUIRED"} else 1
-    if args.action in {"official-skill-catalog", "official-skill-preview"}:
+    if args.action in {"official-skill-catalog", "official-skill-preview", "official-skill-package"}:
         return _skill_observer(args, parser, root)
     if args.cached:
-        parser.error("--cached requires official-skill-catalog or official-skill-preview")
+        parser.error("--cached requires official-skill-catalog, official-skill-preview or official-skill-package")
     if args.limit is None and args.action != 'autonomous-cycle':
         args.limit = 3
     if args.action == 'official-release-watch':

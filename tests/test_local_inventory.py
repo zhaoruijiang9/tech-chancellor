@@ -42,6 +42,45 @@ class LocalInventoryTests(unittest.TestCase):
         second=self.observe(first)
         self.assertTrue(any(x["action"]=="REVIEW_CONTENT_CHANGE" for x in second["recommendations"]))
         self.assertEqual(self.custom.read_text(encoding="utf-8"),"new content")
+    def test_managed_version_move_is_one_review_not_add_and_remove(self):
+        def reg(version, repo="tool@market", enabled=True):
+            return {"name":"tool:entry","scope":"user","enabled":enabled,
+                    "path":f"/cache/{repo}/{version}/skills/entry/SKILL.md",
+                    "sha256":"a" if version=="1" else "b", "protected":False,
+                    "integrity":"ENTRY_READABLE",
+                    "source":{"class":"MANAGED_PLUGIN_CACHE", "identity":repo,
+                              "version":version,"rollback":"HOST_MANAGED_ONLY"}}
+        old = reg("1")
+        new = reg("2")
+        result = li.suggestions([new],[],{},{"status":"OBSERVED","skills":[old]})
+        self.assertEqual([x["action"] for x in result],["REVIEW_MANAGED_VERSION_CHANGE"])
+        self.assertIn("1 -> 2",result[0]["reason"])
+        self.assertIn("SHA-256 changed",result[0]["reason"])
+        self.assertFalse(result[0]["automatic_change"])
+        self.assertEqual(result[0]["rollback"],"HOST_MANAGED_ONLY")
+        self.assertEqual((result[0]["before"]["sha256"],result[0]["after"]["sha256"]),("a","b"))
+        self.assertEqual(result[0]["managed_identity"],"tool@market")
+        # Different provider is a genuine addition/removal, not a relocation.
+        result = li.suggestions([reg("2","tool@other")],[],{},{"status":"OBSERVED","skills":[old]})
+        self.assertEqual({x["action"] for x in result},{"REVIEW_NEW_REGISTRATION","REVIEW_REMOVED_REGISTRATION"})
+        # Duplicate current registrations prevent identity coalescing.
+        duplicate = {**new,"path":new["path"]+"-second"}
+        result = li.suggestions([new,duplicate],[],{},{"status":"OBSERVED","skills":[old]})
+        self.assertNotIn("REVIEW_MANAGED_VERSION_CHANGE",{x["action"] for x in result})
+        self.assertIn("REVIEW_DUPLICATE",{x["action"] for x in result})
+        for before, after in (([old, old], [new]), ([old], [new, new])):
+            result = li.suggestions(after, [], {}, {"status":"OBSERVED", "skills":before})
+            self.assertNotIn("REVIEW_MANAGED_VERSION_CHANGE", {x["action"] for x in result})
+
+    def test_managed_same_version_path_move_with_same_hash(self):
+        row = {"name":"tool:entry","scope":"user","enabled":True,
+               "path":"/old/entry.md","sha256":"unchanged","protected":False,
+               "integrity":"ENTRY_READABLE","source":{"class":"MANAGED_PLUGIN_CACHE","identity":"tool@market","version":"1"}}
+        new = {**row,"path":"/new/entry.md"}
+        result = li.suggestions([new],[],{},{"status":"OBSERVED","skills":[row]})
+        self.assertEqual([x["action"] for x in result],["REVIEW_MANAGED_ENTRY_RELOCATED"])
+        self.assertIn("SHA-256 unchanged",result[0]["reason"])
+
     def test_partial_registry_never_missing_alarm(self):
         self.registry["error_count"]=1
         value=self.observe()
