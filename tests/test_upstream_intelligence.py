@@ -257,6 +257,93 @@ class UpstreamIntelligenceTests(unittest.TestCase):
         self.assertEqual(current, self.base)
         self.assertEqual(client.calls, ["repository"])
 
+    def test_real_client_rate_limit_stops_calls_and_does_not_fail_untouched_sources(self):
+        from pti.github_api import GitHubClient, HttpFailure
+        from pti.capability_intelligence import upstream_backlog
+        from unittest.mock import Mock
+        for rid in (2, 3, 4):
+            self.store.upsert_source(f"github:{rid}", "GITHUB_REPOSITORY", f"owner/repo{rid}",
+                                     f"https://github.com/owner/repo{rid}", rid)
+        at = "2026-09-29T01:00:00Z"
+        self.store.record_source_baseline("github:4", self.base, at)
+        transport = Mock()
+        transport.get.side_effect = HttpFailure(403, "Forbidden", {"X-RateLimit-Remaining": "0"})
+        client = GitHubClient(transport=transport, budget=RequestBudget(6), clock=lambda: 0)
+        provider = GitHubFingerprintProvider(client=client)
+        result = check_upstream(self.store, provider, now=at)
+        self.assertEqual(transport.get.call_count, 1)
+        self.assertEqual((result["failures"], result["deferred"], result["skipped_not_due"]), (1, 2, 1))
+        self.assertEqual(result["failure_class"], "RATE_LIMIT")
+        self.assertEqual(result["deferred_reason"], "RATE_LIMIT_DEFERRED")
+        self.assertEqual(result["status"], "FAILED")
+        self.assertIsNone(self.store.get_source_freshness("github:2"))
+        self.assertEqual(self.store.get_source_freshness("github:1")["last_error_code"], "RATE_LIMIT")
+        # Another pass in backoff issues no request and cannot count as success.
+        retry = check_upstream(self.store, provider, now="2026-09-29T01:01:00Z")
+        self.assertEqual(transport.get.call_count, 1)
+        self.assertEqual(retry["request_count"], 0)
+        self.assertEqual((retry["failures"], retry["deferred"], retry["status"]), (0, 2, "NOT_EVALUATED"))
+        with closing(sqlite3.connect(self.path)) as db:
+            failed, delayed = upstream_backlog(db)
+            self.assertEqual([f["source_id"] for f in failed], ["github:1"])
+            self.assertEqual({f["source_id"] for f in delayed}, {"github:2", "github:3"})
+            self.assertEqual(db.execute("SELECT deferred_count, deferred_reason FROM upstream_check_runs "
+                                        "WHERE run_id=?", (retry["run_id"],)).fetchone(),
+                             (2, "RATE_LIMIT_DEFERRED"))
+        good = check_upstream(self.store, StaticProvider(self.base), now="2026-09-29T08:00:00Z")
+        self.assertEqual((good["checked"], good["failures"], good["deferred"]), (3, 0, 0))
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(upstream_backlog(db), ([], []))
+
+    def test_budget_shortfall_preserves_prior_version_and_actual_error(self):
+        from pti.github_api import GitHubClient, TransportResponse
+        from unittest.mock import Mock
+        self.store.upsert_source("github:2", "GITHUB_REPOSITORY", "owner/b", "https://github.com/owner/b", 2)
+        check_upstream(self.store, StaticProvider(self.base), now="2026-09-29T01:00:00Z")
+        before = self.store.get_source_freshness("github:2")
+        transport = Mock()
+        transport.get.return_value = TransportResponse({"id": 1, "updated_at": self.base.repository_updated_at,
+                                                        "pushed_at": self.base.repository_pushed_at})
+        client = GitHubClient(transport=transport, budget=RequestBudget(1))
+        result = check_upstream(self.store, GitHubFingerprintProvider(client=client),
+                                "2026-10-01T00:00:00Z", force=True)
+        self.assertEqual((result["checked"], result["failures"], result["deferred"]), (1, 0, 1))
+        self.assertEqual(result["status"], "PARTIAL_FAILURE")
+        self.assertEqual(result["deferred_reason"], "REQUEST_BUDGET_EXCEEDED")
+        self.assertIsNone(result["failure_class"])
+        self.assertEqual(self.store.get_source_freshness("github:2"), before)
+        self.assertEqual(transport.get.call_count, 1)
+
+    def test_forbidden_without_quota_evidence_allows_other_sources_to_be_checked(self):
+        from unittest.mock import Mock
+        self.store.upsert_source("github:2", "GITHUB_REPOSITORY", "owner/b", "https://github.com/owner/b", 2)
+        self.store.record_source_baseline("github:2", self.base, "2026-09-29T00:00:00Z")
+        client = Mock(budget=RequestBudget(10))
+        client.get_repository.side_effect = [
+            ApiResult(failure=ApiFailure("HTTP_403", "forbidden")),
+            ApiResult(raw={"id": 2, "updated_at": self.base.repository_updated_at,
+                           "pushed_at": self.base.repository_pushed_at})]
+        result = check_upstream(self.store, GitHubFingerprintProvider(client=client), force=True)
+        self.assertEqual((result["checked"], result["deferred"], result["failures"]), (1, 0, 1))
+        self.assertEqual(result["failure_class"], "UNAVAILABLE")
+
+    def test_legacy_backlog_and_schema_migration_do_not_rewrite_history(self):
+        from pti.capability_intelligence import upstream_backlog, initialize_capability_schema
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.executescript("""
+                CREATE TABLE upstream_check_runs(run_id TEXT PRIMARY KEY, failure_count INTEGER);
+                INSERT INTO upstream_check_runs VALUES ('history',2);
+            """)
+            initialize_capability_schema(db)
+            initialize_capability_schema(db)
+            self.assertEqual(db.execute("SELECT failure_count,deferred_count,deferred_reason FROM upstream_check_runs "
+                                        "WHERE run_id='history'").fetchone(), (2, 0, None))
+        self.store.record_source_failure("github:1", "2026-09-29T00:00:00Z", "SYSTEM", "RATE_LIMIT_DEFERRED")
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(upstream_backlog(db), ([], [{"source_id": "github:1", "reason": "RATE_LIMIT_DEFERRED"}]))
+        self.assertEqual(self.store.list_source_failures(), [])
+        self.assertEqual(self.store.get_source_freshness("github:1")["last_error_class"], "SYSTEM")
+
     def test_github_rate_limit_is_reported_without_mutating_fingerprint(self):
         class Client:
             budget = RequestBudget(10)

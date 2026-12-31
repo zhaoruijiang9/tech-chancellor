@@ -257,9 +257,8 @@ def health_report(root: str | Path, *, cards=None) -> dict:
         from .background_queue import inventory
         queue_inventory = inventory(root, connection)
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        unresolved_sources = [dict(row) for row in connection.execute(
-            "SELECT source_id,last_error_class,last_error_code FROM source_freshness WHERE last_check_status='CHECK_FAILED'"
-        )] if 'source_freshness' in tables else []
+        from .capability_intelligence import upstream_backlog
+        unresolved_sources, deferred_sources = upstream_backlog(connection)
         blocked_activation_records = connection.execute("SELECT count(*) FROM activation_records WHERE activation_state='BLOCKED_HUMAN'").fetchone()[0] if 'activation_records' in tables else 0
         terminal_explained = sum(json.loads(row[0]).get('ACTION') in {'IGNORE', 'ARCHIVE'} for row in
             connection.execute('SELECT decision_json FROM chancellor_decisions')) if 'chancellor_decisions' in tables else 0
@@ -358,7 +357,12 @@ def health_report(root: str | Path, *, cards=None) -> dict:
     if history_count > unique_history and status == "HEALTHY":
         status = "DEGRADED_HISTORY_ONLY"
         issues.append("LEGACY_DUPLICATE_HISTORY_PRESERVED")
-    if upstream and upstream["status"] in {"FAILED", "PARTIAL_FAILURE"}:
+    if deferred_sources or (upstream and upstream.get("deferred_count")):
+        issues.append("UPSTREAM_DEFERRED")
+        if status in {"HEALTHY", "DEGRADED_HISTORY_ONLY"}:
+            status = "DEGRADED"
+    if (upstream and upstream["status"] in {"FAILED", "PARTIAL_FAILURE"}
+            and (upstream.get("failure_count") or not upstream.get("deferred_count"))):
         issues.append("UPSTREAM_CHECK_" + str(upstream.get("failure_class") or "SYSTEM") + "_FAILED")
         if status in {"HEALTHY", "DEGRADED_HISTORY_ONLY"}:
             status = "DEGRADED"
@@ -469,5 +473,7 @@ def health_report(root: str | Path, *, cards=None) -> dict:
             "latest_scan_run": scan, "latest_stage_b_run": stage_b,
             "latest_upstream_run": upstream,
             "unresolved_upstream_sources": unresolved_sources,
+            "deferred_upstream_sources": deferred_sources,
+            "upstream_deferred_count": len(deferred_sources),
             "decision_history_count": history_count, "unique_decision_repositories": unique_history,
             "issues": issues}

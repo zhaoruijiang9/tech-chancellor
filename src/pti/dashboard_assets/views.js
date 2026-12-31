@@ -71,7 +71,14 @@ function recentSummary(rows) {
   if(!total)return '按最近一次评审去重，显示项目现在的结果。';
   const parts=[fresh.length?'新看了 '+fresh.length+' 个':'',repeat.length?'复查了 '+repeat.length+' 个':'',
     total<rows.length?rows.length-total+' 个日期待补':''];
-  return parts.filter(Boolean).join('，')+'。'+(none?'新看的项目都还没有软件试用记录。':'');
+  const intro=parts.filter(Boolean).join('，')+'。';
+  if(!none)return intro;
+  const held=fresh.filter(x=>x.outcome==='held').length;
+  const methods=fresh.filter(x=>x.outcome==='ideas'&&x.card?.brief.reason==='method').length;
+  if(held+methods===fresh.length&&methods){
+    return intro+'新看的项目里，'+(held?held+' 个先搁置，':'')+methods+' 个只建议借鉴做法，都没有软件试用记录。';
+  }
+  return intro+'新看的项目都还没有软件试用记录。';
 }
 function reviewPanel(period) {
   const rows = reviewRows(period);
@@ -301,9 +308,10 @@ function filterReviews() {
   const target=app.querySelector('#review-list');
   if (!matching.length) {
     if (list.length) target.innerHTML=noMatch('项目');
-    else if (state.outcome==='tools'&&state.reviewPeriod==='recent') {
+    else if (state.outcome==='tools'&&state.reviewPeriod==='recent'&&reviewRows('recent').length) {
       target.innerHTML=`<section class="surface panel"><h2>这批项目还没有成为可用工具</h2>
         <p class="description">看完项目介绍只能判断值不值得试。试用中断、没有记录，都不能算试用没通过。</p>
+        ${reviewRows('recent').some(x=>x.outcome==='ideas')?`<a class="foot-link" href="#reviews/recent/ideas">看看有哪些做法或工具值得试 ${icon('arrow')}</a>`:''}
         <a class="foot-link" href="#reviews/recent/all">查看这批项目的去向 ${icon('arrow')}</a>
         <a class="foot-link" href="#reviews/all/tools">看看以前有哪些项目已经能用 ${icon('arrow')}</a></section>`;
     } else target.innerHTML=quietState('这类结果目前为零','可以选择上方的其他结果查看。');
@@ -533,19 +541,25 @@ function runLabel(run) {
 function systemIssues(h){
   const issues=h.issues||[];
   const list=[];
-  function add(keys,title,detail){
+  function add(keys,title,detail,sources){
     if (keys.some(x=>issues.includes(x))) {
-      list.push([title,detail]);
+      list.push([title,detail,sources]);
       keys.forEach(k=>known.add(k));
     }
   }
   const known=new Set();
   add(['SCHEDULER_NATURAL_VALIDATION_FAILED','TASK_LAST_RESULT_NONZERO','AUTONOMOUS_LOOP_PARTIAL_FAILURE'],
     '上次后台任务只完成了一部分','已有结果已保留。没有查到的部分，不能当作没有更新。');
-  const upstream=issues.filter(x=>x.startsWith('UPSTREAM_CHECK_')||x==='UPSTREAM_UNRESOLVED_FAILURE'||x==='UPSTREAM_DEFERRED');
+  const upstream=issues.filter(x=>x.startsWith('UPSTREAM_CHECK_')||x==='UPSTREAM_UNRESOLVED_FAILURE');
+  const failed=h.unresolved_upstream_sources||[], deferred=h.deferred_upstream_sources||[];
   const limited=upstream.some(x=>x.includes('RATE_LIMIT'))||h.latest_upstream_run?.failure_class==='RATE_LIMIT';
-  add(upstream,limited?'网站限制了查询次数':'部分项目没能查到新版',
-    limited?'要等网站恢复查询额度再查，不影响已保存的工具。':'已保留上次成功检查的版本，等待下次核对。');
+  const allMissing=failed.length&&failed.every(x=>x.last_error_code==='HTTP_404');
+  add(upstream,allMissing?'有 '+failed.length+' 个项目找不到原地址':limited?'网站限制了查询次数':'部分项目没能查到新版',
+    allMissing?'原地址可能已更改，项目也可能转为私有或下线。':
+    limited?'等网站恢复查询额度后才能重试，已保存的工具仍可查看。':'等待下次核对，已保存的内容仍可查看。',failed);
+  const rateDeferred=deferred.some(x=>x.reason==='RATE_LIMIT_DEFERRED')||h.latest_upstream_run?.deferred_reason==='RATE_LIMIT_DEFERRED';
+  add(['UPSTREAM_DEFERRED'],deferred.length?'有 '+deferred.length+' 个项目推迟检查':'本次有项目没查完',
+    (rateDeferred?'网站暂时限制了查询次数。':'本轮已达到查询次数上限。')+'这些项目还没查完，不能判定是否有更新。',deferred);
   add(['CODEX_NETWORK_UNREACHABLE'],'联系不上在线助手','网络检查没有通过。本地的工具和资料仍然可以查看。');
   add(['PIPELINE_STALLED','BACKGROUND_REVIEW_FAILURE','HOST_REVIEW_NEEDS_ATTENTION'],'有项目没能完成评审','需要核对材料，暂时没有可靠结论。');
   add(['SCHEDULER_QUERY_FAILED','SCHEDULER_EVENTS_UNAVAILABLE'],'无法确认计划任务状态','本机暂时读不到完整的运行记录。');
@@ -561,6 +575,17 @@ function loading(text) { return `<div class="loading-state" role="status"><span>
 function unavailable(text,action) {
   return `<div class="error-state" role="alert"><strong>${esc(text)}</strong><button class="primary-button" data-action="${action}">重新读取</button></div>`;
 }
+function affectedProjects(sources) {
+  if(!sources?.length)return '';
+  const cards=new Map(state.capabilities.filter(x=>x.source_id).map(x=>[x.source_id,x]));
+  const rows=sources.map(x=>cards.get(x.source_id)).filter(Boolean);
+  if(!rows.length)return '';
+  const links=rows.map(item=>`<a href="${entityRoute(item)}">${esc(entityName(item))} ${icon('arrow')}</a>`).join('');
+  const key=sources[0].last_error_code?'failed':'deferred';
+  const expanded=history.state?.expanded?.includes(key);
+  return rows.length===1?`<div class="affected-projects">${links}</div>`:
+    `<details class="affected-projects" data-remember="${key}" ${expanded?'open':''}><summary>查看涉及的项目 · ${rows.length}</summary>${links}</details>`;
+}
 function renderSystem(){
   if (state.runtime!=='ok') {
     app.innerHTML=state.runtime==='loading'?loading('正在核对后台运行记录…'):unavailable('暂时读不到后台状态，工具箱仍然可用。','reload-status');
@@ -569,17 +594,16 @@ function renderSystem(){
   const h=state.summary.health, issues=systemIssues(h);
   const upstream=h.latest_upstream_run||{};
   const queued=h.active_pending||0;
-  const failed=(h.unresolved_upstream_sources||[]).length;
-  const deferred=h.upstream_deferred_count ?? (h.deferred_upstream_sources||[]).length;
+  const failed=upstream.failure_count||0, deferred=upstream.deferred_count||0;
   const statusRows=[
     ['search','查找新项目',h.latest_scan_run,h.latest_scan_run? '找到 '+(h.latest_scan_run.candidate_count??'—')+' 个项目':''],
     ['file','评审项目',h.latest_stage_b_run,queued?'还有 '+queued+' 项待评审':h.latest_stage_b_run?'没有待评审的项目':'还没有评审记录'],
-    ['branch','检查版本变化',h.latest_upstream_run,h.latest_upstream_run?'本次检查 '+(upstream.checked_count||0)+' 项'+(failed?' · 还有 '+failed+' 项检查失败':'')+(deferred?' · '+deferred+' 项推迟':''):'还没有版本检查记录'],
+    ['branch','检查版本变化',h.latest_upstream_run,h.latest_upstream_run?'本次查到 '+(upstream.checked_count||0)+' 项'+(failed?' · '+failed+' 项检查失败':'')+(deferred?' · '+deferred+' 项推迟':''):'还没有版本检查记录'],
   ];
   const title=issues.length?'有 '+issues.length+' 类运行提醒':h.status==='HEALTHY'?'后台运行正常':'后台状态待核实';
   app.innerHTML=`<div class="library-heading"><h1>运行状态</h1><button class="text-button" data-action="reload-status">${icon('refresh')} 重新检查</button></div>
     <div class="status-grid"><section class="surface panel"><h2>${title}</h2>
-      ${issues.map(([title,detail])=>`<div class="notice-row"><strong>${esc(title)}</strong><p>${esc(detail)}</p></div>`).join('')||'<p>目前没有新的运行提醒。</p>'}
+      ${issues.map(([title,detail,sources])=>`<div class="notice-row"><strong>${esc(title)}</strong><p>${esc(detail)}</p>${affectedProjects(sources)}</div>`).join('')||'<p>目前没有新的运行提醒。</p>'}
     </section><section class="surface panel"><h2>最近一次运行</h2>
       ${statusRows.map(([symbol,title,row,info])=>`<div class="event-row">${icon(symbol)}<div><strong>${title}</strong>
         <p>${esc(info)}</p><small>${esc(date(row?.started_at))}</small></div><span class="status-chip ${runLabel(row)==='已完成'?'ok':'warn'}">${runLabel(row)}</span></div>`).join('')}
@@ -593,7 +617,12 @@ function renderSystem(){
 }
 
 const DOC_NAMES = {
-  README:'项目介绍', 'README.zh-CN':'项目介绍（中文）', USAGE:'使用指南', CONTRIBUTING:'参与开发',
+  AUTONOMOUS_LOW_RISK_TRIAL:'低风险工具的试用记录', AUTONOMOUS_TRIAL_PREPARATION:'试用前要准备什么',
+  'BMAD-SPEC-KIT-PATTERN_DELTA':'两种项目规划方法的区别', CAPABILITY_ROUTING_REAL_USE:'怎样确认工具确实用过',
+  CHANCELLOR_SCHEDULER_REPAIR:'后台定时评审的修复记录', CODING_AGENT_WORKFLOW_ENHANCEMENT:'改进编程助手的工作方式',
+  current:'当前工具评审结果', latest:'最近一次项目初筛', prefilter_latest:'初筛明细', index:'工具箱目录',
+  'karpathy-llm-wiki':'用助手整理个人知识库', REVIEW_NEXT:'接下来要看的项目',
+  README:'项目介绍（英文）', 'README.zh-CN':'项目介绍（中文）', USAGE:'使用指南', CONTRIBUTING:'参与开发',
   CURRENT_PROJECT_STATE:'当前进展', CAPABILITY_FLOW:'工具从发现到使用的过程',CAPABILITY_RENEWAL:'工具更新与替换',
   CAPABILITY_ROUTING:'怎么为任务选择工具',AUTONOMOUS_INTELLIGENCE:'后台如何查找和评审项目',
   AUTONOMOUS_TRIAL:'自动试用的条件', AUTONOMOUS_CAPABILITY_GROWTH_V1:'自动扩充工具箱的规则',

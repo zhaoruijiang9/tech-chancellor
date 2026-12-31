@@ -358,10 +358,21 @@ def collect(root, db, checkpoint, now, cycle):
                                           'assessment':result['renewal_search_assessment']}
         store = CapabilityStore(db.path)
         sources = due_sources(store, now)
-        monitor = check_upstream(_BoundedMonitor(store,sources[:2]),GitHubFingerprintProvider(budget=min(10, metadata_limit - client.budget.used)),now=now)
+        # Keep the same GitHub client's backoff. Borrow a bounded part of the
+        # remaining request allowance, then return unused capacity to discovery.
+        discovery_budget = client.budget
+        client.budget = RequestBudget(max(0, min(10, metadata_limit - discovery_budget.used)))
+        try:
+            monitor = check_upstream(_BoundedMonitor(store, sources[:2]),
+                                     GitHubFingerprintProvider(client=client), now=now)
+        finally:
+            client.budget = discovery_budget
+        client.budget.maximum = min(getattr(client.budget, 'maximum', metadata_limit),
+                                    metadata_limit - monitor['request_count'])
         result['known_source_check'] = monitor
-        if monitor['failures']:
-            result['failures'].append({'stage':'KEEP_FRESH','code':'SOURCE_MONITOR_PARTIAL'})
+        if monitor['failures'] or monitor.get('deferred'):
+            result['failures'].append({'stage':'KEEP_FRESH','code':monitor.get('deferred_reason')
+                                       or monitor.get('failure_class') or 'SOURCE_MONITOR_PARTIAL'})
         result['delta_selection'] = _queue_delta(root, db, store, client, snapshot, cycle, checkpoint)
         result['queued'] += result['delta_selection']['queued']
         result['requests'] = client.budget.used + monitor['request_count'] + result['exploration'].get('community_requests',0)
@@ -375,7 +386,7 @@ def collect(root, db, checkpoint, now, cycle):
             if group['queries'][0] not in failed_queries:
                 watermarks[original] = now
         db.finish_scan_run(cycle,'SCAN_NOT_EVALUATED' if result['failures'] else 'SCAN_SUCCESS',
-                           client.budget.used+result['exploration'].get('community_requests',0),
+                           result['requests'],
                            len(result['failures']),utc_now(),len(radar.decisions),
                            failure_class=classify_failures(result['failures']))
         return result

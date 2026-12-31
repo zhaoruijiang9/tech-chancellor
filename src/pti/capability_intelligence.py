@@ -9,6 +9,7 @@ from .registry import load_registry
 
 
 SCHEMA_VERSION = 1
+DEFERRED_CHECK_CODES = {"RATE_LIMIT_DEFERRED", "REQUEST_BUDGET_EXCEEDED"}
 DELTA_KINDS = {
     "NEW_CAPABILITY",
     "OVERLAP",
@@ -216,7 +217,14 @@ def initialize_capability_schema(connection: sqlite3.Connection) -> None:
             changed_count INTEGER NOT NULL DEFAULT 0,
             failure_count INTEGER NOT NULL DEFAULT 0,
             request_count INTEGER NOT NULL DEFAULT 0,
-            failure_class TEXT
+            failure_class TEXT,
+            deferred_count INTEGER NOT NULL DEFAULT 0,
+            deferred_reason TEXT
+        );
+        CREATE TABLE IF NOT EXISTS upstream_deferred_sources (
+            source_id TEXT PRIMARY KEY REFERENCES capability_sources(source_id) ON DELETE CASCADE,
+            deferred_at TEXT NOT NULL,
+            reason TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS delta_review_queue (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -246,6 +254,11 @@ def initialize_capability_schema(connection: sqlite3.Connection) -> None:
         "INSERT OR IGNORE INTO capability_schema_meta(schema_version) VALUES (?)",
         (SCHEMA_VERSION,),
     )
+    monitor_columns = {row[1] for row in connection.execute("PRAGMA table_info(upstream_check_runs)")}
+    if "deferred_count" not in monitor_columns:
+        connection.execute("ALTER TABLE upstream_check_runs ADD COLUMN deferred_count INTEGER NOT NULL DEFAULT 0")
+    if "deferred_reason" not in monitor_columns:
+        connection.execute("ALTER TABLE upstream_check_runs ADD COLUMN deferred_reason TEXT")
     columns = {row[1] for row in connection.execute("PRAGMA table_info(delta_review_queue)")}
     for column, definition in {
         "review_evidence": "TEXT", "suggested_outcome": "TEXT", "change_summary": "TEXT",
@@ -259,6 +272,26 @@ def initialize_capability_schema(connection: sqlite3.Connection) -> None:
         # The previous success time is unknown; fingerprints/history are retained.
         connection.execute("UPDATE source_freshness SET last_upstream_attempt=last_upstream_check")
         connection.execute("UPDATE source_freshness SET last_upstream_check=NULL WHERE last_check_status='CHECK_FAILED'")
+
+
+def upstream_backlog(connection):
+    """Read legacy deferrals without rewriting old checks. Give real failures precedence."""
+    tables = {r[0] for r in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    failures, deferred = {}, {}
+    if "source_freshness" in tables:
+        for source, kind, code in connection.execute("""
+            SELECT source_id,last_error_class,last_error_code FROM source_freshness
+            WHERE last_check_status='CHECK_FAILED'
+        """):
+            if code in DEFERRED_CHECK_CODES:
+                deferred[source] = {"source_id": source, "reason": code}
+            else:
+                failures[source] = {"source_id": source, "last_error_class": kind, "last_error_code": code}
+    if "upstream_deferred_sources" in tables:
+        for source, code in connection.execute("SELECT source_id,reason FROM upstream_deferred_sources"):
+            if source not in failures:
+                deferred[source] = {"source_id": source, "reason": code}
+    return list(failures.values()), list(deferred.values())
 
 
 @dataclass
@@ -600,8 +633,11 @@ class CapabilityStore:
                         ELSE 'WATCHLIST'
                     END AS monitoring_state
                 FROM capability_sources s
+                LEFT JOIN source_freshness f ON f.source_id=s.source_id
+                LEFT JOIN upstream_deferred_sources d ON d.source_id=s.source_id
                 WHERE s.source_type='GITHUB_REPOSITORY'
-                ORDER BY s.canonical_name
+                ORDER BY CASE WHEN f.last_check_status='CHECK_FAILED' OR d.source_id IS NOT NULL THEN 0 ELSE 1 END,
+                    COALESCE(d.deferred_at, f.last_upstream_attempt, f.last_upstream_check, ''), s.canonical_name
             """)]
 
     def get_source_freshness(self, source_id: str) -> dict[str, Any] | None:
@@ -614,10 +650,12 @@ class CapabilityStore:
     def list_source_failures(self) -> list[dict[str, Any]]:
         with self._connect() as connection:
             return [dict(row) for row in connection.execute(
-                "SELECT * FROM source_freshness WHERE last_check_status='CHECK_FAILED'")]
+                "SELECT * FROM source_freshness WHERE last_check_status='CHECK_FAILED'")
+                if row["last_error_code"] not in DEFERRED_CHECK_CODES]
 
     def record_source_baseline(self, source_id: str, fingerprint: Any, checked_at: str) -> None:
         with self._connect() as connection:
+            connection.execute("DELETE FROM upstream_deferred_sources WHERE source_id=?", (source_id,))
             connection.execute("""
                 INSERT INTO source_freshness(
                     source_id,current_head_sha,current_release_tag,current_release_published_at,
@@ -651,6 +689,7 @@ class CapabilityStore:
         trigger_reason: str, change_summary: str = "",
     ) -> bool:
         with self._connect() as connection:
+            connection.execute("DELETE FROM upstream_deferred_sources WHERE source_id=?", (source_id,))
             old = connection.execute(
                 "SELECT * FROM source_freshness WHERE source_id=?", (source_id,)
             ).fetchone()
@@ -718,6 +757,7 @@ class CapabilityStore:
         self, source_id: str, checked_at: str, failure_class: str, failure_code: str
     ) -> None:
         with self._connect() as connection:
+            connection.execute("DELETE FROM upstream_deferred_sources WHERE source_id=?", (source_id,))
             connection.execute("""
                 INSERT INTO source_freshness(
                     source_id,last_upstream_attempt,last_check_status,last_error_class,last_error_code)
@@ -800,14 +840,25 @@ class CapabilityStore:
             connection.execute("""
                 INSERT INTO upstream_check_runs(
                     run_id,started_at,completed_at,status,checked_count,baseline_count,
-                    no_change_count,changed_count,failure_count,request_count,failure_class)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                    no_change_count,changed_count,failure_count,request_count,failure_class,
+                    deferred_count,deferred_reason)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
             """, (
                 record["run_id"], record["started_at"], record["completed_at"],
                 record["status"], record["checked"], record["baseline_captured"],
                 record["no_change"], record["changes_detected"], record["failures"],
                 record["request_count"], record.get("failure_class"),
+                record.get("deferred", 0), record.get("deferred_reason"),
             ))
+            # Store outstanding work separately. A skipped request cannot change
+            # the last real attempt, the successful version or its review status.
+            connection.executemany("""
+                INSERT INTO upstream_deferred_sources(source_id,deferred_at,reason)
+                VALUES(?,?,?)
+                ON CONFLICT(source_id) DO UPDATE SET
+                    deferred_at=excluded.deferred_at, reason=excluded.reason
+            """, [(source, record["started_at"], record["deferred_reason"])
+                  for source in record.get("deferred_source_ids", ())])
 
     def _sync_registry_knowledge(self, registry: dict) -> None:
         """Add reviewed-source knowledge only; never overwrite local lifecycle facts."""

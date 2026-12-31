@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from .capability_intelligence import CapabilityStore
+from .capability_intelligence import DEFERRED_CHECK_CODES, CapabilityStore
 from .github_api import GitHubClient, RequestBudget
 
 
@@ -116,9 +116,8 @@ def due_sources(store: CapabilityStore, now: str) -> list[dict]:
             for source in store.list_monitor_sources()]
     rows = [(source, freshness) for source, freshness in rows
             if source_due(freshness, source['monitoring_state'], now)]
-    # Resolve outstanding failures before spending the bounded check slots on normal freshness.
-    rows.sort(key=lambda pair: (pair[1].get('last_check_status') != 'CHECK_FAILED',
-                               pair[1].get('last_upstream_attempt') or pair[1].get('last_upstream_check') or ''))
+    # The store puts outstanding failures and deferred work first. Keep the
+    # same order for small background batches and full manual checks.
     return [source for source, _ in rows]
 
 
@@ -136,6 +135,9 @@ def check_upstream(
         "status": "NO_CHANGE",
         "checked": 0,
         "skipped_not_due": 0,
+        "deferred": 0,
+        "deferred_reason": None,
+        "deferred_source_ids": [],
         "baseline_captured": 0,
         "no_change": 0,
         "changes_detected": 0,
@@ -144,10 +146,15 @@ def check_upstream(
         "request_count": 0,
         "failure_class": None,
     }
+    before = int(getattr(provider, "request_count", 0))
+    stop_reason = None
     for source in store.list_monitor_sources():
         old_row = store.get_source_freshness(source["source_id"])
         if not force and not source_due(old_row, source["monitoring_state"], now):
             result["skipped_not_due"] += 1
+            continue
+        if stop_reason:
+            result["deferred_source_ids"].append(source["source_id"])
             continue
         old = Fingerprint.from_row(old_row) if old_row and old_row.get("current_head_sha") else None
         try:
@@ -172,6 +179,14 @@ def check_upstream(
                 ):
                     result["reviews_queued"] += 1
         except MonitorFailure as error:
+            if error.code in DEFERRED_CHECK_CODES:
+                # The provider made no conclusive check for this project. No
+                # future request in this batch can proceed until the limit resets.
+                stop_reason = error.code
+                result["deferred_source_ids"].append(source["source_id"])
+                continue
+            if error.failure_class == "RATE_LIMIT":
+                stop_reason = "RATE_LIMIT_DEFERRED"
             result["failures"] += 1
             result["failure_class"] = error.failure_class
             store.record_source_failure(source["source_id"], now, error.failure_class, error.code)
@@ -179,11 +194,14 @@ def check_upstream(
             result["failures"] += 1
             result["failure_class"] = "SYSTEM"
             store.record_source_failure(source["source_id"], now, "SYSTEM", type(error).__name__)
-    result["request_count"] = int(getattr(provider, "request_count", 0))
+    result["deferred"] = len(result["deferred_source_ids"])
+    result["deferred_reason"] = stop_reason if result["deferred"] else None
+    result["request_count"] = int(getattr(provider, "request_count", 0)) - before
     result["unresolved_failures"] = len(store.list_source_failures())
     result["status"] = (
         "FAILED" if result["failures"] and not result["checked"]
-        else "PARTIAL_FAILURE" if result["failures"]
+        else "NOT_EVALUATED" if result["deferred"] and not result["checked"]
+        else "PARTIAL_FAILURE" if result["failures"] or result["deferred"]
         else "CHANGE_DETECTED" if result["changes_detected"]
         else "BASELINE_CAPTURED" if result["baseline_captured"]
         else "NOT_EVALUATED" if result["unresolved_failures"] and not result["checked"]
@@ -210,11 +228,17 @@ class GitHubFingerprintProvider:
             return result.raw
         if optional_missing and failure.code == "HTTP_404":
             return None
-        if failure.code in {"HTTP_403", "HTTP_429", "REQUEST_BUDGET_EXCEEDED"}:
+        if failure.code in DEFERRED_CHECK_CODES:
+            raise MonitorFailure("DEFERRED", failure.code)
+        limited = failure.code == "HTTP_403" and (
+            getattr(failure, "retry_after", None) or "rate limit" in str(failure.message).lower()
+            or (getattr(result, "rate_headers", {}) or {}).get("X-RateLimit-Remaining") == "0"
+        )
+        if failure.code in {"RATE_LIMIT", "HTTP_429"} or limited:
             failure_class = "RATE_LIMIT"
         elif failure.code in {"NETWORK_ERROR", "HTTP_502", "HTTP_503", "HTTP_504"}:
             failure_class = "NETWORK"
-        elif failure.code in {"HTTP_401", "HTTP_404"}:
+        elif failure.code in {"HTTP_401", "HTTP_403", "HTTP_404"}:
             failure_class = "UNAVAILABLE"
         else:
             failure_class = "SYSTEM"

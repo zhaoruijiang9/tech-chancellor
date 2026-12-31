@@ -289,6 +289,11 @@ dl.clean-list {padding-left:0}
 .issue-row {grid-template-columns:30px minmax(0,1fr)}
 .issue-row>span {background:var(--warning-soft);color:var(--warning)}
 .issue-row details {grid-column:2;font-size:13px}
+.affected-projects {color:var(--accent);font-size:14px;margin-top:6px}
+.affected-projects a {display:flex;align-items:center;justify-content:space-between;min-height:34px;gap:12px}
+.affected-projects a:hover {text-decoration:underline}
+.affected-projects summary {width:fit-content;padding-block:6px}
+.affected-projects a+a {border-top:1px solid var(--line)}
 .document-row {display:grid;grid-template-columns:22px minmax(0,1fr) 90px 110px 18px;align-items:center;gap:16px;padding:17px 9px}
 .document-row svg {color:var(--accent)}
 .document-row span,.document-row time {font-size:14px;color:var(--muted)}

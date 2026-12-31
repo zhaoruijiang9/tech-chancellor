@@ -348,7 +348,7 @@ def main(project_root: Path | None = None) -> int:
             return 0 if not (result["failed"] or result["skipped_exhausted"] or result.get("skipped_stale")) else 1
         result = check_upstream(store, GitHubFingerprintProvider(), force=args.force_upstream)
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0 if result["failures"] == 0 else 1
+        return 1 if result["failures"] or result.get("deferred") or result["status"] == "NOT_EVALUATED" else 0
     if args.action == "init":
         result = initialize_project(root, root / args.config, root / args.capability_profile)
         print(json.dumps(result, ensure_ascii=False, indent=2))

@@ -130,6 +130,33 @@ class HealthReportTests(unittest.TestCase):
             self.assertEqual(report["background_processing_health"], "DEGRADED")
             self.assertIn("UPSTREAM_UNRESOLVED_FAILURE", report["issues"])
 
+    def test_mixed_legacy_and_new_deferrals_never_look_like_additional_failures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "chancellor_pending").mkdir()
+            path = root / "state" / "intelligence.db"
+            Database(path).initialize()
+            store = CapabilityStore(path)
+            for rid in (1, 2, 3):
+                store.upsert_source(f"github:{rid}", "GITHUB_REPOSITORY", f"owner/name{rid}",
+                                    f"https://github.com/owner/name{rid}", rid)
+            at = "2026-09-29T01:00:00Z"
+            store.record_source_failure("github:1", at, "SYSTEM", "RATE_LIMIT_DEFERRED")
+            store.record_source_failure("github:2", at, "UNAVAILABLE", "HTTP_404")
+            store.record_upstream_run({"run_id": "upstream", "started_at": at, "completed_at": at,
+                                       "status": "PARTIAL_FAILURE", "checked": 1, "baseline_captured": 1,
+                                       "no_change": 0, "changes_detected": 0, "failures": 0, "request_count": 3,
+                                       "deferred": 2, "deferred_reason": "REQUEST_BUDGET_EXCEEDED",
+                                       "deferred_source_ids": ["github:1", "github:3"]})
+            with patch("pti.health._task", return_value={"name": "task", "last_result": "0"}):
+                report = health_report(root)
+            self.assertEqual(report["upstream_deferred_count"], 2)
+            self.assertEqual([x["source_id"] for x in report["unresolved_upstream_sources"]], ["github:2"])
+            self.assertIn("UPSTREAM_DEFERRED", report["issues"])
+            self.assertIn("UPSTREAM_UNRESOLVED_FAILURE", report["issues"])
+            self.assertNotIn("UPSTREAM_CHECK_SYSTEM_FAILED", report["issues"])
+            self.assertEqual(report["latest_upstream_run"]["deferred_count"], 2)
+
     def test_health_report_separates_legacy_history_from_runtime_health(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

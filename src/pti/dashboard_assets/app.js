@@ -118,7 +118,8 @@ function announce(message,error=false) {
 function remember(focus) {
   const filters={};
   Object.keys(defaultFilters).forEach(k=>filters[k]=state[k]);
-  history.replaceState({...history.state,filters,top:scrollY,focus},'',location.href);
+  const expanded=Array.from(app.querySelectorAll('details[data-remember][open]'),el=>el.dataset.remember);
+  history.replaceState({...history.state,filters,top:scrollY,focus,expanded},'',location.href);
 }
 function navigate(hash, focus) {
   if (!hash.startsWith('#')) return;

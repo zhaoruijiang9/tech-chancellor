@@ -111,6 +111,14 @@ invented. Fingerprints and run history are retained. With zero checks the result
 is `NOT_DUE`, or `NOT_EVALUATED` while failures remain, never `NO_CHANGE`.
 Health includes unresolved source failures even if a later run does no work.
 
+When GitHub limits requests, the source that received the response records
+one failure. Other due sources are deferred without changing their previous
+attempt or version. Exhausting the local request budget also defers unfinished
+checks. Health separates outstanding deferred work from failures, including
+older records marked `RATE_LIMIT_DEFERRED` or `REQUEST_BUDGET_EXCEEDED`.
+A later check of the same project clears its deferral. The dashboard lists
+the affected projects separately from the latest batch counts.
+
 ## Upgrade
 
 Before updating from v0.1.0, stop your own background runs and copy `state/`, `managed_capabilities/`, `user_artifacts/` and ignored/local config to a backup directory **outside the checkout**. Some old releases tracked installation manifests; Git may remove them when advancing to v0.2.0. Restore those specific local files from your backup after updating. Do not overwrite newer user data or delete the database.
