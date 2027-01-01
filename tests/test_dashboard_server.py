@@ -108,7 +108,7 @@ class DashboardServerTests(unittest.TestCase):
                     runtime.assert_called_with(refresh=True)
                 with urlopen(url) as response:
                     html = response.read().decode("utf8")
-                for script in ("app.js", "views.js", "evidence.js"):
+                for script in ("app.js", "search.js", "views.js", "evidence.js"):
                     path = "/assets/" + script
                     self.assertIn(path, html)
                     with urlopen(url + path) as response:

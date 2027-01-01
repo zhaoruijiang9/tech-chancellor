@@ -162,6 +162,7 @@ class DashboardServer:
             static_assets = {
                 "app.css": "text/css; charset=utf-8",
                 "app.js": "text/javascript; charset=utf-8",
+                "search.js": "text/javascript; charset=utf-8",
                 "views.js": "text/javascript; charset=utf-8",
                 "evidence.js": "text/javascript; charset=utf-8",
                 "advisor-studio-v2.png": "image/png",

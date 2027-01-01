@@ -8,7 +8,7 @@ class DashboardAssetTests(unittest.TestCase):
         cls.assets = Path(__file__).parents[1] / "src" / "pti" / "dashboard_assets"
         cls.html = (cls.assets / "index.html").read_text(encoding="utf-8")
         cls.script = "\n".join((cls.assets / asset).read_text(encoding="utf-8")
-                               for asset in ("app.js", "views.js", "evidence.js"))
+                               for asset in ("app.js", "search.js", "views.js", "evidence.js"))
         cls.styles = (cls.assets / "app.css").read_text(encoding="utf-8")
     def test_body_view_state_does_not_shadow_clickable_view_targets(self):
         self.assertIn("document.body.dataset.currentView = state.view", self.script)

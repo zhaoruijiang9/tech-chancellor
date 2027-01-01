@@ -7,7 +7,8 @@ const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const {test} = require('node:test');
 const vm = require('node:vm');
-const source = readFileSync(join(__dirname, '../src/pti/dashboard_assets/views.js'), 'utf8');
+const source = ['search.js', 'views.js'].map(asset =>
+  readFileSync(join(__dirname, '../src/pti/dashboard_assets', asset), 'utf8')).join('\n');
 
 function dashboard(items = []) {
   const from = '2026-06-02', to = '2026-06-04';
@@ -126,4 +127,45 @@ test('version details keep older release notes available without showing them as
   assert.match(details, /底层组件/);
   row.summary = '换版本前请备份文件。';
   assert.match(view.versionNotices(['example']).split('<details>')[0], /备份文件/);
+});
+
+test('ordinary task descriptions work without spaces and keep all meaningful terms', () => {
+  const {searchScore} = dashboard();
+  for (const [query, title] of [
+    ['截图翻译', '截图后直接识字、标注和翻译'],
+    ['截图 识别文字', '在截屏中识字'],
+    ['合并讲义', '把几份讲义合成一份'],
+    ['请帮我把录音变成文字', '把短录音转成文字'],
+    ['文献检索', '找论文，整理出处'],
+    ['代码结构图', '把项目结构画成图'],
+    ['工具　ＡＢＣ', 'abc 工具']
+  ]) assert.ok(searchScore(query)(title), query);
+  assert.equal(searchScore('截图翻译')('在截屏中识字'), 0);
+  assert.equal(searchScore('合并讲义')('整理讲义'), 0);
+  assert.equal(searchScore('无关词 截图')('截图翻译'), 0);
+  assert.equal(searchScore('A/B.js')('a b js'), 0);
+  assert.equal(searchScore('[.*]')('普通标题'), 0);
+  assert.ok(searchScore('整理表格')('清理表格') > searchScore('整理表格')('整理文档，检查表格'));
+});
+
+test('rank relevant verified tools first while keeping an exact project or title first', () => {
+  const {searchScore, rankedMatches} = dashboard();
+  const reference = {title: '校对文献出处', source: 'abc/reader'};
+  const tool = {title: '找论文，整理出处', preferred: true, text: '校对文献出处 abc/reader'};
+  const unrelated = {title: '整理表格', preferred: true};
+  const entries = [reference, unrelated, tool];
+  for (const [query, first] of [['文献', tool], ['校对文献出处', reference], ['ABC/reader', reference]]) {
+    const hits = rankedMatches(entries, searchScore(query));
+    assert.equal(hits[0], first);
+    assert.ok(!hits.includes(unrelated));
+  }
+});
+
+test('search for formats without promoting raw project descriptions to the search index', () => {
+  const view = dashboard();
+  view.sourceNames = item => item.repository;
+  const text = view.searchText({brief: {title: '识别扫描件'}, repository:'a/b', capability_name:'Private example PDF and OCR'});
+  assert.ok(view.searchScore('pdf')(text));
+  assert.ok(view.searchScore('文字识别')(text));
+  assert.doesNotMatch(text, /Private/);
 });

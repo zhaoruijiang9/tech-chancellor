@@ -24,7 +24,9 @@ function libraryItems(key) {
 }
 function entityName(item) { return item.brief?.title || item.name || displayName(item.repository); }
 function searchText(item) {
-  return [entityName(item),sourceNames(item),item.brief?.detail,item.brief?.why,item.brief?.advice,
+  // Keep familiar format and application names searchable without showing the full source text.
+  const keywords=String(item.capability_name||'').match(/\b(?:pdf|ocr|pptx?|docx?|xlsx?|excel|csv|markdown|mp[34]|png|jpeg)\b/gi);
+  return [entityName(item),sourceNames(item),keywords?.join(' '),item.brief?.detail,item.brief?.why,item.brief?.advice,
           item.brief?.label,item.brief?.ask,item.name,item.best_route && category(item.best_route)].filter(Boolean).join(' ');
 }
 function cardLabel(item) {
@@ -318,7 +320,8 @@ function filterCapabilities() {
   const key=state.librarySection;
   const modes=['mine','methods','infrastructure'].includes(key);
   const all=libraryItems(key);
-  const list=all.filter(item=>(!state.category||reasonFor(item)===state.category) && matchesText(searchText(item),state.libraryQuery));
+  const score=searchScore(state.libraryQuery);
+  const list=all.filter(item=>(!state.category||reasonFor(item)===state.category) && (!state.libraryQuery||score(searchText(item))));
   const target=app.querySelector('#cap-list');
   const priority=['choice','conditions','permissions','queued','method','try','tested','check','materials','manual','environment','compare'];
   const rank=x=>priority.includes(reasonFor(x)) ? priority.indexOf(reasonFor(x)) : priority.length;
@@ -409,10 +412,11 @@ function renderReviews() {
   filterReviews();
 }
 function filterReviews() {
+  const score=searchScore(state.libraryQuery);
   const list=reviewRows(state.reviewPeriod).filter(x=>state.outcome==='all'||x.outcome===state.outcome);
   const matching=list.filter(x=>(!state.age||x.age===state.age)&&(!state.trial||x.trial===state.trial)
       &&(!state.category||x.reason===state.category)
-      &&(!state.libraryQuery||(x.card&&matchesText(searchText(x.card),state.libraryQuery))))
+      &&(!state.libraryQuery||(x.card&&score(searchText(x.card)))))
     .sort((a,b)=>b.day.localeCompare(a.day));
   app.querySelector('#filter-count').textContent=matching.length+' 项';
   const target=app.querySelector('#review-list');
@@ -599,8 +603,9 @@ function changesPanel(s) {
     </div></div>`).join('')}</div></section>`;
 }
 function versionFeed(summary, query) {
-  const matches=row=>queryMatch([row.source_name,sourceFor(row.source_name)?.brief?.title,
-    row.summary,versionLabel(row),row.old_release_tag,row.new_release_tag].join(' '),query);
+  const score=searchScore(query);
+  const matches=row=>score([row.source_name,sourceFor(row.source_name)?.brief?.title,
+    row.summary,versionLabel(row),row.old_release_tag,row.new_release_tag].join(' '));
   const pending=summary.stale_reviews.filter(matches);
   const done=(summary.version_reviews||[]).filter(matches);
   const tool=row=>sourceFor(row.source_name)?.brief.outcome==='tools';
@@ -680,7 +685,8 @@ function renderActivity(){
 }
 function filterActivity() {
   const s=state.summary, out=app.querySelector('#events'), q=state.activityQuery;
-  const matches=name=>queryMatch((name||'')+' '+(sourceFor(name)?.brief?.title || ''),q);
+  const score=searchScore(q);
+  const matches=name=>score((name||'')+' '+(sourceFor(name)?.brief?.title || ''));
   let content='';
   if (state.activityFilter==='changes') {
     out.innerHTML=versionFeed(s,q);
@@ -692,7 +698,7 @@ function filterActivity() {
     const list=s.recent_discoveries.filter(x=>matches(x.repository));
     if (list.length) content=recentList(list);
   } else {
-    content=state.activity.filter(x=>queryMatch([sourceFor(x.repository)?.brief.title,x.repository,EVENTS[x.machine_status]].join(' '),q)).map(row=>{
+    content=state.activity.filter(x=>score([sourceFor(x.repository)?.brief.title,x.repository,EVENTS[x.machine_status]].join(' '))).map(row=>{
       const title=sourceFor(row.repository)?.brief.title || row.repository || '查找新项目';
       const verb=EVENTS[row.machine_status]||'有一条新记录';
       return `<div class="event-row"><span class="symbol">${icon(row.type==='radar'?'search':'clock')}</span>
@@ -880,8 +886,9 @@ function renderDocuments(){
   filterDocuments();
 }
 function filterDocuments(){
+  const score=searchScore(state.documentQuery);
   const docs=state.documents.filter(item=>(!state.documentCategory||item.category===state.documentCategory)
-    && queryMatch([docName(item),item.title,item.path].join(' '),state.documentQuery));
+    && score([docName(item),item.title,item.path].join(' ')));
   app.querySelector('#filter-count').textContent=docs.length+' 份';
   app.querySelector('#doc-list').innerHTML=docs.length ? `<div class="surface document-library">${docs.map(item=>
     `<a class="document-row" href="#document/${encodeURIComponent(item.path)}">${icon('file')}<strong>${esc(docName(item))}</strong>

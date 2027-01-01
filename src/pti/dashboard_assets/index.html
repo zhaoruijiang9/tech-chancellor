@@ -23,7 +23,7 @@
         <a class="nav-item" href="#documents" data-view="documents"><span data-icon="book"></span>文档</a>
       </nav>
       <div class="chrome-actions">
-        <button class="icon-button" data-action="find" aria-label="全局搜索" title="搜索能力、项目、文档（Ctrl + K）" aria-keyshortcuts="Control+k Meta+k"><span data-icon="search"></span></button>
+        <button class="icon-button" data-action="find" aria-label="全局搜索" title="搜索工具、项目、文档（Ctrl + K）" aria-keyshortcuts="Control+k Meta+k"><span data-icon="search"></span></button>
         <a id="global-health" class="rail-health" href="#system"><span class="pulse-dot"></span><span>核对中</span></a>
         <label class="theme-control"><span data-icon="sun"></span><select id="theme-select" aria-label="界面主题" title="界面主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
         <button class="icon-button" data-action="refresh" title="刷新本地数据" aria-label="刷新本地数据"><span data-icon="refresh"></span></button>
@@ -40,13 +40,14 @@
     </form>
     <label class="search-field"><span data-icon="search"></span>
       <input id="finder-input" role="combobox" aria-autocomplete="list" aria-controls="finder-results" aria-expanded="true"
-             aria-label="搜索能力、项目和文档" autocomplete="off" placeholder="输入关键词、项目名或文档标题">
+             aria-label="搜索工具、项目和文档" autocomplete="off" placeholder="按用途、项目名或文档标题查找">
     </label>
     <p id="finder-hint" role="status"></p>
     <div id="finder-results" role="listbox" aria-label="搜索结果"></div>
-    <div class="finder-foot">↑ ↓ 选择　 Enter 打开　 Esc 关闭</div>
+    <div class="finder-foot">↑ ↓ 选择　回车打开　Esc 关闭</div>
   </dialog>
   <script src="/assets/evidence.js"></script>
+  <script src="/assets/search.js"></script>
   <script src="/assets/views.js"></script>
   <script src="/assets/app.js"></script>
 </body>

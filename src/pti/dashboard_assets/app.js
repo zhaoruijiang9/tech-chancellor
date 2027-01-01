@@ -59,10 +59,6 @@ function sourceNames(item) {
 function summaryText(item) {
   return item.brief?.detail || item.brief?.why || '';
 }
-function queryMatch(text, query) {
-  const haystack = String(text).normalize('NFKC').toLowerCase();
-  return String(query).normalize('NFKC').toLowerCase().trim().split(/\s+/).every(term=>haystack.includes(term));
-}
 function shortTime(value) {
   const day = new Date(value);
   return value && !isNaN(day) ? day.toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}) : '暂无时间';
@@ -368,38 +364,32 @@ async function submitFeedback(button) {
   }
 }
 
-function matchesText(text,query){
-  if(queryMatch(text,query))return true;
-  const aliases={'录音转文字':'录音转成文字','语音':'录音','转录':'转成文字','转文字':'转成文字','文献':'论文','画图':'画成图','听写':'录音','开销':'成本'};
-  let q=query;
-  Object.entries(aliases).forEach(([key,value])=>{q=q.replaceAll(key,value);});
-  return queryMatch(text,q) || (q.length>=3 && queryMatch(text.replace(/[短的]/g,''),q));
-}
 let found=[], cursor=0;
 function showResults(){
-  const q=finderInput.value.trim();
+  const q=finderInput.value.trim(), score=searchScore(q);
   const results=document.querySelector('#finder-results'), hint=document.querySelector('#finder-hint');
   const choices=Object.entries(SECTIONS).map(([key,[label]])=>({title:label,type:'工具箱',link:'#capabilities/'+key}));
   choices.push({title:'查看评审结果',type:'项目',link:'#reviews/all/all'},{title:'查看运行状态',type:'系统',link:'#system'});
   const entries=state.summary?Object.keys(SECTIONS).flatMap(section=>libraryItems(section).map(item=>({
-    title:entityName(item),type:SECTIONS[section][0],text:searchText(item),link:entityRoute(item)
+    title:entityName(item),type:SECTIONS[section][0],text:searchText(item),link:entityRoute(item),
+    source:sourceNames(item),preferred:section==='mine'||section==='methods',isolated:item.requires_isolation
   }))):[];
   if(q && state.summary){
     const known=new Set(entries.map(x=>x.link));
-    entries.push(...state.capabilities.filter(x=>!known.has(entityRoute(x)) && queryMatch(x.repository,q)).map(item=>({
-      title:entityName(item),type:'来源项目',text:item.repository,link:entityRoute(item)
+    entries.push(...state.capabilities.filter(x=>!known.has(entityRoute(x)) && score(x.repository)).map(item=>({
+      title:entityName(item),type:'来源项目',source:item.repository,link:entityRoute(item)
     })));
   }
   const docs=state.documents.map(item=>({title:docName(item),type:'文档',text:item.title+' '+item.path,link:'#document/'+encodeURIComponent(item.path)}));
   const all=q?[...entries,...choices,...docs]:[...choices,...entries.slice(0,2)];
-  const matches=all.filter(item=>matchesText(item.title+' '+item.type+' '+(item.text||''),q));
-  if(q)matches.sort((a,b)=>Number(matchesText(b.title,q))-Number(matchesText(a.title,q)));
+  const matches=q?rankedMatches(all,score):all;
   found=matches.slice(0,30);cursor=0;
   hint.textContent=!q?'常用入口':!matches.length?'没有匹配结果。换个关键词试试。':
     '找到 '+matches.length+' 项'+(matches.length>found.length?'，显示前 30 项':'');
   if(state.docs==='error')hint.textContent+='　暂时无法搜索文档。';
   results.innerHTML=found.map((x,i)=>`<div id="match-${i}" role="option" data-match="${i}">
-    <span>${esc(x.title)}</span><small>${esc(x.type)}</small></div>`).join('');
+    <span>${esc(x.title)}${x.source&&/[a-z]/i.test(q)&&score(x.source)>=3?`<small class="match-source">${esc(x.source)}</small>`:''}</span>
+    <small>${esc(x.type)}${x.isolated?'<span class="match-offline">暂时不能运行</span>':''}</small></div>`).join('');
   highlightResult(0);
 }
 function highlightResult(index) {
