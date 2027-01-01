@@ -86,6 +86,17 @@ class DashboardReadModelTests(unittest.TestCase):
             for probe in (codex, docker):
                 probe.assert_called_with(ttl=0)
 
+    def test_host_handoff_does_not_require_or_probe_a_separate_cli_connection(self):
+        model = DashboardReadModel(self.root)
+        with patch.dict("os.environ", {"PTI_REVIEWER": "HOST"}), \
+                patch("pti.health.probe_codex", side_effect=AssertionError("unrelated network request")), \
+                patch("pti.health.probe_docker", return_value={"status": "STOPPED"}) as docker, \
+                patch("pti.health._task", return_value={"name": "test", "status": "NOT_INSTALLED"}):
+            health = model.runtime(refresh=True)["health"]
+        docker.assert_called_once_with(ttl=0)
+        self.assertEqual(health["runtime_probes"]["codex"]["status"], "NOT_REQUIRED")
+        self.assertNotIn("CODEX_NETWORK_UNREACHABLE", health["issues"])
+
     def test_large_archive_preserves_projects_beyond_the_public_listing_limit(self):
         from pti.opportunity_intelligence import record_opportunity, list_opportunities
         from test_opportunity_intelligence import opportunity

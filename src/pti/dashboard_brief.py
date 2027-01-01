@@ -146,7 +146,7 @@ PURPOSES = (
 
 
 SUGGESTIONS = {
-    "METHOD_TRIAL_RECOMMENDED": ("method", "可以借鉴的做法", "可以先拿一份公开资料做对比，不用安装软件。"),
+    "METHOD_TRIAL_RECOMMENDED": ("method", "建议试试的做法", "可以先拿一份公开资料做对比，不用安装软件。"),
     "PREPARATION_UNAVAILABLE": ("materials", "没能取到材料", "上次没能备齐试用材料，暂时不知道实际效果。"),
     "RUNTIME_UNAVAILABLE": ("environment", "试用环境没准备好", "用来安全测试的环境暂时不可用，工具本身还没有结论。"),
     "NOT_AUTO_PREPARABLE": ("manual", "需要单独准备", "现有的自动测试办法不适合这个项目，需要另找试用办法。"),
@@ -174,7 +174,7 @@ def _reason(card, owned, method):
     if owned:
         if "USED" in owned["personal_states"]:
             return "used", "实际用过", "已有完成实际任务的记录。"
-        return "ready", "可以使用", "已在限定范围内验证，还没有实际使用记录。"
+        return "ready", "已用样例验证", "已在限定范围内验证，还没有实际使用记录。"
     if method:
         return "method_used", "做法已用过", "只借鉴了其中的做法，没有因此安装整个项目。"
     if category == "HUMAN_DECISION":
@@ -192,7 +192,10 @@ def _reason(card, owned, method):
             return "manual", "文件太大", "超出自动试用的大小限制，需要挑选更小的样例。"
         return SUGGESTIONS.get(action, SUGGESTIONS["TRIAL_RECOMMENDED"])
     if category == "VALIDATION_FAILED":
-        return "failed", "验证没通过", "上一次验证没有通过，暂不使用。"
+        if trial == "none":
+            return "failed", "检查没通过，尚无试用记录", "上次检查没通过，还不能判断软件的实际效果。"
+        if trial != "incomplete":
+            return "failed", "验证没通过", "上一次验证没有通过，暂不使用。"
     if card.get("semantic_action") == "PENDING_EXTERNAL_REVIEW":
         return "waiting", "还没评完", "只做过初步筛选，暂时没有结论。"
     if category == "WATCHLIST":

@@ -101,6 +101,15 @@ class BriefTests(unittest.TestCase):
         self.assertNotIn("MCP", str(card["brief"]))
         self.assertNotIn("detail", card["brief"])
 
+    def test_failed_check_does_not_imply_a_completed_software_trial(self):
+        cards = [{"repository": f"owner/item{i}", "human_category": "VALIDATION_FAILED", "trial_record": trial}
+                 for i, trial in enumerate(["none", "incomplete", "little"])]
+        explain(self.root, self.summary, cards, {})
+        self.assertIn("尚无试用记录", cards[0]["brief"]["label"])
+        self.assertEqual(cards[1]["brief"]["reason"], "incomplete")
+        self.assertEqual(cards[2]["brief"]["label"], "验证没通过")
+        self.assertTrue(all(c["brief"]["outcome"] == "held" for c in cards))
+
     def test_plain_language_is_available_without_local_notes(self):
         card = {"repository": "owner/tool", "human_category": "EVALUATION_SUGGESTED",
                 "opportunity": {"what_it_enables": "逐条核对引文", "why_people_care": "找出没有出处的数字。",

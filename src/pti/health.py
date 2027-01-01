@@ -13,6 +13,58 @@ from .runtime_probe import process_metrics, probe_codex, probe_docker
 from .heartbeat import latest as latest_heartbeat
 
 
+def _read_cycle(root, path):
+    from .opportunity_intelligence import _digest
+    from .protected_roots import check_target
+
+    if check_target(root, path) != path or path.stat().st_size > 200_000:
+        raise ValueError("AUTONOMOUS_HEALTH_PATH_OR_SIZE")
+    loop = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(loop, dict) or loop.get("evidence_digest") != _digest(
+        {k: v for k, v in loop.items() if k != "evidence_digest"}
+    ):
+        raise ValueError("AUTONOMOUS_HEALTH_DIGEST")
+    return loop
+
+
+def _blocked_trial_runs(root, latest):
+    """Bounded streak of recorded stops. No claim about scheduler origin or missing days."""
+    from heapq import nlargest
+
+    def blocked(run):
+        trial = run.get("automatic_trial")
+        return (run.get("execution_origin") == "CLI_OR_SCHEDULER_UNVERIFIED"
+                and type(run.get("trials_run")) is int and run["trials_run"] == 0
+                and isinstance(trial, dict) and trial.get("status") == "RUNTIME_UNAVAILABLE")
+
+    if not blocked(latest):
+        return 0
+    count = 1
+    try:
+        # latest.json duplicates one immutable cycle. Only extend backwards
+        # through that exact cycle and a strictly older, intact chain.
+        directory = root / "state" / "autonomous-loop"
+        paths = nlargest(30, directory.glob("cycle-*.json"), key=lambda p: p.lstat().st_mtime_ns)
+        if not paths or paths[0].stem != "cycle-" + latest["cycle_id"]:
+            return count
+        if _read_cycle(root, paths[0])["evidence_digest"] != latest["evidence_digest"]:
+            return count
+        previous = datetime.fromisoformat(latest["completed_at"].replace("Z", "+00:00"))
+        for path in paths[1:]:
+            run = _read_cycle(root, path)
+            if not blocked(run) or path.stem != "cycle-" + run["cycle_id"]:
+                break
+            when = datetime.fromisoformat(run["completed_at"].replace("Z", "+00:00"))
+            if not when.tzinfo or when >= previous:
+                break
+            previous = when
+            count += 1
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        # A bad historical file cannot discredit the verified latest receipt.
+        pass
+    return count
+
+
 def growth_projection(root, loop):
     """Implementation evidence is separate from OS-proven autonomous adoption."""
     policy='AUTONOMOUS_CAPABILITY_GROWTH_V1'
@@ -125,8 +177,11 @@ def _scheduler_evidence(names: list[str]) -> dict:
     # neither querying health nor updating the dashboard can trigger a task.
     script = r"""$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$service = New-Object -ComObject Schedule.Service
+$service.Connect()
+$folder = $service.GetFolder('\PersonalTechIntelligence')
 $rows = foreach ($name in TASK_NAMES) {
-    $task = Get-ScheduledTask -TaskPath '\PersonalTechIntelligence\' -TaskName ($name.Split('\')[-1])
+    $task = $folder.GetTask($name.Split('\')[-1])
     $eventStatus = 'READABLE'
     $events = @()
     try {
@@ -141,7 +196,7 @@ $rows = foreach ($name in TASK_NAMES) {
         [pscustomobject]@{id=$_.Id;record_id=$_.RecordId;at=[string]$xml.Event.System.TimeCreated.SystemTime;
             instance_id=$(if ($data.InstanceId) {$data.InstanceId} else {$data.TaskInstanceId});result_code=$data.ResultCode}
     })
-    [pscustomobject]@{name=$name;start_when_available=$task.Settings.StartWhenAvailable;event_status=$eventStatus;events=$records}
+    [pscustomobject]@{name=$name;start_when_available=$task.Definition.Settings.StartWhenAvailable;event_status=$eventStatus;events=$records}
 }
 ConvertTo-Json -InputObject @($rows) -Depth 5 -Compress
 """.replace("TASK_NAMES", "@(" + ",".join("'" + name.replace("'", "''") + "'" for name in names) + ")")
@@ -403,13 +458,7 @@ def health_report(root: str | Path, *, cards=None, refresh_probes=False) -> dict
     loop_path = state/'autonomous-loop/latest.json'
     if loop_path.exists():
         try:
-            from .protected_roots import check_target
-            if check_target(root,loop_path) != loop_path or loop_path.stat().st_size > 200000:
-                raise ValueError('AUTONOMOUS_HEALTH_PATH_OR_SIZE')
-            loop = json.loads(loop_path.read_text(encoding='utf-8'))
-            from .opportunity_intelligence import _digest
-            if loop.get('evidence_digest') != _digest({k:v for k,v in loop.items() if k!='evidence_digest'}):
-                raise ValueError('AUTONOMOUS_HEALTH_DIGEST')
+            loop = _read_cycle(root, loop_path)
             autonomous = {'status':loop['loop_status'],'last_cycle':loop['cycle_id'],
                           'completed_at':loop['completed_at'],'signals_seen':loop['collection']['signals_seen'],
                           'opportunities_created':loop['opportunities_created'],
@@ -424,13 +473,14 @@ def health_report(root: str | Path, *, cards=None, refresh_probes=False) -> dict
                 'unavailable': sum(x.get('intake') == 'METADATA_UNAVAILABLE' for x in leads),
                 'deferred': sum(x.get('intake') == 'METADATA_BUDGET_DEFERRED' for x in leads)}
             autonomous['trial_status'] = loop.get('automatic_trial', {}).get('status')
+            autonomous['blocked_trial_runs'] = _blocked_trial_runs(root, loop)
             autonomous['capability_growth']=growth_projection(root,loop)
             if loop['loop_status']=='PARTIAL_FAILURE':
                 issues.append('AUTONOMOUS_LOOP_PARTIAL_FAILURE')
                 background_issues.append('AUTONOMOUS_LOOP_PARTIAL_FAILURE')
                 if status in {'HEALTHY','DEGRADED_HISTORY_ONLY'}:
                     status='DEGRADED'
-        except (OSError,ValueError,KeyError,TypeError):
+        except (OSError,ValueError,KeyError,TypeError,AttributeError,RecursionError):
             status = 'NOT_EVALUATED'
             autonomous = {'status':'NOT_EVALUATED','last_cycle':None}
             issues.append('AUTONOMOUS_LOOP_HEALTH_INVALID')
@@ -449,11 +499,15 @@ def health_report(root: str | Path, *, cards=None, refresh_probes=False) -> dict
         except (KeyError, TypeError, ValueError):
             pass
     options = {"ttl": 0} if refresh_probes else {}
-    probes = {"codex": probe_codex(**options), "docker": probe_docker(**options)}
+    # A HOST handoff uses a local review packet and does not invoke the CLI.
+    # A direct connection from this process cannot diagnose the host's network.
+    cli = ({"status": "NOT_REQUIRED", "network": None, "target": None, "via": None}
+           if handoffs["reviewer"] == "HOST" else probe_codex(**options))
+    probes = {"codex": cli, "docker": probe_docker(**options)}
     if probes["codex"].get("network") == "UNREACHABLE":
         issues.append("CODEX_NETWORK_UNREACHABLE")
     from .secure_execution import secure_execution_status
-    probes["secure_execution"] = secure_execution_status(root)
+    probes["secure_execution"] = secure_execution_status(root, docker=probes["docker"])
     return {"status": status, "active_pending": active, "pipeline_stalled": stalled, "locks": locks, "tasks": tasks,
             'autonomous_intelligence':autonomous, 'reviewer': handoffs['reviewer'],
             'host_waiting': handoffs['waiting'], 'host_ready': handoffs['answer_present'],

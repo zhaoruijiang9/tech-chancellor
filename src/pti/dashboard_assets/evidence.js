@@ -94,8 +94,8 @@ function technicalSystem(container) {
   }
   if (h.reviewer === 'HOST') {
     var waiting = h.host_waiting || 0, ready = h.host_ready || 0, blocked = h.host_needs_attention || 0;
-    observation('H', '宿主评审', '未答复 ' + waiting + ' · 答复待校验 ' + ready + ' · 需复核 ' + blocked +
-      ' · 运行 host-review --pending 查看待办', blocked ? 'DEGRADED' : waiting + ready ? 'PENDING' : 'OK',
+    observation('H', '由当前助手评审', '等评审 ' + waiting + ' 项 · 等核对 ' + ready + ' 项 · 需复查 ' + blocked +
+      ' 项。通过本地文件交接，无需单独连接命令行服务。', blocked ? 'DEGRADED' : waiting + ready ? 'PENDING' : 'OK',
       blocked ? '需复核' : waiting + ready ? '有待办' : '暂无待办');
   }
   var inventory = h.local_observation || {};
@@ -142,7 +142,7 @@ function technicalSystem(container) {
       frontier.status, failure.code ? '检查未完成' : {SUCCESS:'已检查',NOT_MODIFIED:'无变化',IDLE:'本轮无需检查'}[frontier.status]);
   }
   var probes = h.runtime_probes || {};
-  if (probes.codex) {
+  if (probes.codex && probes.codex.status !== 'NOT_REQUIRED') {
     var codexState = probes.codex.status === 'NOT_CONFIGURED' ? 'NOT_CONFIGURED' : (probes.codex.network === 'REACHABLE' ? 'REACHABLE' : 'UNREACHABLE');
     var codexText = probes.codex.status === 'NOT_CONFIGURED' ? '可选组件 · 未配置 Codex CLI' : 'TCP 探测 ' + (probes.codex.target || '') + ' · ' + (probes.codex.via || 'DIRECT');
     container.querySelector('.runtime-panel').insertAdjacentHTML('beforeend', '<div class="runtime-row"><span class="runtime-icon">X</span><div><strong>Codex · 端点探测</strong><p>' + esc(codexText) + '</p></div>' + chip(codexState, {REACHABLE:'可连通',UNREACHABLE:'探测未通过',NOT_CONFIGURED:'未配置'}[codexState]) + '</div>');

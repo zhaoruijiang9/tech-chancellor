@@ -159,6 +159,9 @@ a.outcome:hover {color:var(--accent);background:var(--paper-2)}
 .reason-breakdown meter::-webkit-meter-optimum-value {background:var(--sage);border-radius:4px}
 .library-toolbar[hidden] {display:none}
 .trial-summary {font-size:15px;margin:10px 0 17px;padding:12px 17px;border-radius:11px;color:var(--ink);background:var(--accent-soft)}
+.trial-stop {display:flex;gap:7px;align-items:center;width:fit-content;min-height:32px;margin-top:6px;color:var(--warning);font-size:14px}
+.trial-stop b {text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.trial-stop .line-icon {width:17px;flex:none}
 .plain-note,.description {color:var(--muted);font-size:14px;margin-top:10px}
 
 /* Search and the library */
@@ -175,6 +178,8 @@ a.outcome:hover {color:var(--accent);background:var(--paper-2)}
 .library-toolbar .switch [aria-pressed=true],.activity-toolbar .switch [aria-pressed=true] {background:var(--accent-soft);box-shadow:none}
 .library-toolbar select,.search-field {display:flex;align-items:center;gap:9px;min-height:44px;background:var(--paper);border:1px solid var(--line-strong);padding:0 14px;border-radius:11px}
 .library-toolbar select {max-width:100%;cursor:pointer}
+.descriptions-toggle {min-height:40px;white-space:nowrap;padding:0 5px}
+.descriptions-toggle:hover {text-decoration:underline;text-underline-offset:4px}
 .search-field {width:min(100%,360px);color:var(--muted);cursor:text}
 .search-field input {border:none;padding:0;min-width:0;flex:1;background:transparent;color:var(--ink);height:42px}
 .search-field input::placeholder {opacity:1;color:var(--muted)}
@@ -191,10 +196,13 @@ body[data-isolation=offline] .runtime-badge>.ok {display:none}
 body[data-isolation=offline] .runtime-badge>.warn {display:inline-flex}
 .runtime-note {font-size:14px;margin:12px 0;padding:10px 14px;border-radius:10px;color:var(--muted);background:var(--paper-2)}
 body[data-isolation=offline] .runtime-note {display:block;color:var(--warning);background:var(--warning-soft)}
-body[data-isolation=offline] .runtime-note a {display:flex;align-items:center;gap:9px}
+body[data-isolation=offline] .runtime-note a,
+body[data-isolation=unknown] .runtime-note a {display:flex;align-items:center;gap:9px}
+body[data-isolation=offline] .runtime-unknown,
+body[data-isolation=unknown] .runtime-offline {display:none}
 .runtime-note a b {white-space:nowrap;text-decoration:underline;text-underline-offset:3px}
 body[data-isolation=loading] .runtime-note,body[data-isolation=loading] .runtime-pending,
-body[data-isolation=unknown] .runtime-note,body[data-isolation=unknown] .runtime-unknown {display:block}
+body[data-isolation=unknown] .runtime-note {display:block}
 .status-chip.ok {color:var(--accent-strong);background:var(--accent-soft)}
 .status-chip.warn {color:var(--warning);background:var(--warning-soft)}
 .status-chip.bad {color:var(--danger);background:var(--danger-soft)}

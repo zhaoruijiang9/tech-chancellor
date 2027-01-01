@@ -80,7 +80,10 @@ function displayName(repo) { return NAME_MAP[repo] || String(repo || '未命名�
 function category(value) { return CATEGORY_MAP[value] || String(value || '其他').replace(/_/g, ' '); }
 function getJSON(url) { return fetch(url, {cache:'no-store'}).then(function (response) { if (!response.ok) throw new Error(response.statusText); return response.json(); }); }
 function postJSON(url, payload) { return fetch(url, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}).then(function (response) { return response.json().then(function (body) { if (!response.ok) throw new Error(body.error || response.statusText); return body; }); }); }
-function quietState(title, detail) { return '<div class="quiet-state"><span class="quiet-mark">✓</span><div><strong>' + esc(title) + '</strong><p>' + esc(detail) + '</p></div></div>'; }
+function quietState(title, detail, symbol='layers') {
+  return `<div class="quiet-state"><span class="quiet-mark">${icon(symbol)}</span>
+    <div><strong>${esc(title)}</strong><p>${esc(detail)}</p></div></div>`;
+}
 function viewHeader(kicker, title, subtitle, extra) { return '<div class="page-head"><div><span class="kicker">' + esc(kicker) + '</span><h1>' + esc(title) + '</h1><p>' + esc(subtitle) + '</p></div>' + (extra || '') + '</div>'; }
 function entityRoute(item) { return item.capability_id ? '#ability/' + encodeURIComponent(item.capability_id) : item.method_id ? '#method/' + encodeURIComponent(item.method_id) : '#capability/' + encodeURIComponent(item.repository); }
 function entityStatus(item) { return item.method_id ? 'ADOPTED_METHOD' : item.capability_id ? ((item.personal_states || []).indexOf('USED') >= 0 ? 'USED' : 'USABLE') : item.human_category; }
@@ -105,7 +108,7 @@ function initTheme() {
 
 const finder=document.querySelector('#finder'), finderInput=document.querySelector('#finder-input');
 const refreshButton=document.querySelector('[data-action="refresh"]');
-const defaultFilters={libraryQuery:'',category:'',trial:'',age:'',limit:30,activityQuery:'',documentQuery:'',documentCategory:''};
+const defaultFilters={libraryQuery:'',category:'',descriptions:null,trial:'',age:'',limit:30,activityQuery:'',documentQuery:'',documentCategory:''};
 const notices=document.querySelector('#notice');
 let noticeTimer;
 function announce(message,error=false) {
@@ -175,8 +178,11 @@ function renderRoute(route) {
       state.reviewPeriod=Object.hasOwn(PERIODS,key)?key:'all';
       state.outcome=Object.hasOwn(OUTCOMES,value)?value:'all';
       if(!history.state?.filters) {
-        if(/^[a-z_]+$/.test(reason))state.category=reason;
-        if(state.reviewPeriod==='recent'&&Object.hasOwn(AGES,age))state.age=age;
+        if(reason==='trials'&&Object.hasOwn(TRIALS,age))state.trial=age;
+        else {
+          if(/^[a-z_]+$/.test(reason))state.category=reason;
+          if(state.reviewPeriod==='recent'&&Object.hasOwn(AGES,age))state.age=age;
+        }
       }
       markView('capabilities','评审结果'); renderReviews(); break;
     case 'method':
@@ -227,9 +233,7 @@ function updateHealth(){
   const status=document.querySelector('#global-health');
   const h=state.summary?.health;
   const ok=state.runtime==='ok';
-  const runner=ok?h.runtime_probes?.docker?.status:'';
-  document.body.dataset.isolation=state.runtime==='loading'?'loading':runner==='RUNNING'?'ready':
-    ['STOPPED','NOT_INSTALLED'].includes(runner)?'offline':'unknown';
+  document.body.dataset.isolation=state.runtime==='loading'?'loading':ok?isolationState(h):'unknown';
   const issues=ok?systemIssues(h).length:0;
   const success=ok&&!issues&&h.status==='HEALTHY';
   const summary=state.runtime==='loading'?'核对中':!ok?'状态未知':issues?issues+' 类提醒':success?'运行正常':'待核实';
@@ -237,6 +241,7 @@ function updateHealth(){
   status.querySelector('span:last-child').textContent=summary;
   status.setAttribute('aria-label','运行状态，'+summary);
   status.title=summary;
+  for(const slot of app.querySelectorAll('[data-trial-stop]'))slot.innerHTML=trialStopLink();
 }
 let runtimeRequest=0, docRequest=0;
 async function loadRuntime(refresh=false) {
@@ -498,6 +503,12 @@ function handleButton(button) {
     app.querySelector('#scan-detail').innerHTML=scanDetail(state.summary.recent_scans[Number(d.scan)]);return;
   }
   switch(d.action){
+    case 'toggle-descriptions':{
+      state.descriptions=!showDescriptions();
+      button.textContent=state.descriptions?'只看标题':'展开说明';
+      button.setAttribute('aria-expanded',String(state.descriptions));
+      filterCapabilities();break;
+    }
     case 'refresh':load();break;
     case 'reload-status':loadRuntime(true);break;
     case 'reload-docs':loadDocs();break;

@@ -157,6 +157,38 @@ class SecureExecutionTests(unittest.TestCase):
                 DockerWSL2Backend(root)
             popen.assert_not_called()
 
+    def test_dashboard_compares_engine_to_receipt_without_starting_it(self):
+        with tempfile.TemporaryDirectory() as d, patch('subprocess.Popen') as process:
+            root = Path(d).resolve()
+            client = root / "docker.exe"
+            client.touch()
+            config = self.receipt_fixture(root)
+            config['docker_path'] = str(client)
+            evidence = root / 'state/containment-evidence.json'
+            receipt = json.loads(evidence.read_bytes())
+            receipt["backend"] = {"ServerVersion": "29", "KernelVersion": "6-WSL2"}
+            evidence.write_bytes(json.dumps(receipt).encode())
+            config['verification_sha256'] = hashlib.sha256(evidence.read_bytes()).hexdigest()
+            (root / 'state/secure_execution.local.json').write_text(json.dumps(config))
+            info = dict(receipt["backend"], OSType="linux", MemoryLimit=True, PidsLimit=True, CpuCfsQuota=True)
+
+            def report(**updates):
+                probe = {"status": "RUNNING", "engine": dict(info, **updates)}
+                return secure_execution_status(root, docker=probe)["runtime_health"]
+
+            with patch('pti.secure_execution.shutil.which', return_value=str(client)):
+                self.assertEqual(report(), "ENGINE_MATCH")
+                self.assertEqual(report(ServerVersion="30"), "BACKEND_CHANGED_REPEAT_CONTAINMENT_TEST")
+                self.assertEqual(report(KernelVersion="7-WSL2"), "BACKEND_CHANGED_REPEAT_CONTAINMENT_TEST")
+                self.assertEqual(report(OSType="windows"), "WSL2_LINUX_BACKEND_REQUIRED")
+                self.assertEqual(report(PidsLimit=False), "RESOURCE_LIMIT_SUPPORT_REQUIRED")
+                self.assertEqual(secure_execution_status(root, docker={"status": "RUNNING"})["runtime_health"],
+                                 "ENGINE_UNCONFIRMED")
+            with patch('pti.secure_execution.shutil.which', return_value=None):
+                self.assertEqual(report(), "CLIENT_UNCONFIRMED")
+            process.assert_not_called()
+            self.assertFalse((root / 'state/secure_execution/docker-config').exists())
+
     def test_untested_image_cannot_be_added_to_allowlist(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

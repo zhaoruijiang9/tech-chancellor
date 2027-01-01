@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import shutil
 import socket
 import subprocess
+import tempfile
 import time
 from ctypes import wintypes
+from pathlib import Path
 from urllib.parse import urlparse
 
 _CACHE: dict[str, tuple[float, dict]] = {}
@@ -81,23 +84,54 @@ def probe_codex(ttl: float = 300.0) -> dict:
     return _cached("codex", ttl, run)
 
 
+def _local_docker_info(executable: str) -> dict:
+    """Read only the local engine used for PTI. Never inherit a remote context."""
+    from .secure_execution import DockerWSL2Backend, ENDPOINT
+
+    with tempfile.TemporaryDirectory(prefix="pti-engine-info-") as folder:
+        completed = subprocess.run(
+            [executable, "--host", ENDPOINT, "info", "--format", "{{json .}}"],
+            env=DockerWSL2Backend.client_environment(Path(folder)),
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=4, check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    if completed.returncode:
+        diagnostic = (completed.stderr or "").lower()
+        # Permission and client errors are not proof that the engine stopped.
+        stopped = any(text in diagnostic for text in (
+            "cannot find the file specified", "daemon not running", "connection refused",
+            "系统找不到指定的文件", "无法找到指定的文件",
+        ))
+        return {"status": "STOPPED" if stopped else "UNKNOWN", "server_version": None}
+    info = json.loads(completed.stdout)
+    if not isinstance(info, dict) or not isinstance(info.get("ServerVersion"), str) or not info["ServerVersion"]:
+        return {"status": "UNKNOWN", "server_version": None}
+    # The full response can include account, registry, network and path details.
+    facts = {key: info.get(key) is True for key in ("MemoryLimit", "PidsLimit", "CpuCfsQuota")}
+    for key in ("OSType", "KernelVersion", "ServerVersion"):
+        value = info.get(key)
+        facts[key] = value if isinstance(value, str) and 0 < len(value) <= 140 else ""
+    return {"status": "RUNNING", "server_version": facts["ServerVersion"], "engine": facts}
+
+
 def probe_docker(ttl: float = 300.0) -> dict:
     def run() -> dict:
-        executable = shutil.which("docker")
+        executable = shutil.which("docker.exe" if os.name == "nt" else "docker")
         if not executable:
             return {"status": "NOT_INSTALLED", "server_version": None}
         try:
+            if os.name == "nt":
+                return _local_docker_info(executable)
             completed = subprocess.run(
                 [executable, "version", "--format", "{{.Server.Version}}"],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=4,
                 check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-        except (OSError, subprocess.TimeoutExpired):
+        except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
             return {"status": "UNKNOWN", "server_version": None}
         if completed.returncode == 0 and completed.stdout.strip():
             return {"status": "RUNNING", "server_version": completed.stdout.strip()[:80]}
-        detail = (completed.stderr or completed.stdout or "").strip().splitlines()
-        return {"status": "STOPPED", "server_version": None,
-                "detail": detail[-1].replace("\ufffd", "?")[:200] if detail else ""}
+        return {"status": "STOPPED", "server_version": None}
 
     return _cached("docker", ttl, run)

@@ -173,13 +173,45 @@ def _verified_config(root: Path) -> tuple[dict, dict]:
         raise SandboxRejected('CONTAINMENT_RECEIPT_MISSING_OR_INVALID') from error
 
 
-def secure_execution_status(root: str | Path) -> dict:
+def _engine_health(info: dict, proof: dict) -> dict:
+    if info.get('OSType') != 'linux' or 'WSL2' not in info.get('KernelVersion', ''):
+        raise SandboxRejected('WSL2_LINUX_BACKEND_REQUIRED')
+    for key in ('KernelVersion', 'ServerVersion'):
+        if info.get(key) != proof['backend'].get(key):
+            raise SandboxRejected('BACKEND_CHANGED_REPEAT_CONTAINMENT_TEST')
+    if not all(info.get(key) for key in ('MemoryLimit', 'PidsLimit', 'CpuCfsQuota')):
+        raise SandboxRejected('RESOURCE_LIMIT_SUPPORT_REQUIRED')
+    return {'status': 'HEALTHY', 'backend': BACKEND,
+            'server_version': info['ServerVersion'], 'kernel': info['KernelVersion']}
+
+
+def _observed_health(config: dict, proof: dict, docker: dict | None) -> str:
+    if not docker or docker.get('status') != 'RUNNING':
+        return 'CHECKED_AT_EXECUTION'
+    info = docker.get('engine')
+    if not isinstance(info, dict):
+        return 'ENGINE_UNCONFIRMED'
+    try:
+        client = shutil.which('docker.exe')
+        pinned = Path(config['docker_path'])
+        if not client or not pinned.is_absolute() or not pinned.samefile(client):
+            return 'CLIENT_UNCONFIRMED'
+        _engine_health(info, proof)
+        return 'ENGINE_MATCH'
+    except SandboxRejected as error:
+        return str(error)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return 'ENGINE_UNCONFIRMED'
+
+
+def secure_execution_status(root: str | Path, *, docker: dict | None = None) -> dict:
     """Read only local evidence; a dashboard request never starts Docker."""
     try:
-        _, proof = _verified_config(Path(root))
+        config, proof = _verified_config(Path(root))
         return {'status': 'VERIFIED_RECEIPT', 'backend': BACKEND,
                 'label': '隔离验证已通过', 'verified_at': proof.get('finished_utc'),
-                'runtime_health': 'CHECKED_AT_EXECUTION', 'scope': 'bounded offline execution only'}
+                'runtime_health': _observed_health(config, proof, docker),
+                'scope': 'bounded offline execution only'}
     except (SandboxRejected, OSError) as error:
         return {'status': 'UNCONFIGURED' if str(error) == 'SANDBOX_NOT_CONFIGURED' else 'NOT_VERIFIED',
                 'backend': None, 'label': '未配置' if str(error) == 'SANDBOX_NOT_CONFIGURED' else '验证证据不可用',
@@ -262,15 +294,7 @@ class DockerWSL2Backend:
     def health(self) -> dict:
         _, text, _ = self._call('info', '--format', '{{json .}}')
         info = json.loads(text)
-        if info.get('OSType') != 'linux' or 'WSL2' not in info.get('KernelVersion', ''):
-            raise SandboxRejected('WSL2_LINUX_BACKEND_REQUIRED')
-        for key in ('KernelVersion', 'ServerVersion'):
-            if info.get(key) != self.proof['backend'].get(key):
-                raise SandboxRejected('BACKEND_CHANGED_REPEAT_CONTAINMENT_TEST')
-        if not all(info.get(key) for key in ('MemoryLimit', 'PidsLimit', 'CpuCfsQuota')):
-            raise SandboxRejected('RESOURCE_LIMIT_SUPPORT_REQUIRED')
-        return {'status': 'HEALTHY', 'backend': BACKEND,
-                'server_version': info['ServerVersion'], 'kernel': info['KernelVersion']}
+        return _engine_health(info, self.proof)
 
     def prepare(self, spec: ExecutionContract, snapshot: Path, input_text: str, job_id: int) -> Path:
         ExecutionContract.from_dict(spec.to_dict())

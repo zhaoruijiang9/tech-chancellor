@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -13,6 +14,44 @@ from pti.storage import Database
 
 
 class HealthReportTests(unittest.TestCase):
+    def test_blocked_trials_count_only_the_intact_latest_sequence(self):
+        from pti.health import _blocked_trial_runs
+        from pti.opportunity_intelligence import _digest
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            directory = root / "state/autonomous-loop"
+            directory.mkdir(parents=True)
+
+            def receipt(n, **overrides):
+                cycle = {"cycle_id": f"opportunity-{n:012x}", "trials_run": 0,
+                         "completed_at": f"2026-12-01T00:00:{n:02d}Z",
+                         "execution_origin": "CLI_OR_SCHEDULER_UNVERIFIED",
+                         "automatic_trial": {"status": "RUNTIME_UNAVAILABLE"}, **overrides}
+                cycle["evidence_digest"] = _digest(cycle)
+                path = directory / ("cycle-" + cycle["cycle_id"] + ".json")
+                path.write_text(json.dumps(cycle), encoding="utf8")
+                os.utime(path, (1_700_000_000 + n, 1_700_000_000 + n))
+                return cycle
+
+            receipt(1)
+            receipt(2, trials_run=1)
+            receipt(3)
+            latest = receipt(4)
+            self.assertEqual(_blocked_trial_runs(root, latest), 2)
+            receipt(2, execution_origin="DEVELOPMENT")
+            self.assertEqual(_blocked_trial_runs(root, latest), 2)
+            receipt(2)
+            # Corrupt the middle receipt while preserving the file order.
+            victim = directory / "cycle-opportunity-000000000002.json"
+            victim.write_text(victim.read_text(encoding="utf8").replace("2026-", "2025-"), encoding="utf8")
+            os.utime(victim, (1_700_000_002, 1_700_000_002))
+            self.assertEqual(_blocked_trial_runs(root, latest), 2)
+            receipt(2)
+            self.assertEqual(_blocked_trial_runs(root, latest), 4)
+            self.assertEqual(_blocked_trial_runs(root, dict(latest, trials_run=2)), 0)
+            self.assertEqual(_blocked_trial_runs(root, dict(latest, evidence_digest="bad")), 1)
+            self.assertEqual(_blocked_trial_runs(root, receipt(5, automatic_trial={"status": "IDLE"})), 0)
+
     def test_scheduler_detection_uses_structured_facts_instead_of_localized_labels(self):
         name = r"\PersonalTechIntelligence\PTI-Radar-Scan"
         facts = {"name": name, "status": "Ready", "last_result": "2147946720",

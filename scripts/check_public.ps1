@@ -19,6 +19,8 @@ foreach ($file in (git ls-files '*.js')) {
     node --check $file
     if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax failed: $file" }
 }
+node --test tests/dashboard_views.test.js
+if ($LASTEXITCODE -ne 0) { throw 'Dashboard behavior tests failed' }
 foreach ($file in (git ls-files '*.ps1')) {
     $tokens = $null
     $errors = $null

@@ -2,21 +2,15 @@
 
 const SECTIONS = {
   mine: ['已验证工具', '这些工具在指定任务里试过。点开能看到用途，也能复制示例。'],
-  methods: ['借鉴的做法', '这些做法已经用在实际任务中，不用安装原项目。'],
+  methods: ['已用的做法', '这些做法已经用在实际任务中，不用安装原项目。'],
   pending: ['待处理', '只需要决定标着“等你选择”的项目。权限受限的项目会保持停用。'],
   suggestions: ['值得试试', '还没加入工具箱，先看能帮什么忙、为什么还没用上。'],
   archive: ['暂时搁置', '包括只留作参考、暂时用不上，以及试过但没带来改善的项目。'],
   infrastructure: ['后台功能', '这些功能负责保护试用环境，不计入你能直接用的工具。']
 };
-const OUTCOMES = {tools:'已验证', methods:'借鉴做法', pending:'待处理', ideas:'值得试试', held:'暂时搁置', missing:'记录待补'};
+const OUTCOMES = {tools:'已验证', methods:'已用做法', pending:'待处理', ideas:'值得试试', held:'暂时搁置', missing:'记录待补'};
 const PERIODS = {recent:'近三天', all:'全部时间'};
 const ACTIONS = {APPROVE_FOR_REVIEW:'继续评估', WATCH:'先留着', NOT_USEFUL:'暂时不用', TOO_RISKY:'风险太大'};
-const WORK_TYPES = {
-  method:'可以直接借鉴', try:'值得试一次', tested:'小范围试过',
-  materials:'下载没成功', compare:'需要重新比较', environment:'试用环境没准备好',
-  manual:'需要单独准备', check:'还没有结论', choice:'等你选择', permissions:'权限受限',
-  conditions:'需要补充条件', queued:'后台正在处理', used:'实际用过', ready:'可以使用'
-};
 
 function libraryItems(key) {
   if (key === 'mine') return state.summary.capability_entities.filter(x=>x.personal_states.some(v=>v==='AVAILABLE'||v==='USED'));
@@ -47,12 +41,21 @@ function badge(item, showRuntime=true) {
   if (!showRuntime || !item.requires_isolation) return normal;
   return `<span class="runtime-badge">${normal}<span class="status-chip warn">暂时不能运行</span></span>`;
 }
+function isolationState(h) {
+  const probes=h?.runtime_probes||{};
+  const runner=probes.docker?.status, receipt=probes.secure_execution;
+  if(['STOPPED','NOT_INSTALLED'].includes(runner))return 'offline';
+  if(runner!=='RUNNING'||!receipt)return 'unknown';
+  if(receipt.status!=='VERIFIED_RECEIPT')return 'offline';
+  if(receipt.runtime_health==='ENGINE_MATCH')return 'ready';
+  return ['BACKEND_CHANGED_REPEAT_CONTAINMENT_TEST','WSL2_LINUX_BACKEND_REQUIRED',
+          'RESOURCE_LIMIT_SUPPORT_REQUIRED'].includes(receipt.runtime_health)?'offline':'unknown';
+}
 function runtimeNotice(count, single=false) {
   if (!count) return '';
   return `<div class="runtime-note" role="status">
-    <a href="#system">${icon('shield')}<span>${single?'这项工具':count+' 项工具'}需要隔离环境，目前无法运行。<b>查看原因</b></span></a>
+    <a href="#system">${icon('shield')}<span><span class="runtime-offline">${single?'这项工具':count+' 项工具'}需要隔离环境，目前无法运行。</span><span class="runtime-unknown">还不能确认试用环境是否可用。</span><b>查看原因</b></span></a>
     <span class="runtime-pending">正在检查运行条件…</span>
-    <span class="runtime-unknown">暂时无法确认隔离环境是否已启动。</span>
   </div>`;
 }
 function reviewRows(period) {
@@ -61,7 +64,8 @@ function reviewRows(period) {
     .filter(p=>period==='all'||(p.date>=model.from&&p.date<=model.to))
     .map(p=>{
       const card=sourceFor(p.name), record=card?.trial_record;
-      const trial=!record?'unknown':record==='none'||record==='incomplete'?record:'finished';
+      const trial=['none','incomplete'].includes(record)?record:
+        ['useful','little','unclear','passed'].includes(record)?'finished':'unknown';
       const age=!p.first?'unknown':p.first<model.from?'repeat':'new';
       return {card,day:p.date,trial,age,outcome:card?.brief.outcome||'missing',reason:card?.brief.reason||'missing'};
     });
@@ -111,6 +115,23 @@ function recentSummary(rows) {
   }
   return intro+'新看的项目都还没有软件试用记录。';
 }
+function finishedTrialsLink() {
+  const finished=reviewRows('all').filter(x=>x.trial==='finished');
+  if (!finished.length) return '';
+  const adopted=finished.filter(x=>x.outcome==='tools').length;
+  const result=adopted?'，其中 '+adopted+' 个已加入工具箱':'';
+  return `<a class="foot-link" href="#reviews/all/all/trials/finished">
+    <span>累计有 ${finished.length} 个项目完成试用${result}</span>${icon('arrow')}</a>`;
+}
+function trialStopLink() {
+  if(state.runtime!=='ok')return '';
+  const last=state.summary.health?.autonomous_intelligence;
+  if (last?.trial_status!=='RUNTIME_UNAVAILABLE'||last.trials_run!==0||!last.completed_at)return '';
+  const n=last.blocked_trial_runs;
+  const note=Number.isInteger(n)&&n>1?'最近 '+n+' 轮自动试用都停在准备环境这一步。':'上次自动试用停在准备环境这一步。';
+  return `<a class="trial-stop" href="#system">${icon('shield')}
+    <span>${note}<b>查看原因</b></span></a>`;
+}
 function reviewPanel(period) {
   const rows = reviewRows(period);
   const count = key=>rows.filter(x=>x.outcome === key).length;
@@ -132,7 +153,9 @@ function reviewPanel(period) {
     <a class="review-total" href="#reviews/${period}/all">看过 <b>${rows.length}</b> 个项目 ${icon('arrow')}</a>
     <div class="outcome-bar" aria-hidden="true">${labels.filter(k=>count(k)).map(k=>`<i class="${k}" style="flex-grow:${count(k)}"></i>`).join('')}</div>
     <div class="outcomes">${labels.map(item).join('')}</div>
-    <p class="plain-note">${esc(detail)}</p>`}
+    <p class="plain-note">${esc(detail)}</p>
+    ${period==='recent'?`<div data-trial-stop>${trialStopLink()}</div>`:''}`}
+    ${range.projects.length?finishedTrialsLink():''}
     ${period==='all' && totalTools ? `<a class="foot-link" href="#capabilities/mine">工具箱共 ${totalTools} 项，也包括单独验证的工具 ${icon('arrow')}</a>` : ''}`;
 }
 function gettingStarted() {
@@ -160,7 +183,7 @@ function renderHome() {
   const permission=pending.filter(x=>x.decision_kind==='PERMISSION_REVIEW').length;
   const extra=pending.length-choices.length-permission;
   const tools=libraryItems('mine');
-  const metrics=[['mine','已验证工具',tools.length],['methods','借鉴的做法',libraryItems('methods').length],
+  const metrics=[['mine','已验证工具',tools.length],['methods','已用的做法',libraryItems('methods').length],
     ['suggestions','值得试试',libraryItems('suggestions').length]];
   const waiting=choices.slice(0,3).map(item=>`<a class="todo-item" href="${entityRoute(item)}">
     <span><strong>${esc(entityName(item))}</strong><small>${esc((item.brief.advice || item.brief.why).split('。')[0]+'。')}</small></span>${icon('arrow')}</a>`).join('');
@@ -175,7 +198,7 @@ function renderHome() {
     </div></section>
     ${blank?gettingStarted():`<section class="surface panel todo-panel">
       ${sectionTitle('等你选择 · '+choices.length,'#capabilities/pending','全部待办')}
-      ${waiting || quietState('目前不用做决定','有需要你选择的项目时，会列在这里。')}
+      ${waiting || quietState('目前不用做决定','有需要你选择的项目时，会列在这里。','check')}
       ${permission || extra ? `<a class="todo-more" href="#capabilities/pending">${icon('shield')}<span>${permission?'另有 '+permission+' 项权限受限，不会运行':''}${extra?'　其他待办 '+extra+' 项':''}</span>${icon('arrow')}</a>` : ''}
     </section>`}
     <div class="home-column">
@@ -211,11 +234,14 @@ function toolCard(item) {
     <div class="card-foot">${item.kind==='INFRASTRUCTURE'?'查看说明':'看看怎么用'} ${icon('arrow')}</div>
   </article>`;
 }
+function showDescriptions() {
+  return state.descriptions??(state.librarySection!=='archive');
+}
 function projectRow(item, record=null) {
   const b=item.brief, aim=b.detail || b.why;
   const action=b.reason==='choice'?'做选择':b.reason==='permissions'?'看限制':'查看';
   const repeat=item.repository && state.repeated.has(b.title);
-  const compact=!record&&b.outcome==='held'&&!b.detail&&!b.advice;
+  const compact=!record&&(!showDescriptions()||(b.outcome==='held'&&!b.detail&&!b.advice));
   return `<article class="review-row${compact?' compact':''}">
     <a class="card-open" href="${entityRoute(item)}" aria-label="${esc(action+' · '+b.title+(repeat?' · '+item.repository:''))}"></a>
     <div class="review-source"><h3>${esc(b.title)}</h3>
@@ -260,6 +286,9 @@ function renderCapabilities(){
       ${searchField('cap-search','搜索用途或项目名',state.libraryQuery)}
       ${groups.length>1 ? selectField('cap-route',[['','全部状态'],...groups],state.category,'按状态筛选') : ''}
       ${modes ? switchOptions([['grid','卡片'],['rows','列表']],state.mode,'mode','显示方式') : ''}
+      ${['archive','suggestions'].includes(section)&&items.some(x=>x.brief.detail||x.brief.advice)?
+        `<button type="button" class="text-button descriptions-toggle" data-action="toggle-descriptions"
+           aria-expanded="${showDescriptions()}" aria-controls="cap-list">${showDescriptions()?'只看标题':'展开说明'}</button>`:''}
       <span id="filter-count" role="status"></span>
     </div>
     <div id="library-section-copy">${SECTIONS[section][1]}</div>
@@ -305,7 +334,7 @@ function moreButton(total) {
 }
 const REASON_NAMES={
   reference:'只留作参考', overlap:'相比现有办法没明显优势', later:'等有新变化再看',
-  evidence:'还看不出实际效果', task:'暂时用不上', method:'先借鉴做法',
+  evidence:'还看不出实际效果', task:'暂时用不上', method:'建议试试做法',
   manual:'需要单独准备试用', ready:'已用样例验证', permissions:'还缺权限'
 };
 function reviewReasons(rows) {
@@ -352,7 +381,8 @@ function renderReviews() {
     <div class="switch">${Object.entries(PERIODS).map(([k,title])=>`<a href="#reviews/${k}/${outcome}" ${k===period?'aria-current="page"':''}>${title}</a>`).join('')}</div></div>
     <p class="description">${esc(scope)}，每个项目只算一次，显示现在的结果。${period==='recent'&&all.length?esc(recentSummary(all)):''}</p>
     ${summary?`<div class="trial-summary"><p>软件试用记录　${esc(summary)}</p>
-      ${all.some(x=>x.trial==='finished')?`<p>${esc(completedSummary(all))}</p>`:''}</div>`:''}
+      ${all.some(x=>x.trial==='finished')?`<p>${esc(completedSummary(all))}</p>`:''}
+      ${period==='recent'?`<div data-trial-stop>${trialStopLink()}</div>`:''}</div>`:''}
     <nav class="library-tabs outcome-tabs" aria-label="按结果查看">${tabs}</nav>
     <div class="library-toolbar"${group.length?'':' hidden'}>${searchField('review-search','搜索评过的项目',state.libraryQuery)}
       ${period==='recent'?filterField('review-age','age',AGES,state.age,'首次和复查'):''}
@@ -375,6 +405,7 @@ function filterReviews() {
       target.innerHTML=`<section class="surface panel"><h2>为什么没有新增工具？</h2>
         <p class="description">看完介绍只能判断值不值得试。试用中断或没有记录，都不能算试用失败。</p>
         ${firstReviewBreakdown(reviewRows('recent'))}
+        ${finishedTrialsLink()}
         ${reviewRows('recent').some(x=>x.outcome==='ideas')?`<a class="foot-link" href="#reviews/recent/ideas">看看有哪些做法或工具值得试 ${icon('arrow')}</a>`:''}
         <a class="foot-link" href="#reviews/recent/all">查看这批项目的去向 ${icon('arrow')}</a>
         <a class="foot-link" href="#reviews/all/tools">看看以前哪些项目通过了验证 ${icon('arrow')}</a></section>`;
@@ -660,8 +691,13 @@ function systemIssues(h){
     }
   }
   const known=new Set();
+  const last=h.autonomous_intelligence||{};
+  const limitedSearch=last.collection_failures?.some(x=>String(x.code).startsWith('RATE_LIMIT'));
+  const missingRegion=last.frontier_source?.failures?.some(x=>x.code==='FRONTIER_REGION_UNAVAILABLE');
+  const causes=[limitedSearch?'查找新项目时达到了网站的查询上限。':'',
+    missingRegion?'有个资料来源在当前地区无法访问。':''].join('');
   add(['SCHEDULER_NATURAL_VALIDATION_FAILED','TASK_LAST_RESULT_NONZERO','AUTONOMOUS_LOOP_PARTIAL_FAILURE'],
-    '上次后台任务只完成了一部分','已有结果已保留。没有查到的部分，不能当作没有更新。');
+    '上次后台任务只完成了一部分',causes||'已有结果已保留。没有查到的部分，不能当作没有更新。');
   const upstream=issues.filter(x=>x.startsWith('UPSTREAM_CHECK_')||x==='UPSTREAM_UNRESOLVED_FAILURE');
   const failed=h.unresolved_upstream_sources||[], deferred=h.deferred_upstream_sources||[];
   const limited=upstream.some(x=>x.includes('RATE_LIMIT'))||h.latest_upstream_run?.failure_class==='RATE_LIMIT';
@@ -679,10 +715,20 @@ function systemIssues(h){
   add(['SCHEDULER_QUERY_FAILED','SCHEDULER_EVENTS_UNAVAILABLE'],'无法确认计划任务状态','本机暂时读不到完整的运行记录。');
   add(['DATABASE_NOT_INITIALIZED'],'还没建立本地资料库','需要完成项目初始化。');
   const runner=h.runtime_probes?.docker?.status;
-  if(runner==='STOPPED'||(runner==='NOT_INSTALLED'&&libraryItems('mine').some(x=>x.requires_isolation))){
-    const title=runner==='STOPPED'?'隔离环境没有启动':'还没安装隔离环境';
-    const step=runner==='STOPPED'?'如需运行，先打开 Docker Desktop，等它启动后再点“重新检查”。':'需要先准备隔离环境才能运行这些工具。';
-    list.push([title,step+'查资料和浏览工具箱不受影响。']);
+  const receipt=h.runtime_probes?.secure_execution;
+  const needsEngine=libraryItems('mine').some(x=>x.requires_isolation)||last.trial_status==='RUNTIME_UNAVAILABLE';
+  if(needsEngine&&runner==='STOPPED'){
+    list.push(['试用环境没有启动','查资料和浏览工具箱不受影响。需要运行时，先确认 Docker Desktop 正常启动，再点“重新检查”。']);
+  } else if(needsEngine&&runner==='NOT_INSTALLED'){
+    list.push(['找不到试用环境','需要先准备隔离环境才能运行这些工具。浏览已有内容不受影响。']);
+  } else if(needsEngine&&runner==='RUNNING'&&isolationState(h)==='offline'){
+    const changed=receipt?.runtime_health==='BACKEND_CHANGED_REPEAT_CONTAINMENT_TEST';
+    const missing=receipt?.status!=='VERIFIED_RECEIPT';
+    list.push([changed?'试用环境的版本变了':missing?'还没有有效的隔离验证记录':'试用环境不符合运行要求',
+      changed?'请重新验证隔离环境。原来的记录只适用于上次验证的版本。':
+      missing?'环境已启动，还需要先验证它能把试用软件与个人文件隔开。':'环境已启动，但系统类型或资源限制不符合要求，暂时无法试用。']);
+  } else if(needsEngine&&isolationState(h)==='unknown'){
+    list.push(['暂时无法确认试用环境',runner==='RUNNING'?'环境有响应，但无法和上一次的验证记录核对。':'当前连接情况不明。可以稍后点“重新检查”。']);
   }
   const other=issues.filter(x=>!known.has(x));
   if(other.length)list.push(['还有 '+other.length+' 条运行提醒','展开下方的技术记录查看原因。']);
@@ -703,6 +749,25 @@ function affectedProjects(sources) {
   return rows.length===1?`<div class="affected-projects">${links}</div>`:
     `<details class="affected-projects" data-remember="${key}" ${expanded?'open':''}><summary>查看涉及的项目 · ${rows.length}</summary>${links}</details>`;
 }
+function trialRunRow(loop) {
+  if (!loop?.completed_at || !Number.isInteger(loop.trials_run) || loop.trials_run<0) return '';
+  const count=loop.trials_run, blocked=loop.blocked_trial_runs||0;
+  const reasons={
+    RUNTIME_UNAVAILABLE:['环境未就绪',blocked>1?'最近 '+blocked+' 轮都没准备好试用环境。':'试用环境没准备好。'],
+    PREPARATION_UNAVAILABLE:['没能备齐材料','准备试用材料时中断。'],
+    NOT_AUTO_PREPARABLE:['需单独准备','已有办法无法自动试用这项软件。'],
+    BUDGET_STOP:['本轮已暂停','本轮试用时间或次数已用完。'],
+    IDLE:['没有试用','本轮没有安排软件试用。']
+  };
+  const reason=Object.hasOwn(reasons,loop.trial_status)?reasons[loop.trial_status]:null;
+  const label=reason?reason[0]:count?'已运行':'没有试用';
+  const explanation=reason?reason[1]:'';
+  const detail=count?'这次实际运行 '+count+' 次。'+explanation:
+    explanation+(reason&&loop.trial_status!=='IDLE'?'这次没有运行软件，无法判断效果。':explanation?'':'没有找到运行软件的记录。');
+  return `<div class="event-row">${icon('shield')}<div><strong>自动试用软件</strong>
+    <p>${esc(detail)}</p><small>${esc(date(loop.completed_at))}</small></div>
+    <span class="status-chip ${reason&&loop.trial_status!=='IDLE'?'warn':count?'ok':'neutral'}">${label}</span></div>`;
+}
 function renderSystem(){
   if (state.runtime!=='ok') {
     app.innerHTML=state.runtime==='loading'?loading('正在核对后台运行记录…'):unavailable('暂时读不到后台状态，工具箱仍然可用。','reload-status');
@@ -710,11 +775,14 @@ function renderSystem(){
   }
   const h=state.summary.health, issues=systemIssues(h);
   const upstream=h.latest_upstream_run||{};
-  const queued=h.active_pending||0;
+  const queued=h.active_pending||0, reviewed=h.latest_stage_b_run?.success_count;
+  const reviewInfo=[reviewed?'这次评完 '+reviewed+' 个项目':'',queued?'还有 '+queued+' 项等评审':'']
+    .filter(Boolean).join('，')||(h.latest_stage_b_run?.no_pending?'没有需要评审的项目':
+      h.latest_stage_b_run?'这次没有完成项目评审':'还没有评审记录');
   const failed=upstream.failure_count||0, deferred=upstream.deferred_count||0;
   const statusRows=[
     ['search','查找新项目',h.latest_scan_run,h.latest_scan_run? '找到 '+(h.latest_scan_run.candidate_count??'—')+' 个项目':''],
-    ['file','评审项目',h.latest_stage_b_run,queued?'还有 '+queued+' 项待评审':h.latest_stage_b_run?'没有待评审的项目':'还没有评审记录'],
+    ['file','评审项目',h.latest_stage_b_run,reviewInfo],
     ['branch','检查版本变化',h.latest_upstream_run,h.latest_upstream_run?'本次查到 '+(upstream.checked_count||0)+' 项'+(failed?' · '+failed+' 项检查失败':'')+(deferred?' · '+deferred+' 项推迟':''):'还没有版本检查记录'],
   ];
   const title=issues.length?'有 '+issues.length+' 类运行提醒':h.status==='HEALTHY'?'后台运行正常':'后台状态待核实';
@@ -724,6 +792,7 @@ function renderSystem(){
     </section><section class="surface panel"><h2>最近一次运行</h2>
       ${statusRows.map(([symbol,title,row,info])=>`<div class="event-row">${icon(symbol)}<div><strong>${title}</strong>
         <p>${esc(info)}</p><small>${esc(date(row?.started_at))}</small></div><span class="status-chip ${runLabel(row)==='已完成'?'ok':'warn'}">${runLabel(row)}</span></div>`).join('')}
+      ${trialRunRow(h.autonomous_intelligence)}
       <a href="#activity/changes" class="foot-link">查看版本变化和核对结果 ${icon('arrow')}</a></section></div>
     ${scanChart(state.summary.recent_scans)}
     <details class="surface disclosure"><summary>查看后台组件、运行环境与技术记录</summary><div id="technical-system"></div></details>`;
