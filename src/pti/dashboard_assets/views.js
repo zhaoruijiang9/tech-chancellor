@@ -58,14 +58,16 @@ function runtimeNotice(count, single=false) {
     <span class="runtime-pending">正在检查运行条件…</span>
   </div>`;
 }
+function trialStage(record) {
+  if (record==='none'||record==='incomplete') return record;
+  return ['useful','little','unclear','passed'].includes(record)?'finished':'unknown';
+}
 function reviewRows(period) {
   const model=state.summary.reviews;
   return model.projects
     .filter(p=>period==='all'||(p.date>=model.from&&p.date<=model.to))
     .map(p=>{
-      const card=sourceFor(p.name), record=card?.trial_record;
-      const trial=['none','incomplete'].includes(record)?record:
-        ['useful','little','unclear','passed'].includes(record)?'finished':'unknown';
+      const card=sourceFor(p.name), trial=trialStage(card?.trial_record);
       const age=!p.first?'unknown':p.first<model.from?'repeat':'new';
       return {card,day:p.date,trial,age,outcome:card?.brief.outcome||'missing',reason:card?.brief.reason||'missing'};
     });
@@ -77,20 +79,32 @@ function trialSummary(rows) {
   const summary={finished:'完成过试用',incomplete:'试用中断',none:'没查到试用记录',unknown:'还需要补充记录'};
   return Object.keys(summary).filter(k=>count(k)).map(k=>count(k)+' 个'+summary[k]).join('，')+'。';
 }
+function finishedResult(item) {
+  const result=item.trial_record;
+  if (result==='little') return '改善不明显';
+  if (result==='unclear') return '效果还不确定';
+  if (item.brief.outcome==='tools') return '已加入工具箱';
+  return result==='useful'?'有帮助':'通过了试用';
+}
 function trialDetail(row) {
-  if (row.trial!=='finished') return TRIALS[row.trial];
-  const result=row.card.trial_record;
-  if (result==='little') return '试过，改善不明显';
-  if (result==='unclear') return '试过，效果还不确定';
-  if (row.outcome==='tools') return '试过，已加入工具箱';
-  return result==='useful'?'试过，有帮助':'通过了试用';
+  const method=row.outcome==='methods';
+  if (method&&row.trial==='none') return '没查到软件试用记录';
+  if (row.trial!=='finished') return (method?'软件':'')+TRIALS[row.trial];
+  if (row.card.trial_record==='passed'&&row.outcome!=='tools') return method?'软件通过试用':'通过了试用';
+  return (method?'软件试过，':'试过，')+finishedResult(row.card);
+}
+function methodUseNote(item) {
+  const trial=trialStage(item?.trial_record);
+  if (trial==='finished') return '已经用过这个做法。软件也单独试过，'+finishedResult(item)+'。';
+  if (trial==='incomplete') return '已经用过这个做法。软件试用中断，效果还不清楚。';
+  return '已经用过这个做法，不需要安装整套软件。';
 }
 function completedSummary(rows) {
   const finished=rows.filter(x=>x.trial==='finished');
   if (!finished.length) return '';
   const counts=new Map();
   for (const row of finished) {
-    const result=trialDetail(row).replace(/^试过，/,'');
+    const result=finishedResult(row.card);
     counts.set(result,(counts.get(result)||0)+1);
   }
   const parts=Array.from(counts).sort((a,b)=>b[1]-a[1]);
@@ -241,13 +255,16 @@ function projectRow(item, record=null) {
   const b=item.brief, aim=b.detail || b.why;
   const action=b.reason==='choice'?'做选择':b.reason==='permissions'?'看限制':'查看';
   const repeat=item.repository && state.repeated.has(b.title);
+  const trial=record?trialDetail(record):'';
+  const sameResult=record && (b.label===trial || b.reason===item.trial_record);
+  const note=b.advice || (record&&b.detail&&!sameResult?b.label:'');
   const compact=!record&&(!showDescriptions()||(b.outcome==='held'&&!b.detail&&!b.advice));
   return `<article class="review-row${compact?' compact':''}">
     <a class="card-open" href="${entityRoute(item)}" aria-label="${esc(action+' · '+b.title+(repeat?' · '+item.repository:''))}"></a>
     <div class="review-source"><h3>${esc(b.title)}</h3>
       ${repeat?`<small>${esc(displayName(item.repository))}</small>`:''}
-      ${record?`<small>${esc(record.day||'日期待补')} · ${esc(trialDetail(record))}</small>`:''}</div>
-    ${compact?'':`<div class="review-copy"><p>${esc(aim)}</p>${b.advice?`<strong>${esc(b.advice)}</strong>`:record&&b.detail?`<strong>${esc(b.label)}</strong>`:''}</div>`}
+      ${record?`<small>${esc(record.day||'日期待补')} 评审 · ${esc(trial)}</small>`:''}</div>
+    ${compact?'':`<div class="review-copy"><p>${esc(aim)}</p>${note?`<strong>${esc(note)}</strong>`:''}</div>`}
     <span class="review-open">${action} ${icon('arrow')}</span></article>`;
 }
 function searchField(id,label,value='') {
@@ -469,7 +486,7 @@ function renderEntityDetail(item) {
       ${runtimeNotice(item.requires_isolation, true)}
       ${versionNotices(sources)}
       ${copyPrompt(b.ask)}
-      <div class="detail-foot">${method?'这种做法有实际使用记录，没有因此安装整套软件。':background?'由系统在后台使用，不需要手动启动。':
+      <div class="detail-foot">${method?esc(methodUseNote(sourceFor(item.source_name))):background?'由系统在后台使用，不需要手动启动。':
         item.personal_states.includes('USED')?'这项工具已经用在实际任务中。':'用样例验证过，还没有实际使用记录。'}</div>
       ${sources.map(sourceLine).join('')}
     </section>
@@ -515,7 +532,7 @@ function renderCapabilityDetail(item) {
       ${runtimeNotice(sources.some(x=>x.requires_isolation), true)}
       ${versionNotices([item.repository])}
       ${b.advice?`<div class="advice"><h2>我的建议</h2><p>${esc(b.advice)}</p></div>`:''}
-      ${!saved&&b.detail&&!item.human_action_required?`<p class="why">${esc(b.why)}</p>`:''}
+      ${!saved&&b.detail&&!item.human_action_required?`<p class="why">${esc(b.outcome==='methods'?methodUseNote(item):b.why)}</p>`:''}
       ${saved?savedPanel(item.repository):record&&!item.human_action_required?`<p class="why">已记录你的选择　${esc(ACTIONS[record]||'已处理')}</p>`:decisionPanel(item)}
       ${copyPrompt(b.ask)}
       ${sources.map(source=>`<a class="text-button" href="${entityRoute(source)}">查看用法　${esc(entityName(source))} ${icon('arrow')}</a>`).join('')}
@@ -535,21 +552,36 @@ const VERSION_LABELS={
   REVIEW_UPDATED:'已更新判断', REVALIDATION_REQUIRED:'换新版前要再试一次',
   OWNER_DECISION_MAY_CHANGE:'值得重新考虑'
 };
-function versionLabel(row) {
+function versionLabel(row, item=sourceFor(row.source_name)) {
+  if (needsTrial(row)&&trialStage(item?.trial_record)!=='finished') return '采用前先试新版';
   return row.review_outcome ? VERSION_LABELS[row.review_outcome] || '已核对说明' : '还没核对完';
 }
 function needsTrial(row) { return row.review_outcome==='REVALIDATION_REQUIRED'; }
+function versionTrialNote(row) {
+  const trial=trialStage(sourceFor(row.source_name)?.trial_record);
+  if (trial==='none') return '没查到软件试用记录，还不清楚新版是否好用。';
+  if (trial==='incomplete') return '上次试用中断，还不清楚新版是否好用。';
+  if (trial==='finished') return '之前的试用结果只适用于当时试过的版本。';
+  return '还不确定新版能否解决这个问题。';
+}
+function versionCopy(row) {
+  // Legacy reviews sometimes start with a changelog rather than advice.
+  const technical=/^[vV]?\d+\.\d+\.\d+\b/.test(row.summary||'')?row.summary:'';
+  const note=technical?'':row.summary;
+  const fallback=needsTrial(row)?versionTrialNote(row):!row.review_outcome?'发现了更新，还不清楚会不会影响原来的用法。':'';
+  return {note:note||fallback, technical};
+}
 function versionNotices(sources) {
   const names=new Set(sources.filter(Boolean).map(name=>name.toLowerCase()));
   const rows=[...state.summary.stale_reviews,...(state.summary.version_reviews||[])];
   return rows.filter(row=>names.has(row.source_name.toLowerCase())).map(row=>{
     const prefix=names.size>1?displayName(row.source_name)+' · ':'';
-    const detail=row.summary || (!row.review_outcome?'发现了更新，还不清楚会不会影响原来的用法。':
-      needsTrial(row)?'此前的验证只对当时试过的版本有效。':'查看版本记录可以了解上次核对的范围。');
+    const {note,technical}=versionCopy(row);
     return `<div class="version-note${needsTrial(row)?' retest':''}">
-      <strong>${esc(prefix+versionLabel(row))}</strong><p>${esc(detail)}</p>
+      <strong>${esc(prefix+versionLabel(row))}</strong>${note?`<p>${esc(note)}</p>`:''}
       <details><summary>查看版本记录</summary>
         <p>${esc(changeDescription(row))} · ${esc(date(row.reviewed_at||row.created_at))}</p>
+        ${technical?`<p>${esc(technical)}</p>`:''}
       </details></div>`;
   }).join('');
 }
@@ -563,7 +595,7 @@ function changesPanel(s) {
     ${sectionTitle(heading+' · '+rows.length,'#activity/changes','所有变化')}
     <div class="source-list">${rows.slice(0,3).map(row=>`<div>${icon('branch')}<div>
       <strong>${sourceLink(row.source_name,sourceFor(row.source_name)?.brief.title || row.source_name)}</strong>
-      <small>${esc(row.summary || (pending.length?'还不清楚是否影响原来的用法。':'以前的验证只适用于试过的版本。'))}</small>
+      <small>${esc(versionCopy(row).note)}</small>
     </div></div>`).join('')}</div></section>`;
 }
 function versionFeed(summary, query) {
@@ -573,16 +605,17 @@ function versionFeed(summary, query) {
   const done=(summary.version_reviews||[]).filter(matches);
   const tool=row=>sourceFor(row.source_name)?.brief.outcome==='tools';
   const groups=[['还没核对完',pending],['工具升级前要再试',done.filter(row=>needsTrial(row)&&tool(row))],
-    ['其他项目采用前要再试',done.filter(row=>needsTrial(row)&&!tool(row))],
+    ['其他项目采用前先试新版',done.filter(row=>needsTrial(row)&&!tool(row))],
     ['已核对的其他变化',done.filter(row=>!needsTrial(row))]];
   const group=([label,rows])=>!rows.length?'':`<section class="version-group"><h2>${label} · ${rows.length}</h2>
     <div class="surface event-feed">${rows.map(row=>{
       const item=sourceFor(row.source_name);
-      const info=row.summary || (needsTrial(row)?'还没验证新版在原来的任务里是否好用。':versionLabel(row));
+      const {note,technical}=versionCopy(row);
       return `<div class="event-row"><span class="symbol">${icon('branch')}</span><div>
         <strong>${sourceLink(row.source_name,item?entityName(item):row.source_name)}</strong>
-        <p>${esc(info)}</p><details>
+        <p>${esc(note||versionLabel(row))}</p><details>
         <summary>${row.change_summary?'查看版本和原文':'查看版本记录'}</summary>
+        ${technical?`<p>${esc(technical)}</p>`:''}
         <p>${esc(row.source_name)}　${esc(changeDescription(row))}　${esc(versionLabel(row))}${row.change_summary?'\n'+esc(row.change_summary):''}</p>
         </details></div><time>${esc(shortTime(row.reviewed_at||row.created_at))}</time></div>`;
     }).join('')}</div></section>`;

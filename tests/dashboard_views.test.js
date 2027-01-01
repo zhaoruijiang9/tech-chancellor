@@ -77,3 +77,53 @@ test('daemon availability alone never clears an isolation warning', () => {
   probe.docker.status = 'UNKNOWN';
   assert.equal(state(), 'unknown');
 });
+
+test('a change in version does not imply that the earlier version was tried', () => {
+  const items = ['none', 'incomplete', 'little', 'passed'].map(trial_record =>
+    ({trial_record, brief: {outcome: trial_record==='passed'?'tools':'held'}}));
+  const view = dashboard(items);
+  const change = {review_outcome: 'REVALIDATION_REQUIRED', new_release_tag: 'v2'};
+  view.state.summary.stale_reviews = [];
+  view.state.summary.version_reviews = ['0', '1', '2', '3', 'missing'].map(source_name => ({...change, source_name}));
+  for (const name of ['0', '1', 'missing']) {
+    const note = view.versionNotices([name]);
+    assert.match(note, /采用前先试新版/);
+    assert.doesNotMatch(note, /再试一次|当时试过/);
+  }
+  assert.match(view.versionNotices(['0']), /没查到软件试用记录/);
+  assert.match(view.versionNotices(['1']), /上次试用中断/);
+  assert.match(view.versionNotices(['2']), /当时试过/);
+  assert.match(view.versionNotices(['3']), /换新版前要再试一次/);
+  assert.match(view.versionLabel(change, items[3]), /换新版前要再试一次/);
+});
+
+test('review rows distinguish using a method from trying its software and avoid duplicate results', () => {
+  const items = [
+    {trial_record: 'little', brief: {outcome: 'methods', label: '做法已用过'}},
+    {trial_record: 'little', brief: {outcome: 'held', reason: 'little', label: '试过，改善不明显'}},
+    {trial_record: 'none', brief: {outcome: 'methods', label: '做法已用过'}}
+  ];
+  const view = dashboard(items);
+  view.entityRoute = () => '#details';
+  const rows = view.reviewRows('all');
+  const render = i => view.projectRow({...items[i], brief: {title: '示例', detail: '示例说明', ...items[i].brief}}, rows[i]);
+  assert.match(render(0), /软件试过，改善不明显/);
+  assert.match(render(0), /做法已用过/);
+  assert.match(view.methodUseNote(items[0]), /做法。软件也单独试过，改善不明显/);
+  assert.equal(render(1).split('改善不明显').length-1, 1);
+  assert.match(render(2), /没查到软件试用记录/);
+  assert.doesNotMatch(view.methodUseNote(items[2]), /软件也单独试过/);
+});
+
+test('version details keep older release notes available without showing them as advice', () => {
+  const view = dashboard();
+  const row = {source_name: 'example', review_outcome: 'REVIEW_STILL_VALID', summary: 'v2.5.0 更换了底层组件。'};
+  view.state.summary.stale_reviews = [];
+  view.state.summary.version_reviews = [row];
+  const [visible, details] = view.versionNotices(['example']).split('<details>');
+  assert.match(visible, /原来的判断仍适用/);
+  assert.doesNotMatch(visible, /底层组件/);
+  assert.match(details, /底层组件/);
+  row.summary = '换版本前请备份文件。';
+  assert.match(view.versionNotices(['example']).split('<details>')[0], /备份文件/);
+});

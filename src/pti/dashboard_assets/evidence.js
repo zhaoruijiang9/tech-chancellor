@@ -29,7 +29,7 @@ function sourceInsight(item) {
     ['核对过的版本',freshness.reviewed_release_tag||'待核对'],
     ['最近成功检查',date(freshness.last_upstream_check)],['最近尝试',date(freshness.last_upstream_attempt)],
     ['最近变化',date(freshness.last_upstream_change)],['检查结果',reviewState]];
-  if(review.review_outcome) rows.push(['上次判断',versionLabel(review)],['核对时间',date(review.reviewed_at)]);
+  if(review.review_outcome) rows.push(['上次判断',versionLabel(review, item)],['核对时间',date(review.reviewed_at)]);
   return `<section class="surface history-panel"><div class="section-head"><div>
     <h2>来源与版本</h2><p>检查更新不会自动更换工具。</p></div></div><dl class="clean-list">
     <div><dt>对应工具</dt><dd><ul>${linked||'<li>没有对应的工具</li>'}</ul></dd></div>
