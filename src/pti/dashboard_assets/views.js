@@ -766,20 +766,32 @@ function recentList(items) {
       <time>${esc(shortTime(item.time))}</time></div>`;
   }).join('')}</div>`;
 }
+function scanCount(run) {
+  const count=run?.candidate_count;
+  if(!Number.isInteger(count)||count<0)return null;
+  return count>0||(run.status==='SCAN_SUCCESS'&&run.completed_at)?count:null;
+}
+function scanCountLabel(run) {
+  if(!run)return '还没有查找记录';
+  const count=scanCount(run);
+  if(count===null)return run.completed_at&&run.status==='SCAN_SUCCESS'?'没有记录项目数':'没查完，数量不确定';
+  if(!count)return '查完了，没有选出项目';
+  return (run.status==='SCAN_SUCCESS'&&run.completed_at?'选出 ':'目前选出 ')+count+' 个项目';
+}
 function scanChart(scans) {
   if (!scans.length) return '';
-  const max = Math.max(1, ...scans.map(x=>Number(x.candidate_count) || 0));
+  const max = Math.max(1, ...scans.map(x=>scanCount(x)??0));
   const bars = scans.map((run,i)=>{
     const ok = run.status === 'SCAN_SUCCESS' && run.completed_at;
-    const count = run.candidate_count == null ? '—' : Number(run.candidate_count);
-    const label = date(run.started_at)+' · '+ count +' 个项目 · '+scanStatus(run);
+    const count=scanCount(run);
+    const label=date(run.started_at)+' · '+scanCountLabel(run)+' · '+scanStatus(run);
     return `<button class="scan-bar ${ok?'ok':'warn'}" data-scan="${i}" aria-label="${esc(label)}" title="${esc(label)}" aria-pressed="${i===0}">
-      <span>${count}</span><i style="--value:${Math.max(0,Number(count)||0)/max}"></i>
+      <span>${count??'—'}</span><i aria-hidden="true" style="--value:${(count??0)/max};${count===null?'visibility:hidden':''}"></i>
       <small>${esc(shortTime(run.started_at).split(' ')[0])}</small></button>`;
   });
   return `<section class="surface panel scan-panel">
     ${sectionTitle('近 '+scans.length+' 次查找',state.view==='system'?'':'#system','运行状态')}
-    <div class="chart-key"><span>找到的项目数</span><span class="chart-ok">完成</span><span class="chart-warn">未完整结束</span></div>
+    <div class="chart-key"><span>选出的项目数</span><span class="chart-ok">完成</span><span class="chart-warn">未完整结束</span></div>
     <div class="scan-chart" role="group" aria-label="按时间查看每次查找的结果">${bars.reverse().join('')}</div>
     <div id="scan-detail" aria-live="polite">${scanDetail(scans[0])}</div>
   </section>`;
@@ -792,7 +804,8 @@ function scanStatus(run) {
   return '部分来源未完成';
 }
 function scanDetail(run) {
-  return `<strong>${esc(scanStatus(run))}</strong><span>${esc(date(run.started_at))} · ${esc(run.request_count ?? '—')} 次请求 · ${esc(run.candidate_count ?? '—')} 个项目</span>`;
+  const calls=Number.isInteger(run.request_count)&&(run.request_count>0||scanCount(run)!==null)?run.request_count+' 次请求 · ':'';
+  return `<strong>${esc(scanStatus(run))}</strong><span>${esc(date(run.started_at))} · ${calls}${esc(scanCountLabel(run))}</span>`;
 }
 
 const EVENTS = {
@@ -974,7 +987,7 @@ function renderSystem(){
       h.latest_stage_b_run?'这次没有完成项目评审':'还没有评审记录');
   const failed=upstream.failure_count||0, deferred=upstream.deferred_count||0;
   const statusRows=[
-    ['search','查找新项目',h.latest_scan_run,h.latest_scan_run? '找到 '+(h.latest_scan_run.candidate_count??'—')+' 个项目':''],
+    ['search','查找新项目',h.latest_scan_run,scanCountLabel(h.latest_scan_run)],
     ['file','评审项目',h.latest_stage_b_run,reviewInfo],
     ['branch','检查版本变化',h.latest_upstream_run,h.latest_upstream_run?'本次查到 '+(upstream.checked_count||0)+' 项'+(failed?' · '+failed+' 项检查失败':'')+(deferred?' · '+deferred+' 项推迟':''):'还没有版本检查记录'],
   ];

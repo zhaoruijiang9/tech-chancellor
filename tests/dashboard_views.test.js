@@ -252,6 +252,19 @@ test('interest status distinguishes a deferred lookup, partial results and a rea
   assert.doesNotMatch(view.needsPanel(),/data-need-action="prefer"/);
 });
 
+test('an interrupted scan with zero recorded is different from an empty completed scan', () => {
+  const view=dashboard();
+  const scan={completed_at:'2026-06-01',status:'SCAN_NOT_EVALUATED',candidate_count:0,failure_class:'RATE_LIMIT'};
+  assert.equal(view.scanCount(scan),null);
+  assert.match(view.scanDetail(scan),/没查完，数量不确定/);
+  assert.doesNotMatch(view.scanDetail(scan),/0 个项目/);
+  assert.match(view.scanCountLabel({...scan,candidate_count:4}),/目前选出 4 个项目/);
+  const empty={...scan,status:'SCAN_SUCCESS',failure_class:null};
+  assert.equal(view.scanCount(empty),0);
+  assert.match(view.scanDetail(empty),/查完了，没有选出项目/);
+  assert.equal(view.scanCount({...empty,completed_at:null}),null);
+});
+
 test('a failed collection before the trial step never implies a failed trial', () => {
   const view = dashboard();
   const loop = {completed_at:'2026-06-02T02:00:00Z', trials_run:0, collection_failures:[{stage:'LOOP'}]};
