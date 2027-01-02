@@ -122,6 +122,24 @@ class RecentNeedsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             update_needs(self.root, "ignore", "user input")
 
+    def test_plain_requests_and_constraints_are_distinct_from_stopping_a_task(self):
+        from pti.conversation_signals import _actions, _request, public_tag
+        self.assertEqual(_actions(_request("能不能找一个不用联网的翻译工具"), set()), {"translation":"direct"})
+        self.assertEqual(_actions(_request("先不用翻译，只把这段录音转成文字"), set()),
+                         {"translation":"stop", "voice":"direct"})
+        self.assertEqual(_actions(_request("不要再做动画了，改为帮我把截图里的文字提取出来"), set()),
+                         {"video":"stop", "documents":"direct"})
+        self.assertEqual(_actions(_request("给我找个不需要登录就能做幻灯片的工具"), set()), {"slides":"direct"})
+        self.assertEqual(_request("Please help me prepare an A-share study guide."), "")
+        self.assertFalse(public_tag("a-shares"))
+
+    def test_superseded_source_is_not_recommended_for_a_current_need(self):
+        from pti.recent_needs import display_needs
+        card = {"repository": "org/old", "brief": {"outcome":"ideas","title":"合并 PDF 文档"},
+                "history_reason":{"reason":"DUPLICATE_SUPERSEDED"}}
+        current = {"active":[{"id":"documents"}]}
+        self.assertEqual(display_needs(current, [card])["active"][0]["matches"], [])
+
     def test_interrupted_lines_images_and_corrupt_records_are_not_instructions(self):
         self.enable()
         path = self.session([self.message("请帮我做一份幻灯片" + "x"*90000),
@@ -202,8 +220,96 @@ class RecentNeedsTests(unittest.TestCase):
         self.assertEqual([x.candidate.name for x in result.decisions], ["org/show"])
         self.assertEqual(db.list_activation_queue(), [])
 
+    def configure_search(self):
+        config = {"query_groups": [{"domain": "GENERAL", "lane": "MATURE", "queries": ["stable", "editor"]},
+                                   {"domain": "GENERAL", "lane": "FRONTIER", "queries": ["fresh"]}],
+                  "exploration": {"queries_per_cycle": 3}}
+        (self.root / "config").mkdir(exist_ok=True)
+        (self.root / "config/discovery.json").write_text(json.dumps(config))
+        return config
+
+    def test_new_task_is_visible_alongside_six_frequent_tasks(self):
+        self.enable()
+        old = ["翻译", "整理文件", "界面", "化工", "复习", "做幻灯片"]
+        self.session([self.message("请帮我" + text, age=age) for text in old for age in (2, 3, 4)]
+                     + [self.message("帮我剪视频"), self.message("我有一份论文")])
+        active = self.ids(refresh_needs(self.root, self.now))
+        self.assertEqual(len(active), 6)
+        self.assertIn("video", active)
+        self.assertNotIn("writing", active)
+        self.assertEqual(len(self.ids(update_needs(self.root, "ignore", "video"))), 6)
+
+    def test_one_search_preference_survives_a_limit_then_returns_to_automatic_rotation(self):
+        from pti.discovery import DiscoveryRun
+        from pti.need_search import plan_queries, record_search, search_progress
+        config = self.configure_search()
+        self.enable()
+        self.session([self.message("我想做幻灯片"), self.message("请帮我翻译"), self.message("我想做幻灯片", age=1)])
+        start = search_progress(self.root, refresh_needs(self.root))
+        def next_item(s):
+            first, = [item for item in s["active"] if item["next"]]
+            return first
+        self.assertEqual(next_item(start)["id"], "slides")
+        picked = update_needs(self.root, "prefer", "translation")
+        self.assertTrue(next_item(search_progress(self.root, picked))["preferred"])
+        with self.assertRaises(ValueError):
+            update_needs(self.root, "prefer", "files")
+        with self.assertRaises(ValueError):
+            update_needs(self.root, "prefer", "tag.local-only")
+        auto = update_needs(self.root, "unprefer", "translation")
+        self.assertEqual(next_item(search_progress(self.root, auto))["id"], "slides")
+        update_needs(self.root, "prefer", "translation")
+        current = refresh_needs(self.root)
+        checkpoint = {}
+        state = self.state / "autonomous-intelligence.json"
+        q = "a fixed query"
+        now = datetime.now(timezone.utc)
+        blocked = DiscoveryRun(failures=[{"query": q, "cause": "RATE_LIMIT_DEFERRED", "message": "private-error"}])
+        record_search(checkpoint, "translation", q, blocked, 0, now.isoformat())
+        state.write_text(json.dumps(checkpoint))
+        progress = search_progress(self.root, current)
+        focus = next_item(progress)
+        self.assertEqual(focus["id"], "translation")
+        self.assertEqual(focus["lookup"]["status"], "LIMITED")
+        self.assertNotIn("found", focus["lookup"])
+        self.assertTrue(focus["preferred"])
+        self.assertNotIn("private-error", json.dumps(checkpoint))
+        self.assertNotIn(q, json.dumps(progress))
+        plan, regular, key = plan_queries(config, checkpoint, current["active"])
+        self.assertEqual((len(plan), len(regular), key), (3, 2, "translation"))
+        self.assertIn("translator offline", plan[0][1])
+        record_search(checkpoint, key, q, DiscoveryRun(search_counts={q: 2}), 1,
+                      (now + timedelta(seconds=1)).isoformat())
+        state.write_text(json.dumps(checkpoint))
+        done = search_progress(self.root, current)
+        self.assertEqual(next_item(done)["id"], "slides")
+        translated = next(x for x in done["active"] if x["id"] == key)
+        self.assertFalse(translated["preferred"])
+        self.assertEqual((translated["lookup"]["found"], translated["lookup"]["queued"]), (2, 1))
+        self.assertFalse((self.state / "trial-control.local.json").exists())
+        self.assertFalse((self.state / "intelligence.db").exists())
+
+    def test_local_history_is_bounded_and_corrupt_data_cannot_supply_ui_text_or_new_queries(self):
+        from pti.need_search import search_progress
+        self.enable()
+        self.configure_search()
+        self.session([self.message("请帮我复习教材")])
+        summary = refresh_needs(self.root)
+        state = self.state / "autonomous-intelligence.json"
+        state.write_text(json.dumps({"needs_searches": {"tutoring": {
+            "status": "DONE", "found": 50, "queued": 51, "at": self.now.isoformat(), "extra": "raw-server"}}}))
+        projected = search_progress(self.root, summary)
+        self.assertEqual(projected["active"][0]["lookup"], {})
+        self.assertNotIn("raw-server", json.dumps(projected))
+        state.write_text("{")
+        self.assertTrue(search_progress(self.root, summary)["search_unavailable"])
+        with self.assertRaises(ValueError):
+            update_needs(self.root, "prefer", "tutoring")
+        self.assertEqual(self.ids(needs_summary(self.root)), ["tutoring"])
+
     def test_local_dashboard_can_pause_and_restore_only_existing_opt_in(self):
         self.enable()
+        self.configure_search()
         self.session([self.message("最近我想找个工具清理磁盘")])
         refresh_needs(self.root)
         server = DashboardServer(self.root)
@@ -221,7 +327,12 @@ class RecentNeedsTests(unittest.TestCase):
                 post({"action":"refresh","path":"untrusted"})
             with self.assertRaises(HTTPError):
                 post({"action":"activate"})
+            selected = post({"action":"prefer", "id":"files"})
+            self.assertTrue(selected["active"][0]["preferred"])
+            with self.assertRaises(HTTPError):
+                post({"action":"prefer", "id":"other"})
             self.assertEqual(self.ids(post({"action":"ignore","id":"files"})), [])
+            self.assertNotIn("preferred", json.loads(self.policy.read_text(encoding="utf-8")))
             self.assertEqual(self.ids(post({"action":"restore","id":"files"})), ["files"])
             self.assertEqual(post({"action":"pause"})["status"], "PAUSED")
             self.assertEqual(self.ids(post({"action":"resume"})), ["files"])

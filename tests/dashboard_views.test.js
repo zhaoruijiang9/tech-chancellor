@@ -208,6 +208,50 @@ test('needs panel explains the scope and separates interest from installation', 
   assert.doesNotMatch(view.needsPanel(), /整理文档/);
 });
 
+test('suggestions separate methods, failed preparation and trials without counting them as passes', () => {
+  const view=dashboard();
+  const rows=['try','method','environment','materials','compare','manual','check'].map((reason,i)=>({
+    repository:'owner/'+i,human_category:'EVALUATION_SUGGESTED',brief:{reason,outcome:'ideas'}
+  }));
+  view.state.capabilities=rows;
+  view.state.ideaGroup='retry';
+  const blocked=view.sectionItems('suggestions');
+  assert.deepEqual(blocked.map(item=>item.brief.reason),['environment','materials']);
+  assert.match(view.trialBacklogLink(),/suggestions\/retry/);
+  assert.match(view.trialBacklogLink(),/2 个项目/);
+  assert.match(view.ideaNav(rows,'retry'),/上次没能试<\/span><b>2/);
+  view.state.ideaGroup='method';
+  assert.equal(view.sectionItems('suggestions').length,1);
+  view.state.summary.needs={active:[{matches:['owner/3']}]};
+  assert.equal(view.forCurrentNeeds(rows)[0].repository,'owner/3');
+  assert.equal(rows[0].repository,'owner/0');
+  view.state.summary.needs={active:[]};
+  assert.equal(view.forCurrentNeeds(rows)[0].repository,'owner/0');
+});
+
+test('interest status distinguishes a deferred lookup, partial results and a real empty search', () => {
+  const view=dashboard();
+  const item={id:'slides',title:'制作演示文稿',requests:1,search:true,next:true,preferred:true,
+    lookup:{status:'LIMITED',at:'2026-06-04'}};
+  const summary={status:'ACTIVE',can_search:true,codex:{status:'OK',sessions:1},window_days:21,active:[item]};
+  view.state.summary.needs=summary;
+  view.state.needOpen=item.id;
+  let text=view.needsPanel();
+  assert.match(text,/网站限制了访问次数/);
+  assert.match(text,/按你的选择/);
+  assert.match(text,/恢复自动排序/);
+  assert.doesNotMatch(text,/没有搜到项目|找到 0 个项目/);
+  item.next=item.preferred=false;
+  item.lookup={status:'DONE',at:'2026-06-04',found:0,queued:0};
+  text=view.needsPanel();
+  assert.match(text,/没有搜到项目/);
+  assert.match(text,/data-need-action="prefer"/);
+  item.lookup={status:'INCOMPLETE',at:'2026-06-04',found:3,queued:2};
+  assert.match(view.needsPanel(),/只收到部分结果，看到 3 个项目，其中 2 个已提交评审/);
+  item.search=false;
+  assert.doesNotMatch(view.needsPanel(),/data-need-action="prefer"/);
+});
+
 test('a failed collection before the trial step never implies a failed trial', () => {
   const view = dashboard();
   const loop = {completed_at:'2026-06-02T02:00:00Z', trials_run:0, collection_failures:[{stage:'LOOP'}]};

@@ -20,6 +20,7 @@ class DiscoveryRun:
     request_count: int = 0
     capability_invocations: list[dict[str, Any]] = field(default_factory=list)
     exploration: dict[str, Any] = field(default_factory=dict)
+    search_counts: dict[str, int] = field(default_factory=dict)
 
 
 def _discovery_intent(config: dict) -> dict:
@@ -118,6 +119,11 @@ def run_discovery(config: dict[str, Any], client: Any, db: Database, capability_
                                         "cause": api_result.failure.code,
                                         "message": api_result.failure.message, "query": query})
                 continue
+            result.search_counts[query] = len({r.github_repository_id for r in api_result.items})
+            if isinstance(api_result.raw, dict) and api_result.raw.get("incomplete_results") is True:
+                # Keep real hits but do not advance this search's incremental watermark.
+                result.failures.append({"code": "DISCOVERY_NOT_EVALUATED", "cause": "INCOMPLETE_SEARCH",
+                                        "message": "Search returned partial results", "query": query})
             for source_rank, record in enumerate(api_result.items, 1):
                 hit = hits.setdefault(record.github_repository_id, {"record": record, "hits": [], "provenance": []})
                 hit["hits"].append((domain, query))

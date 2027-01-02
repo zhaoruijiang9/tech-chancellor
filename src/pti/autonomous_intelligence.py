@@ -230,6 +230,10 @@ def _queue_delta(root, db, store, client, snapshot, cycle, checkpoint):
     return {**status, 'reason': 'NO_NEW_PACKET'}
 
 
+def _github_waiting(client):
+    return getattr(client, "rate_limited", False) is True
+
+
 def collect(root, db, checkpoint, now, cycle):
     from .github_api import GitHubClient, RequestBudget, BudgetExceeded, classify_failures
     from .discovery import run_discovery
@@ -240,38 +244,16 @@ def collect(root, db, checkpoint, now, cycle):
     if check_target(root,config_path) != config_path:
         raise ValueError('AUTONOMOUS_CONFIG_LINK_REJECTED')
     config = json.loads(config_path.read_text(encoding='utf-8'))
-    exploration = config.get('exploration', {})
     metadata_limit = acquisition_budget(root)['metadata_requests']
     # Reserve monitoring capacity without increasing the total acquisition budget.
     reserve = min(10, metadata_limit // 4)
     client = GitHubClient(budget=RequestBudget(max(1, min(
         int(config.get('request_budget', 20)), 60, metadata_limit - reserve))))
-    queries = [(g.get('domain','GENERAL'),q,g.get('sort','stars'),g.get('lane','UNSPECIFIED'),g.get('recency','pushed'))
-               for g in config.get('query_groups',[]) for q in g.get('queries',[])]
-    if not queries:
-        raise ValueError('AUTONOMOUS_DISCOVERY_QUERY_REQUIRED')
-    query_cursor = int(checkpoint.get('query_cursor',0))
-    cursor = query_cursor % len(queries)
-    watermarks = checkpoint.setdefault('query_watermarks',{})
-    count = min(len(queries),max(1,min(int(exploration.get('queries_per_cycle',1)),4)))
-    frontier = [q for q in queries if q[3] == 'FRONTIER']
-    mature = [q for q in queries if q[3] != 'FRONTIER']
-    frontier_cursor = int(checkpoint.get('frontier_query_cursor',0))
-    mixed_queries = bool(frontier and mature and count >= 2)
-    if mixed_queries:
-        cursor = (query_cursor-frontier_cursor) % len(mature)
-        # One independent frontier query every cycle; alternate the spare query
-        # across lanes, within the same original query/request budget.
-        frontier_count = min(len(frontier),max(count-len(mature),
-                             1 + (count > 2 and query_cursor % 2 == 1)))
-        selected_queries = [frontier[(frontier_cursor+i)%len(frontier)] for i in range(frontier_count)]
-        selected_queries += [mature[(cursor+i)%len(mature)] for i in range(count-frontier_count)]
-    else:
-        selected_queries = [queries[(cursor+i)%len(queries)] for i in range(count)]
-    from .recent_needs import include_direction, need_rank, needs_summary
+    from .need_search import focus_query, plan_queries, record_search
+    from .recent_needs import need_rank, needs_summary
     active = needs_summary(root, now)["active"]
-    need_cursor = int(checkpoint.get("needs_cursor", 0))
-    selected_queries, regular = include_direction(selected_queries, active, need_cursor)
+    selected_queries, regular, topic = plan_queries(config, checkpoint, active)
+    watermarks = checkpoint.setdefault('query_watermarks', {})
     groups = []
     for domain, original, sort, lane, recency in selected_queries:
         previous_query = watermarks.get(original)
@@ -280,6 +262,8 @@ def collect(root, db, checkpoint, now, cycle):
                  timedelta(days=max(7,min(int(config.get('lookback_days',45)),90)))).date().isoformat()
         qualifier = 'created' if recency == 'created' else 'pushed'
         groups.append({'domain':domain,'queries':[original+' '+qualifier+':>='+since],'sort':sort,'lane':lane})
+    focus = focus_query(groups, topic)
+    focus_queued = 0
     bindings_path = root/'config/capability_consumers.json'
     if check_target(root,bindings_path) != bindings_path:
         raise ValueError('AUTONOMOUS_CONSUMER_CONFIG_LINK_REJECTED')
@@ -298,6 +282,7 @@ def collect(root, db, checkpoint, now, cycle):
         snapshot = personal_snapshot(root)
         result['signals_seen'] += result['exploration'].get('raw_unique_entities',len(radar.decisions))
         result['failures'] += [{'stage':'RADAR','code':x['code'],
+                                **({'cause':x['cause']} if x.get('cause') else {}),
                                 **({'source':x['source']} if x.get('source') else {})} for x in radar.failures]
         seen = checkpoint.setdefault('source_fingerprints',{})
         from .review_queue import select_discovery_samples
@@ -311,6 +296,8 @@ def collect(root, db, checkpoint, now, cycle):
             ordered.remove(general); ordered.insert(1,general)
         discovery_queued = 0
         for candidate in ordered:
+            if _github_waiting(client):
+                break
             record = db.get_repository(candidate.candidate.github_repository_id)
             light = _digest([record.description,record.topics,record.pushed_at,_digest(snapshot)])
             key = str(record.github_repository_id)
@@ -335,6 +322,9 @@ def collect(root, db, checkpoint, now, cycle):
                       new_entity='historical_identity_match=true' not in getattr(candidate,'evidence',[])):
                 result['queued'] += 1
                 discovery_queued += 1
+                if focus and any(p.get("source_type") == "GITHUB_RADAR" and p.get("source_query") == focus
+                                 for p in getattr(candidate, "source_provenance", [])):
+                    focus_queued += 1
             seen[key] = light
             if discovery_queued >= acquisition_budget(root)['model_calls']:
                 break
@@ -352,7 +342,8 @@ def collect(root, db, checkpoint, now, cycle):
         eligible = [s for s in eligible if s['id'] not in in_flight]
         # Fast-domain adopted delivery first, then stable platform capabilities.
         eligible.sort(key=lambda s:(s['pace']!='FAST',last.get(s['id'],{}).get('at',''),s['id']))
-        if eligible and client.budget.used+4 <= getattr(client.budget,'maximum',20):
+        if (eligible and not _github_waiting(client)
+                and client.budget.used+4 <= getattr(client.budget,'maximum',20)):
             subject = eligible[0]
             search = challenger_query(subject)
             result['renewal_query'],result['renewal_subject'] = search,subject['id']
@@ -395,16 +386,24 @@ def collect(root, db, checkpoint, now, cycle):
         if monitor['failures'] or monitor.get('deferred'):
             result['failures'].append({'stage':'KEEP_FRESH','code':monitor.get('deferred_reason')
                                        or monitor.get('failure_class') or 'SOURCE_MONITOR_PARTIAL'})
-        result['delta_selection'] = _queue_delta(root, db, store, client, snapshot, cycle, checkpoint)
+        if _github_waiting(client):
+            result['delta_selection'] = {'queued': 0, 'reason': 'RATE_LIMIT_DEFERRED'}
+        else:
+            result['delta_selection'] = _queue_delta(root, db, store, client, snapshot, cycle, checkpoint)
+        if _github_waiting(client):
+            result['github_deferred'] = True
+            if classify_failures(result["failures"]) != "RATE_LIMIT":
+                result["failures"].append({"stage": "SOURCE", "code": "RATE_LIMIT"})
         result['queued'] += result['delta_selection']['queued']
         result['requests'] = client.budget.used + monitor['request_count'] + result['exploration'].get('community_requests',0)
         result['github_requests'] = client.budget.used + monitor['request_count']
         # A failing query/feed must not pin every later domain behind it.
-        checkpoint['query_cursor'] = query_cursor+len(regular)
-        if len(regular) < len(selected_queries):
-            checkpoint['needs_cursor'] = need_cursor+1
-        if frontier:
-            checkpoint['frontier_query_cursor'] = frontier_cursor+sum(q[3] == 'FRONTIER' for q in regular)
+        checkpoint['query_cursor'] = int(checkpoint.get('query_cursor', 0)) + len(regular)
+        if focus:
+            record_search(checkpoint, topic, focus, radar, focus_queued, now)
+        if any(q[3] == 'FRONTIER' for q in regular):
+            checkpoint['frontier_query_cursor'] = (int(checkpoint.get('frontier_query_cursor', 0))
+                                                    + sum(q[3] == 'FRONTIER' for q in regular))
         failed_queries = {x.get('query') for x in radar.failures}
         for (_,original,_,_,_),group in zip(selected_queries,groups):
             if group['queries'][0] not in failed_queries:
@@ -525,6 +524,9 @@ def queue_observed_backlog(root, db, checkpoint, cycle, capacity, budget):
         return result
     client=GitHubClient(budget=RequestBudget(budget['metadata_requests']))
     for _,record,prior in selected:
+        if _github_waiting(client):
+            result['failures'].append({'code': 'RATE_LIMIT_DEFERRED'})
+            break
         if client.budget.used+4 > getattr(client.budget,'maximum',budget['metadata_requests']):
             result['budget_stop']=True
             break
@@ -654,6 +656,10 @@ def run_cycle(root, limit=None, now=None, *, collect_new=True):
         from .frontier_signals import collect_frontier
         frontier = collect_frontier(root,checkpoint,now,cycle) if collect_new else {'status':'FROZEN_FOR_BACKLOG_VALIDATION','failures':[]}
         remaining_metadata=max(0,budget['metadata_requests']-collected.get('github_requests',collected.get('requests',0)))
+        # A new client for old records must not discard a GitHub cooldown.
+        # Local records with pinned evidence can still be reviewed.
+        if collected.get("github_deferred"):
+            remaining_metadata = 0
         backlog=queue_observed_backlog(root,db,checkpoint,cycle,
             _backlog_capacity(root,db,review_cap),
             {**budget,'metadata_requests':remaining_metadata})

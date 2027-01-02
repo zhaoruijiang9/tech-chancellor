@@ -169,6 +169,8 @@ function renderRoute(route) {
       markView('home','首页'); renderHome(); break;
     case 'capabilities':
       state.librarySection=Object.hasOwn(SECTIONS,key)?key:'mine';
+      state.ideaGroup=key==='suggestions'&&Object.hasOwn(IDEA_GROUPS,value)&&
+        libraryItems(key).some(x=>ideaGroup(x)===value)?value:'all';
       markView('capabilities',SECTIONS[state.librarySection][0]); renderCapabilities(); break;
     case 'reviews':
       state.reviewPeriod=Object.hasOwn(PERIODS,key)?key:'all';
@@ -491,7 +493,7 @@ async function manageNeeds(button) {
     return;
   }
   const label={pause:'已暂停识别对话',resume:'已恢复识别对话',ignore:'已移出，随时可在管理里恢复',
-    restore:'已恢复关注',refresh:'已更新近期方向'};
+    restore:'已恢复关注',refresh:'已更新近期方向',prefer:'下次查找会优先考虑这个方向',unprefer:'已恢复自动排序'};
   if(!Object.hasOwn(label,action))return;
   const panel=button.closest('#needs-panel');
   state.saving.add('needs');
@@ -503,8 +505,12 @@ async function manageNeeds(button) {
     const result=await postJSON('/api/needs',{action,id});
     if(!result?.status||!Array.isArray(result.active))throw new Error('missing directions');
     state.summary.needs=result;
-    state.needOpen=action==='ignore'?'manage':action==='restore'?id:null;
-    if(panel.isConnected)paintNeeds(action==='restore'?id:null,action==='refresh'?'refresh':'manage');
+    const keepOpen=['restore','prefer','unprefer'].includes(action);
+    state.needOpen=action==='ignore'?'manage':keepOpen?id:null;
+    if(panel.isConnected) {
+      if(state.view==='home')renderHome();
+      paintNeeds(keepOpen?id:null,action==='refresh'?'refresh':'manage');
+    }
     if(result.status==='UNAVAILABLE')announce('未能更新方向，请检查本机设置。',true);
     else announce(label[action]);
   } catch(_) {

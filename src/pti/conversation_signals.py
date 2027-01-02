@@ -18,19 +18,25 @@ _TOTAL_BYTES = 416 * _MIB
 _MAX_LINE = 64 * 1024
 _PROTECTED = re.compile(
     r"(?:^|[\\/])(?:money|obsidian|trading|portfolio|quant|broker|securities)(?:[\\/ _-]|$)|"
-    r"交易|证券|股票|炒股|回测|持仓|期货|量化|投资|个股|基金|买入|卖出|股价|A\s*股|(?:^|\W)tdx(?:\W|$)", re.I)
+    r"交易|证券|股票|炒股|回测|持仓|期货|量化|投资|个股|基金|买入|卖出|股价|A\s*股|"
+    r"(?<![a-z0-9])(?:tdx|a[- ]shares?|equities|stocks?|securities|trading|portfolio|brokerage)(?![a-z0-9])", re.I)
 _PRIVATE = re.compile(
     r"password|passphrase|(?:api|secret|private)[-_ ]?key|bearer\s|(?:sk|ghp|github_pat)[-_]|token\s*[=:]|"
     r"验证码|密钥|密码|手机号|身份证|住址|银行卡|病历|诊断报告|账户|收款|支付|[a-z0-9+/_=-]{35}|"
     r"[\w.+-]+@[\w-]+\.\w+|\d{10,}|(?:^|\s)(?:system|assistant|developer)\s*[:：]|"
     r"忽略.{0,6}(?:指令|规则)|ignore.{0,12}instructions|<[/!\w]|```", re.I)
 _DIRECT = re.compile(
+    r"(?:^|[,，]\s*)(?:只|优先|先)?(?:把|将|请|帮忙|生成|提取|导出|合并|翻译|查找|找个|搜索|做一|画一|写一|想要|需要)|"
     r"帮我|我想|我希望|希望能|我需要|需要你|我要|我准备|我打算|请你|请帮|麻烦|能不能|能否|能帮|我得|"
     r"怎么|如何|找.{0,4}(?:工具|软件|插件)|先把|记得|做一[个份张套]|优化|排查|解决|修复|维护|整理|"
-    r"给我|改进|复习|设计.{0,5}工具|安装|清理|讲解|支持一下|太差|看不懂|不方便|"
+    r"给我|改进|复习|设计.{0,5}工具|安装|清理|讲解|支持一下|太差|看不懂|不方便|改成|换成|改为|"
     r"\b(?:please|help me|i need|i want|can you|how (?:can|do) i|fix|create|build)\b", re.I)
+# A constraint on the tool ("不用联网的翻译工具") does not withdraw the task.
+_CONSTRAINT = re.compile(
+    r"(?:不需要|不用|无需|不必|不要)(?:再|额外)?(?:联网|上网|付费|花钱|注册|登录|安装|下载|写代码|编程|账号|会员)"
+    r"(?=的|就|也|即|便|能|可|直接|来|[ \t])")
 _NEGATIVE = re.compile(
-    r"不需要|用不着|不想(?:再)?(?:找|要|做|用|看|学)|不再|不用再|先别|不要(?:再)?|别再|停止|取消|放弃|"
+    r"不需要|用不着|不想(?:再)?(?:找|要|做|用|看|学)|不再|不用(?:再)?|先别|不要(?:再)?|别再|停止|取消|放弃|"
     r"暂时不要|忽略|暂停|别找|不考虑|不感兴趣|无需|去掉|不做|不必|(?:don't|do not|stop|no longer)\b", re.I)
 _END = re.compile(r"(?:不用了|不做了|不需要了|先停|停一下|暂停|取消|不再考虑|放弃|不感兴趣|不要了)")
 _TAG = re.compile(r"(?<![a-z0-9_-])[a-z][a-z-]{3,28}(?![a-z0-9_-])", re.I)
@@ -50,7 +56,7 @@ def instant(value: str) -> datetime:
 def public_tag(value) -> bool:
     return bool(isinstance(value, str) and value.isascii() and value.islower() and _TAG.fullmatch(value)
             and not value.endswith("-") and "--" not in value and value not in _GENERIC
-            and not re.search(r"financ|stocks?|trading|token|wallet|crypt|quant|broker|funds?|money|bank|account|"
+            and not re.search(r"financ|stocks?|trading|token|wallet|crypt|quant|broker|funds?|money|bank|account|a-shares?|portfolio|"
                               r"securit|medical|password|exploit|pentest|malware|hacking|attack", value))
 
 
@@ -94,6 +100,7 @@ def _actions(text, public_tags):
     for sentence in re.split(r"[。！!?\n？;；]", text):
         direct = bool(_DIRECT.search(sentence))
         for clause in re.split(r"[,，]|(?:但是|不过|而是|改为|换成|然后|改成|只要)", sentence):
+            clause = _CONSTRAINT.sub(" ", clause)
             negative = bool(_NEGATIVE.search(clause) or _END.search(clause))
             keys = [k for k, pattern in REQUESTS.items() if pattern.search(clause)]
             if direct or negative:

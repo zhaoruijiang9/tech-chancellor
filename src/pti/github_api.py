@@ -151,6 +151,10 @@ class GitHubClient:
         self._clock = clock or time.monotonic
         self._blocked_until = 0.0
 
+    @property
+    def rate_limited(self) -> bool:
+        return self._clock() < self._blocked_until
+
     def _defer_seconds(self, error: HttpFailure) -> int:
         seconds = error.retry_after
         reset = error.headers.get("X-RateLimit-Reset") if error.headers else None
@@ -171,7 +175,7 @@ class GitHubClient:
         return f"HTTP_{error.status}" if error.status else "NETWORK_ERROR"
 
     def _request(self, path: str, params: dict[str, Any] | None = None) -> tuple[Any, dict[str, str], ApiFailure | None]:
-        if self._clock() < self._blocked_until:
+        if self.rate_limited:
             remaining = max(1, math.ceil(self._blocked_until - self._clock()))
             return None, {}, ApiFailure("RATE_LIMIT_DEFERRED",
                                         f"rate limit backoff active for {remaining}s", remaining)
@@ -201,7 +205,13 @@ class GitHubClient:
         )
         if failure:
             return ApiResult(failure=failure, rate_headers=headers)
-        items = [normalize_repository(item) for item in (data or {}).get("items", [])]
+        try:
+            if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+                raise ValueError
+            items = [normalize_repository(item) for item in data["items"]]
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+            return ApiResult(failure=ApiFailure("INVALID_SEARCH_RESULT", "Invalid repository search response"),
+                             rate_headers=headers)
         return ApiResult(items=items, raw=data, rate_headers=headers)
 
     def get_repository(self, owner: str, repo: str) -> ApiResult:

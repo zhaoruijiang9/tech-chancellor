@@ -66,6 +66,28 @@ class AutonomousTests(unittest.TestCase):
         self.assertTrue((self.root/'chancellor_pending/000-known.json').exists())
         self.assertEqual(personal_snapshot(self.root)['capabilities']['capabilities'],[])
 
+    def test_active_topic_keeps_the_reserved_discovery_slot_without_overwriting_ordinary_lane(self):
+        import copy
+        for rid, lane in [(8, "FRONTIER"), (9, "MATURE"), (10, "FRONTIER")]:
+            self.db.upsert_repository(RepositoryRecord(rid, f"org/tool-{rid}", f"https://github.com/org/tool-{rid}"))
+            packet = copy.deepcopy(self.packet)
+            packet["repository_identity"] = {"github_repository_id": rid, "canonical_owner_repo": f"org/tool-{rid}",
+                                             "url": f"https://github.com/org/tool-{rid}"}
+            context = packet["autonomous_opportunity"]
+            context.update(new_entity=True, discovery_lane=lane)
+            if rid == 10:
+                context["discovery_provenance"] = [{"source_type": "GITHUB_RADAR",
+                   "source_query": "study flashcards fork:false archived:false pushed:>=2026-11-01"}]
+            (self.root / f"chancellor_pending/new-{rid:02d}.json").write_text(json.dumps(packet))
+        with patch("pti.recent_needs.needs_summary", return_value={"active":[{"id":"tutoring"}]}), \
+             patch("pti.opportunity_review.CodexOpportunityReviewer.__call__", return_value=interpretation()) as reviewer:
+            result = run_stage_b(self.root, limit=2)
+        self.assertEqual(result["processed"], 2)
+        self.assertEqual([call.args[0]["repository_identity"]["github_repository_id"]
+                          for call in reviewer.call_args_list], [10, 9])
+        self.assertTrue((self.root / "chancellor_pending/new-08.json").is_file())
+        self.assertEqual(self.db.list_activation_queue(), [])
+
     def test_unpinned_source_is_skipped_and_does_not_block_the_next_review(self):
         from pti.autonomous_intelligence import collect
         from pti.models import EnrichmentEvidence
@@ -100,6 +122,59 @@ class AutonomousTests(unittest.TestCase):
         self.assertEqual(result['queued'], 1)
         packet, = list((self.root/'chancellor_pending').glob('*.json'))
         self.assertEqual(json.loads(packet.read_text(encoding='utf-8'))['autonomous_opportunity']['source_pin'], 'a'*40)
+
+    def test_direction_limit_is_retried_first_without_stopping_regular_searches_or_advancing_its_watermark(self):
+        from pti.autonomous_intelligence import collect
+        from pti.github_api import GitHubClient, HttpFailure, RequestBudget
+        from pti.models import EnrichmentEvidence
+        from pti.need_search import plan_queries
+        config = {"query_groups": [{"domain":"GENERAL", "lane":"MATURE", "queries":["tools","editor"]},
+                                   {"domain":"GENERAL", "lane":"FRONTIER", "queries":["fresh"]}],
+                  "exploration": {"queries_per_cycle":3}}
+        (self.root/"config/discovery.json").write_text(json.dumps(config))
+        checkpoint = {}
+        active = [{"id": "slides"}, {"id": "voice"}]
+        calls = []
+        class Transport:
+            def get(self, path, params):
+                if path != "/search/repositories":
+                    raise AssertionError("no other transport calls expected")
+                calls.append(params["q"])
+                if len(calls) == 3:
+                    raise HttpFailure(429, "rate limit", {}, 60)
+                if not params["q"].startswith("topic:pptx"):
+                    return {"items": []}
+                return {"items":[{"id":8, "full_name":"example/deck",
+                                  "html_url":"https://github.com/example/deck",
+                                  "description":"Create presentation slides"}],
+                        "incomplete_results": len(calls) == 4}
+        clients = [GitHubClient(Transport(), RequestBudget(20)) for _ in range(3)]
+        evidence = EnrichmentEvidence(level="STANDARD", readme="Demo", latest_commit={"sha":"b"*40})
+        with patch("pti.github_api.GitHubClient", side_effect=clients), \
+             patch("pti.autonomous_intelligence.renewal_subjects", return_value=[]), \
+             patch("pti.recent_needs.needs_summary", return_value={"active":active}), \
+             patch.object(GitHubClient, "enrich_repository", return_value=evidence):
+            first = collect(self.root, self.db, checkpoint, "2026-10-13T00:00:00Z", "first")
+            self.assertTrue(first["github_deferred"])
+            self.assertEqual(first["failures"][0]["cause"], "RATE_LIMIT")
+            self.assertEqual(checkpoint["needs_searches"]["slides"]["status"], "LIMITED")
+            self.assertNotIn("needs_cursor", checkpoint)
+            self.assertEqual(len(checkpoint["query_watermarks"]), 2)
+            active.reverse()
+            self.assertEqual(plan_queries(config, checkpoint, active)[2], "slides")
+            second = collect(self.root, self.db, checkpoint, "2026-10-14T00:00:00Z", "second")
+            self.assertEqual(second["failures"][0]["cause"], "INCOMPLETE_SEARCH")
+            self.assertTrue(calls[3].startswith("topic:pptx"))
+            self.assertNotIn("topic:pptx presentation fork:false archived:false", checkpoint["query_watermarks"])
+            receipt = checkpoint["needs_searches"]["slides"]
+            self.assertEqual((receipt["status"], receipt["found"], receipt["queued"]), ("INCOMPLETE", 1, 1))
+            self.assertEqual(plan_queries(config, checkpoint, active)[2], "voice")
+            collect(self.root, self.db, checkpoint, "2026-10-15T00:00:00Z", "third")
+            last = checkpoint["needs_searches"]["voice"]
+            self.assertEqual((last["status"], last["found"], last["queued"]), ("DONE", 0, 0))
+        self.assertEqual(len(calls), 9)
+        self.assertEqual(self.db.list_activation_queue(), [])
+        self.assertEqual(len(list((self.root / "chancellor_pending").glob("*.json"))), 1)
 
     def test_exploration_rotates_multiple_queries_with_independent_failure_watermarks(self):
         from pti.autonomous_intelligence import collect
@@ -335,6 +410,30 @@ class AutonomousTests(unittest.TestCase):
             self.assertEqual(pending_reviews(self.root)["waiting"], 1)
             self.assertTrue((self.root / "chancellor_pending/opportunity-test.processed.json").is_file())
             model.assert_not_called()
+
+    def test_github_cooldown_also_covers_backlog_and_keeps_paused_trial_policy(self):
+        from pti.autonomous_intelligence import run_cycle
+        (self.root / "state/trial-control.local.json").write_text(json.dumps({
+            "version":1, "mode":"CHECK_ONLY", "start_docker_when_needed":True}))
+        self.db.upsert_repository(RepositoryRecord(8,"example/doc","https://github.com/example/doc",
+                                                   description="Offline document extract"))
+        result = {"queued":0, "signals_seen":0, "requests":1, "github_deferred":True,
+                  "failures":[{"stage":"RADAR","code":"DISCOVERY_NOT_EVALUATED","cause":"RATE_LIMIT"}]}
+        with patch("pti.autonomous_intelligence.collect", return_value=result), \
+             patch("pti.github_api.GitHubClient.enrich_repository") as enrich, \
+             patch("pti.autonomous_trial._run_auto_trial_one") as worker, \
+             patch("pti.local_inventory.refresh", return_value={}), \
+             patch("pti.official_release_watch.refresh", return_value={}), \
+             patch("pti.official_skill_catalog.refresh"), \
+             patch("pti.official_skill_catalog.catalog_summary", return_value={}), \
+             patch("pti.official_skill_package.observe_pinned_packages", return_value={}):
+            receipt = run_cycle(self.root, now="2026-10-12T00:00:00Z")
+        self.assertEqual(receipt["loop_status"], "PARTIAL_FAILURE")
+        self.assertTrue(receipt["backlog"]["budget_stop"])
+        self.assertEqual(receipt["backlog"]["requests"], 0)
+        self.assertEqual(receipt["automatic_trial"]["status"], "PAUSED")
+        enrich.assert_not_called()
+        worker.assert_not_called()
 
     def test_cadence_and_fingerprint_skip_same_cycle_without_network_or_llm(self):
         from pti.autonomous_intelligence import run_cycle, collection_day_due

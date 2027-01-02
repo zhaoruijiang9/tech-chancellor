@@ -162,8 +162,9 @@ def main(project_root: Path | None = None) -> int:
         return 0 if result['status'] == 'OBSERVED' else 1
     if args.action in {"needs", "needs-refresh"}:
         from pti.recent_needs import needs_summary, refresh_needs
+        from pti.need_search import search_progress
         result = (refresh_needs if args.action == "needs-refresh" else needs_summary)(root)
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        print(json.dumps(search_progress(root, result), ensure_ascii=False, indent=2))
         return int(result["status"] == "UNAVAILABLE")
     if args.action == "trial-check":
         from pti.trial_readiness import check_trials

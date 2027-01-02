@@ -140,15 +140,21 @@ def run_stage_b(root: str | Path, limit: int = 5, repository: str | None = None,
                 root, active_packets, queue, personal_snapshot(root))
         # Reserve two existing review slots for newly discovered entities;
         # filename/old-repository order must not crowd exploration out.
-        fresh = []
+        from .need_search import from_active_search
+        from .recent_needs import needs_summary
+        active_needs = needs_summary(root)["active"] if active_packets else []
+        fresh_lanes, matches = {}, set()
         for path in active_packets:
             context = json.loads(path.read_text(encoding='utf-8')).get('autonomous_opportunity',{})
             if context.get('origin') == 'DISCOVERY' and context.get('new_entity') is True:
-                fresh.append(path)
-        frontier = next((path for path in fresh if json.loads(path.read_text(encoding='utf-8'))
-                         .get('autonomous_opportunity',{}).get('discovery_lane') == 'FRONTIER'), None)
-        mature = next((path for path in fresh if json.loads(path.read_text(encoding='utf-8'))
-                       .get('autonomous_opportunity',{}).get('discovery_lane') == 'MATURE'), None)
+                fresh_lanes[path] = context.get("discovery_lane")
+                if from_active_search(context, active_needs):
+                    matches.add(path)
+        # Keep both lanes and already answered handoffs. Filename order alone
+        # should not push the chosen task out of its reserved discovery slot.
+        fresh = sorted(fresh_lanes, key=lambda path: path not in matches)
+        frontier = next((path for path in fresh if fresh_lanes[path] == "FRONTIER"), None)
+        mature = next((path for path in fresh if fresh_lanes[path] == "MATURE"), None)
         reserved = [p for p in (frontier,mature) if p][:min(2,max(0,limit))]
         reserved += [p for p in fresh if p not in reserved][:max(0,min(2,limit)-len(reserved))]
         active_packets = ready + reserved + [path for path in active_packets if path not in reserved]

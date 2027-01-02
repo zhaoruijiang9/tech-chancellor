@@ -177,8 +177,13 @@ class DashboardServer:
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(body)
+                try:
+                    self.end_headers()
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    # A reload can cancel a slow read. Do not try to write a
+                    # second HTTP error response to the already closed socket.
+                    self.close_connection = True
 
             def _api(self, payload: object, status: int = 200) -> None:
                 self._send(status, _json_bytes(payload), "application/json; charset=utf-8")
@@ -214,7 +219,7 @@ class DashboardServer:
                         try:
                             summary = update_needs(self.server.root, payload["action"], payload.get("id"))
                             cards = model.workspace()["items"] if summary["active"] else []
-                            self._api(display_needs(summary, cards))
+                            self._api(display_needs(summary, cards, root=self.server.root))
                         except (ValueError, OSError, RuntimeError, sqlite3.Error, TypeError, KeyError):
                             self._api({"error": "needs update unavailable"}, 400)
                         return
@@ -250,7 +255,7 @@ class DashboardServer:
                             from .recent_needs import display_needs, needs_summary
                             needs = needs_summary(self.server.root)
                             if needs["status"] != "DISABLED":
-                                data["summary"]["needs"] = display_needs(needs, data["items"])
+                                data["summary"]["needs"] = display_needs(needs, data["items"], root=self.server.root)
                         self._api(data)
                         return
                     if path == "/api/runtime":

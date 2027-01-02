@@ -4,7 +4,7 @@ const SECTIONS = {
   mine: ['已验证工具', '这些工具在指定任务里试过。点开能看到用途，也能复制示例。'],
   methods: ['已用的做法', '这些做法已经用在实际任务中，不用安装原项目。'],
   pending: ['待处理', '只需要决定标着“等你选择”的项目。权限受限的项目会保持停用。'],
-  suggestions: ['值得试试', '还没加入工具箱，先看能帮什么忙、为什么还没用上。'],
+  suggestions: ['值得试试', '选一类看具体项目。建议借鉴的做法不需要安装软件。'],
   archive: ['暂时搁置', '包括只留作参考、暂时用不上，以及试过但没带来改善的项目。'],
   infrastructure: ['后台功能', '这些功能负责保护试用环境，不计入你能直接用的工具。']
 };
@@ -200,6 +200,21 @@ function gettingStarted() {
     </ol>
   </section>`;
 }
+function lookupNote(item, summary) {
+  if(summary.search_unavailable)return '暂时读不到后台的查找记录。';
+  if(!item.search||summary.can_search===false)return '会优先看已经收集到的相关项目。';
+  const row=item.lookup;
+  const next=item.next?(item.preferred?'按你的选择，下次先找这个方向。':'下次先找这个方向。'):'';
+  if(!row?.status)return next||'已列入查找计划，还没单独查过这个方向。';
+  const when=esc(date(row.at));
+  if(row.status==='LIMITED')return when+' 网站限制了访问次数，这次没查成。'+next;
+  if(row.status==='DEFERRED')return when+' 这一轮的查找次数已用完。'+next;
+  if(row.status==='UNAVAILABLE')return when+' 没能读到查找结果。'+next;
+  const partial=row.status==='INCOMPLETE';
+  if(!partial&&!row.found)return when+' 查过一次，没有搜到项目。'+next;
+  const result=partial?' 只收到部分结果，看到 ':' 找到 ';
+  return when+result+row.found+' 个项目，'+(row.queued?'其中 '+row.queued+' 个已提交评审。':'这次没有新增评审。')+next;
+}
 function needsPanel() {
   const n=state.summary?.needs;
   if(!n||n.status==='DISABLED')return '';
@@ -224,34 +239,51 @@ function needsPanel() {
     </div>`;
   const picks=n.active.map(item=>`<button class="need-choice" data-need-action="show"
     data-need-id="${esc(item.id)}" aria-expanded="${selected===item}" aria-controls="needs-info">
-    ${esc(item.title)}${icon('chevron')}</button>`).join('');
+    <span>${esc(item.title)}</span>${item.next?'<small>排在最前</small>':''}${icon('chevron')}</button>`).join('');
   let body='';
   if(manage){
     const ignored=(n.ignored||[]).map(x=>`<div class="need-match"><span>${esc(x.title)}</span>
       ${action('restore','恢复关注',`data-need-id="${esc(x.id)}" aria-label="恢复关注${esc(x.title)}"`)}</div>`).join('');
     body=`<div class="needs-detail"><h3>这些方向怎么来的？</h3>
       <p>只参考你提出的任务。明确提出一次，或多次提到同一件事，就会优先找相关工具。超过 ${n.window_days} 天没再提到的需求会自动移出。</p>
-      <p>找项目时只用预先写好的公开关键词，不发送对话原文。关注一个方向不会批准试用或安装。</p>
+      <p>每轮最多专门查一个方向。会轮流查找，遇到访问次数限制会优先补查。你也可以点开某个方向，选“下次先找”。</p>
+      <p>只用预先写好的公开关键词，不发送对话原文。关注一个方向不会批准试用或安装。</p>
       <p>${coverage}更新于 ${esc(date(n.checked_at))}。${n.chatgpt_at?'另有一次 ChatGPT 话题汇总，读取于 '+esc(date(n.chatgpt_at))+'，不会自动同步。':''}</p>
       ${ignored?`<h3>不再关注</h3>${ignored}`:''}
       ${action('pause','暂停识别对话')}</div>`;
   } else if(selected){
     const matches=(selected.matches||[]).map(sourceFor).filter(Boolean);
     const why=selected.requests>1?`近 ${n.window_days} 天提到 ${selected.requests} 次`:'最近明确提出过这项需求';
-    const effect=selected.search?'会优先查找和评审相关项目。':'会优先查看已找到的相关项目。';
+    const option=`data-need-id="${esc(selected.id)}"`;
+    const prefer=!n.can_search||!selected.search?'':selected.preferred?
+      action('unprefer','恢复自动排序',option):!selected.next?action('prefer','下次先找',option):'';
     body=`<div class="needs-detail">
-      <div class="needs-reason"><p>${why}，${effect}</p>${action('ignore','不再关注',`data-need-id="${esc(selected.id)}" aria-label="不再关注${esc(selected.title)}"`)}</div>
+      <div class="needs-reason">
+        <h3>${esc(selected.title)}</h3>
+        <div>${prefer}${action('ignore','不再关注',`${option} aria-label="不再关注${esc(selected.title)}"`)}</div>
+      </div>
+      <p>${why}。${lookupNote(selected,n)}</p>
       ${matches.length?`<h3>以前看过的相关项目</h3>${matches.map(card=>`<a class="need-match" href="${entityRoute(card)}"><span>${esc(entityName(card))}</span><small>${esc(OUTCOMES[card.brief.outcome]||'查看记录')}</small>${icon('arrow')}</a>`).join('')}`:
-        '<p>还没找到合适的项目，下次查找时会继续留意。</p>'}
+        '<p>以前的评审记录里还没找到合适的项目。</p>'}
       </div>`;
   }
   return header+(picks?`<div class="needs-choices">${picks}</div>`:'<p class="needs-empty">近期还没有明确的新方向。你仍可以随时搜索工具。</p>')+
     `<div id="needs-info" ${body?'':'hidden'}>${body}</div>`;
 }
+function forCurrentNeeds(items) {
+  const active=state.summary?.needs?.active;
+  if(!active?.length)return items;
+  const ranks=new Map();
+  for(const task of active)for(const name of task.matches||[]){
+    if(!ranks.has(name))ranks.set(name,ranks.size);
+  }
+  const rank=item=>ranks.get(item.repository)??ranks.size;
+  return items.slice().sort((a,b)=>rank(a)-rank(b));
+}
 function renderHome() {
   const s=state.summary, pending=libraryItems('pending'), scans=s.recent_scans;
   const blank=!scans.length&&!s.counts.total&&!s.reviews.projects.length&&!s.capability_entities.length&&!s.method_entities.length;
-  const choices=pending.filter(x=>x.decision_kind==='FEEDBACK');
+  const choices=forCurrentNeeds(pending.filter(x=>x.decision_kind==='FEEDBACK'));
   const permission=pending.filter(x=>x.decision_kind==='PERMISSION_REVIEW').length;
   const extra=pending.length-choices.length-permission;
   const tools=libraryItems('mine');
@@ -260,7 +292,7 @@ function renderHome() {
   const waiting=choices.slice(0,3).map(item=>`<a class="todo-item" href="${entityRoute(item)}">
     <span><strong>${esc(entityName(item))}</strong><small>${esc((item.brief.advice || item.brief.why).split('。')[0]+'。')}</small></span>${icon('arrow')}</a>`).join('');
   const frequent=tools.slice().sort((a,b)=>Number(b.personal_states.includes('USED'))-Number(a.personal_states.includes('USED'))).slice(0,4);
-  const ideas=libraryItems('suggestions').slice(0,3);
+  const ideas=forCurrentNeeds(libraryItems('suggestions')).slice(0,3);
   app.innerHTML=`<div class="home-stage">
     <section class="desk-hero"><div class="hero-copy">
       <span class="hero-date">${icon('clock')} 最近查找新项目　${esc(scans.length ? date(scans[0].started_at) : '暂无记录')}</span>
@@ -349,8 +381,46 @@ function groupOptions(items) {
   });
   return Array.from(groups,([key,value])=>[key,value.label+' · '+value.count]);
 }
+const IDEA_GROUPS={
+  software:['建议试的软件','还需要检查试用条件，暂时没有可靠的效果结论。'],
+  retry:['上次没能试','上次卡在准备阶段，还不能判断软件好不好用。'],
+  method:['可借鉴的做法','可以先用手边的资料试试这个做法，不需要安装软件。'],
+  other:['还需核对','点开项目，看看还缺哪些条件或结果。']
+};
+function ideaGroup(item) {
+  const reason=item.brief.reason;
+  if(reason==='method')return 'method';
+  if(reason==='try')return 'software';
+  if(reason==='environment'||reason==='materials')return 'retry';
+  return 'other';
+}
+function ideaNav(items,current) {
+  if(!items.length)return '';
+  const totals={all:items.length};
+  for(const item of items) {
+    const group=ideaGroup(item);
+    totals[group]=(totals[group]||0)+1;
+  }
+  const choices={all:['全部建议'],...IDEA_GROUPS};
+  const links=Object.entries(choices).filter(([id])=>totals[id]).map(([key,[label]])=>
+    `<a href="#capabilities/suggestions${key==='all'?'':'/'+key}" ${key===current?'aria-current="page"':''}>
+      <span>${label}</span><b>${totals[key]}</b></a>`);
+  return `<nav class="idea-groups" aria-label="按建议类型查看">${links.join('')}</nav>`;
+}
+function sectionItems(key) {
+  const items=libraryItems(key);
+  if(key!=='suggestions'||!Object.hasOwn(IDEA_GROUPS,state.ideaGroup))return items;
+  return items.filter(item=>ideaGroup(item)===state.ideaGroup);
+}
+function trialBacklogLink() {
+  const stalled=libraryItems('suggestions').filter(item=>ideaGroup(item)==='retry').length;
+  if(!stalled)return '';
+  return `<a class="foot-link" href="#capabilities/suggestions/retry">查看上次没能开始试用的 ${stalled} 个项目 ${icon('arrow')}</a>`;
+}
 function renderCapabilities(){
-  const section=state.librarySection, items=libraryItems(section);
+  const section=state.librarySection, items=sectionItems(section);
+  const suggestions=section==='suggestions';
+  const copy=suggestions&&Object.hasOwn(IDEA_GROUPS,state.ideaGroup)?IDEA_GROUPS[state.ideaGroup][1]:SECTIONS[section][1];
   const groups=groupOptions(items);
   const tabs=Object.entries(SECTIONS).map(([key,[title]])=>`<a class="library-tab ${section===key?'active':''}" data-library-section="${key}"
     href="#capabilities/${key}" ${section===key?'aria-current="page"':''}><span>${title}</span><strong>${libraryItems(key).length}</strong></a>`).join('');
@@ -358,6 +428,7 @@ function renderCapabilities(){
   app.innerHTML=`<div class="library-heading"><h1>工具箱</h1>
     <a class="text-button" href="#reviews/all/all">查看 ${state.summary.reviews.projects.length} 个项目的评审结果 ${icon('arrow')}</a></div>
     <nav class="library-tabs" aria-label="工具箱分类">${tabs}</nav>
+    ${suggestions?ideaNav(libraryItems(section),state.ideaGroup):''}
     <div class="library-toolbar">
       ${searchField('cap-search','搜索用途或项目名',state.libraryQuery)}
       ${groups.length>1 ? selectField('cap-route',[['','全部状态'],...groups],state.category,'按状态筛选') : ''}
@@ -367,7 +438,7 @@ function renderCapabilities(){
            aria-expanded="${showDescriptions()}" aria-controls="cap-list">${showDescriptions()?'只看标题':'展开说明'}</button>`:''}
       <span id="filter-count" role="status"></span>
     </div>
-    <div id="library-section-copy">${SECTIONS[section][1]}</div>
+    <div id="library-section-copy">${copy}${suggestions&&state.ideaGroup!=='method'?'<div data-trial-stop>'+trialStopLink()+'</div>':''}</div>
     ${section==='mine'?runtimeNotice(items.filter(x=>x.requires_isolation).length):''}
     <div id="cap-list"></div>`;
   if (!groups.some(([key])=>key===state.category)) state.category='';
@@ -376,11 +447,11 @@ function renderCapabilities(){
 function filterCapabilities() {
   const key=state.librarySection;
   const modes=['mine','methods','infrastructure'].includes(key);
-  const all=libraryItems(key);
+  const all=sectionItems(key);
   const score=searchScore(state.libraryQuery);
   const list=all.filter(item=>(!state.category||reasonFor(item)===state.category) && (!state.libraryQuery||score(searchText(item))));
   const target=app.querySelector('#cap-list');
-  const priority=['choice','conditions','permissions','queued','method','try','tested','check','materials','manual','environment','compare'];
+  const priority=['choice','conditions','permissions','queued','try','materials','environment','method','tested','check','manual','compare'];
   const rank=x=>priority.includes(reasonFor(x)) ? priority.indexOf(reasonFor(x)) : priority.length;
   if(!modes)list.sort((a,b)=>rank(a)-rank(b)||a.brief.label.localeCompare(b.brief.label,'zh-CN'));
   const visible=list.slice(0,state.limit);
@@ -788,11 +859,12 @@ function systemIssues(h){
   }
   const known=new Set();
   const last=h.autonomous_intelligence||{};
-  const limitedSearch=last.collection_failures?.some(x=>String(x.code).startsWith('RATE_LIMIT'));
+  const limitedSearch=last.collection_failures?.some(x=>[x.code,x.cause].some(c=>String(c).startsWith('RATE_LIMIT')));
+  const partialSearch=last.collection_failures?.some(x=>x.cause==='INCOMPLETE_SEARCH');
   const missingRegion=last.frontier_source?.failures?.some(x=>x.code==='FRONTIER_REGION_UNAVAILABLE');
   const invalidVersion=last.collection_failures?.some(x=>x.code==='FIXED_OPPORTUNITY_SOURCE_REQUIRED');
   const causes=[invalidVersion?'有项目缺少可核对的版本号，已单独跳过。':'',limitedSearch?'查找新项目时达到了网站的查询上限。':'',
-    missingRegion?'有个资料来源在当前地区无法访问。':''].join('');
+    partialSearch?'网站只返回了部分结果，下回会继续核对。':'',missingRegion?'有个资料来源在当前地区无法访问。':''].join('');
   add(['SCHEDULER_NATURAL_VALIDATION_FAILED','TASK_LAST_RESULT_NONZERO','AUTONOMOUS_LOOP_PARTIAL_FAILURE'],
     '上次后台任务只完成了一部分',causes||'已有结果已保留。没有查到的部分，不能当作没有更新。');
   const upstream=issues.filter(x=>x.startsWith('UPSTREAM_CHECK_')||x==='UPSTREAM_UNRESOLVED_FAILURE');
@@ -909,7 +981,7 @@ function renderSystem(){
   const title=issues.length?'有 '+issues.length+' 类运行提醒':h.status==='HEALTHY'?'后台运行正常':'后台状态待核实';
   app.innerHTML=`<div class="library-heading"><h1>运行状态</h1><button class="text-button" data-action="reload-status">${icon('refresh')} 重新检查</button></div>
     <div class="status-grid"><section class="surface panel"><h2>${title}</h2>
-      ${trialControlRow(h)}
+      ${trialControlRow(h)}${trialBacklogLink()}
       ${issues.map(([title,detail,sources])=>`<div class="notice-row"><strong>${esc(title)}</strong><p>${esc(detail)}</p>${affectedProjects(sources)}</div>`).join('')||'<p>目前没有新的运行提醒。</p>'}
     </section><section class="surface panel"><h2>最近一次运行</h2>
       ${statusRows.map(([symbol,title,row,info])=>`<div class="event-row">${icon(symbol)}<div><strong>${title}</strong>

@@ -30,6 +30,17 @@ class GitHubRateLimitTests(unittest.TestCase):
         self.assertEqual(second.failure.code, "RATE_LIMIT_DEFERRED")
         self.assertEqual(transport.calls, 1)
 
+    def test_missing_items_or_bad_metadata_do_not_claim_a_successful_empty_search(self):
+        class Transport:
+            def get(self, path, params):
+                return next(self.values)
+        transport = Transport()
+        transport.values = iter([{}, {"items": "x"}, {"items": [{}]}, {"items": []}])
+        client = GitHubClient(transport, RequestBudget(4))
+        for _ in range(3):
+            self.assertEqual(client.search_repositories("local").failure.code, "INVALID_SEARCH_RESULT")
+        self.assertIsNone(client.search_repositories("local").failure)
+
     def test_plain_403_is_not_treated_as_rate_limit(self):
         transport = RateLimitedTransport(headers={"X-RateLimit-Remaining": "42"})
         client = GitHubClient(transport, RequestBudget(5))

@@ -68,7 +68,13 @@ def _policy(root):
     data = _read(root, _POLICY, 8192)
     if not data:
         return {}
-    if (set(data) != {"version", "enabled", "ignored", "chatgpt_topics"}
+    if "preferred" in data:
+        preferred = data["preferred"]
+        if (not isinstance(preferred, dict) or set(preferred) != {"id", "at"}
+                or preferred["id"] not in TOPICS):
+            raise ValueError("NEEDS_PREFERENCE_INVALID")
+        instant(preferred["at"])
+    if (set(data) - {"preferred"} != {"version", "enabled", "ignored", "chatgpt_topics"}
             or type(data["enabled"]) is not bool or type(data["chatgpt_topics"]) is not bool
             or not isinstance(data["ignored"], list) or len(data["ignored"]) > 100
             or not all(_known(key) for key in data["ignored"])):
@@ -164,7 +170,16 @@ def _rank(buckets, today, ignored):
                        "last_seen": last.isoformat(), "direct": direct, "search": key in TOPICS,
                        "score": round(score, 3)})
     active.sort(key=lambda v: (v["score"], v["last_seen"], v["id"]), reverse=True)
-    return [{k: v for k, v in item.items() if k != "score"} for item in active[:6]]
+    # Keep a first, explicit request visible even when six older recurring
+    # tasks already fill the panel. Mentions alone cannot take this place.
+    fresh = [item for item in active if item["direct"] and item["days"] == 1
+             and (today - date.fromisoformat(item["last_seen"])).days < 3]
+    selected = active[:6]
+    if fresh:
+        newest = max(fresh, key=lambda x: x["last_seen"])
+        if newest not in selected:
+            selected[-1] = newest
+    return [{k: v for k, v in item.items() if k != "score"} for item in selected]
 
 
 def _now(now):
@@ -193,10 +208,17 @@ def needs_summary(root, now=None):
         external = snapshot.get("chatgpt_at")
         if coverage["status"] not in ("OK", "PARTIAL", "UNAVAILABLE") or type(coverage["sessions"]) is not int:
             raise ValueError("NEEDS_COVERAGE_INVALID")
+        active = _rank(snapshot["counts"], stamp.date(), policy["ignored"])
+        preferred = policy.get("preferred")
+        if preferred:
+            requested = instant(preferred["at"])
+            for item in active:
+                if item["id"] == preferred["id"] and timedelta(0) <= stamp - requested < timedelta(days=DAYS):
+                    item["prefer_at"] = requested.isoformat()
         return {"status": "ACTIVE", "checked_at": checked.isoformat(), "window_days": DAYS,
                 "codex": {"status": coverage["status"], "sessions": coverage["sessions"]},
                 "chatgpt_at": instant(external).isoformat() if external else None,
-                "active": _rank(snapshot["counts"], stamp.date(), policy["ignored"]),
+                "active": active,
                 "ignored": [{"id": key, "title": _title(key)} for key in policy["ignored"]]}
     except _ERRORS:
         return {"status": "UNAVAILABLE", "active": []}
@@ -235,6 +257,18 @@ def update_needs(root, action, key=None):
         if action in ("pause", "resume", "refresh") and key is None:
             if action != "refresh":
                 policy["enabled"] = action == "resume"
+        elif action in ("prefer", "unprefer") and policy["enabled"] and isinstance(key, str) and key in TOPICS:
+            from .need_search import search_progress
+            summary = search_progress(root, needs_summary(root))
+            current = next((x for x in summary["active"] if x["id"] == key), None)
+            if not current or not summary.get("can_search"):
+                raise ValueError("NEEDS_UNKNOWN_DIRECTION")
+            if action == "prefer":
+                policy["preferred"] = {"id": key, "at": _now(None).isoformat()}
+            elif current.get("preferred"):
+                policy.pop("preferred", None)
+            else:
+                raise ValueError("NEEDS_NOT_PREFERRED")
         elif action in ("ignore", "restore") and _known(key) and policy["enabled"]:
             current = needs_summary(root)
             field = "active" if action == "ignore" else "ignored"
@@ -244,6 +278,8 @@ def update_needs(root, action, key=None):
                 if len(policy["ignored"]) >= 100:
                     raise ValueError("NEEDS_IGNORE_LIMIT")
                 policy["ignored"].append(key)
+                if policy.get("preferred", {}).get("id") == key:
+                    policy.pop("preferred")
             else:
                 policy["ignored"].remove(key)
         else:
@@ -306,8 +342,12 @@ def need_rank(active, tags=None):
     return rank
 
 
-def display_needs(summary, cards):
+def display_needs(summary, cards, *, root=None):
     """Link to local cards with their existing outcome, including earlier decisions to wait."""
+    if root is not None:
+        from .need_search import search_progress
+        summary = search_progress(root, summary)
+
     def rank(card):
         outcome = (card.get("brief") or {}).get("outcome")
         return {"tools": 0, "methods": 1, "ideas": 2, "pending": 3}.get(outcome, 4)
@@ -319,9 +359,12 @@ def display_needs(summary, cards):
         for card in ordered:
             brief = card.get("brief") or {}
             repo = card.get("repository")
+            reason = card.get("history_reason")
+            if isinstance(reason, dict):
+                reason = reason.get("reason")
             if (not repo or not brief.get("title") or brief.get("outcome") not in
                     {"tools", "methods", "ideas", "pending", "held"}
-                    or card.get("history_reason") == "DUPLICATE_SUPERSEDED"):
+                    or reason == "DUPLICATE_SUPERSEDED"):
                 continue
             text = " ".join(str(x or "") for x in (repo, brief.get("title"), brief.get("detail")))
             if rank(card) == 4:
