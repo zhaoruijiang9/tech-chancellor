@@ -111,6 +111,8 @@ def _prepare(root,db,op,record,budget=None):
     """
     if budget is not None and budget['remaining']<1:
         raise RuntimeUnavailable('ACQUISITION_MODEL_OR_TIME_BUDGET_EXHAUSTED')
+    from .trial_readiness import ensure_trial_engine
+    ensure_trial_engine(root, budget)
     owner,pin=record.canonical_owner_repo,op['source']['revision']
     url='https://codeload.github.com/'+owner+'/zip/'+pin
     # A per-source allowance, not a change to fetch_public's default or execution
@@ -266,6 +268,9 @@ def _prepare(root,db,op,record,budget=None):
 
 
 def prepare_opportunity(root,db,op,now=None,*,budget=None):
+    from .trial_control import trial_policy
+    if trial_policy(root)["mode"] == "CHECK_ONLY":
+        return {"status": "PAUSED", "reason": "CHECK_ONLY", "preparation_invoked": False}
     if op.get('output_kind') == 'METHOD':
         return {'status':'NOT_AUTO_PREPARABLE', 'reason':'METHOD_REQUIRES_NO_CODE'}
     root=Path(root).absolute()
@@ -289,10 +294,14 @@ def prepare_opportunity(root,db,op,now=None,*,budget=None):
             return {'status':'NOT_AUTO_PREPARABLE','reason':'PREPARATION_RECEIPT_TOO_LARGE'}
         prior=json.loads(path.read_text(encoding='utf-8'))
         if prior['status'] not in {'RUNTIME_UNAVAILABLE','PREPARATION_UNAVAILABLE'} or not due(prior.get('at'),1/6,now):
-            return {**prior,'preparation_invoked':False}
+            # Waiting for a retry is not a new infrastructure failure. Allow the
+            # worker to consider other eligible projects during this cooldown.
+            return {**prior,'preparation_invoked':False,'infrastructure_failure':False}
     try:
         result=_prepare(root,db,op,record,budget)
     except RuntimeUnavailable as error:
+        if str(error) == "CHECK_ONLY":
+            return {"status": "PAUSED", "reason": "CHECK_ONLY", "preparation_invoked": False}
         if str(error)=='ACQUISITION_MODEL_OR_TIME_BUDGET_EXHAUSTED':
             return {'status':'BUDGET_STOP','reason':str(error),'preparation_invoked':True}
         result={'status':'RUNTIME_UNAVAILABLE','reason':str(error)[:200],'infrastructure_failure':True}

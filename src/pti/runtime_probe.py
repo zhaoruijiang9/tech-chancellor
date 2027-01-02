@@ -135,3 +135,59 @@ def probe_docker(ttl: float = 300.0) -> dict:
         return {"status": "STOPPED", "server_version": None}
 
     return _cached("docker", ttl, run)
+
+
+# Dashboard-only observations stay outside the qualified execution profile.
+def _check_observed_engine(info: dict, proof: dict) -> None:
+    from .secure_execution import SandboxRejected
+    if info.get('OSType') != 'linux' or 'WSL2' not in info.get('KernelVersion', ''):
+        raise SandboxRejected('WSL2_LINUX_BACKEND_REQUIRED')
+    for key in ('KernelVersion', 'ServerVersion'):
+        if info.get(key) != proof['backend'].get(key):
+            raise SandboxRejected('BACKEND_CHANGED_REPEAT_CONTAINMENT_TEST')
+    if not all(info.get(key) for key in ('MemoryLimit', 'PidsLimit', 'CpuCfsQuota')):
+        raise SandboxRejected('RESOURCE_LIMIT_SUPPORT_REQUIRED')
+
+
+def _observed_health(config: dict, proof: dict, docker: dict | None) -> str:
+    from .secure_execution import SandboxRejected
+    if not docker or docker.get('status') != 'RUNNING':
+        return 'CHECKED_AT_EXECUTION'
+    info = docker.get('engine')
+    if not isinstance(info, dict):
+        return 'ENGINE_UNCONFIRMED'
+    try:
+        client = shutil.which('docker.exe')
+        pinned = Path(config['docker_path'])
+        if not client or not pinned.is_absolute() or not pinned.samefile(client):
+            return 'CLIENT_UNCONFIRMED'
+        _check_observed_engine(info, proof)
+        return 'ENGINE_MATCH'
+    except SandboxRejected as error:
+        return str(error)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return 'ENGINE_UNCONFIRMED'
+
+
+def observed_execution_status(root: str | Path, *, docker: dict | None) -> dict:
+    """Compare a local read-only probe. This cannot authorize execution."""
+    from .secure_execution import _verified_config, secure_execution_status, SandboxRejected
+    status = secure_execution_status(root)
+    if status["status"] == "VERIFIED_RECEIPT":
+        try:
+            config, proof = _verified_config(Path(root))
+            status["runtime_health"] = _observed_health(config, proof, docker)
+        except (SandboxRejected, OSError):
+            status["runtime_health"] = "ENGINE_UNCONFIRMED"
+    return status
+
+
+def trial_readiness(root: Path, *, ttl: float = 90) -> dict:
+    """Cache only environment facts. Never cache the live pause switch."""
+    from .trial_readiness import check_trials
+
+    def inspect():
+        report = check_trials(root)
+        return {key: report[key] for key in ("status", "engine", "runtimes")}
+
+    return _cached(f"trial-readiness:{root}", ttl, inspect)

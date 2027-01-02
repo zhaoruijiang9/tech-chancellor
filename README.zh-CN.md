@@ -94,6 +94,7 @@ v0.2.0 不会自动运行任意第三方代码。开发版增加了可选的[隔
 ## 可选配置
 
 - **隔离试用**可使用 Docker Desktop 和 WSL2，只支持经评审的有限任务。新安装默认未配置。详见[适用范围和限制](docs/SECURE_EXECUTION.md)。
+- **只检查环境**可运行 `python run.py trial-check`。结果分别列出引擎、三个本机镜像和是否已暂停试用。检查不会下载或运行项目。参见[暂停试用和排查环境](docs/SECURE_EXECUTION.md#trial-controls)。
 - **自动评审**可以使用 Codex CLI。模型优先读取环境变量，其次是本地配置，最后使用命令行工具的默认设置。也可使用[评审交接](docs/REVIEW_HANDOFF.md)。[技能模板](integrations/codex/personal-tech-intelligence/SKILL.md)需要先调整本机路径，初始化不会全局安装。
 - **GitHub 登录**可以提高公开查询次数。通过进程环境变量提供访问令牌，避免写进仓库。
 - **Windows 计划任务**需要单独启用，可以撤销。初始化不会创建。

@@ -169,3 +169,20 @@ test('search for formats without promoting raw project descriptions to the searc
   assert.ok(view.searchScore('文字识别')(text));
   assert.doesNotMatch(text, /Private/);
 });
+
+test('current pause and verified local images are distinct from the last failed run', () => {
+  const view = dashboard();
+  const h = view.state.summary.health;
+  h.autonomous_intelligence = {trial_status:'RUNTIME_UNAVAILABLE', trials_run:0, blocked_trial_runs:16, completed_at:'2026-06-04'};
+  h.runtime_probes = {trial_control:{mode:'CHECK_ONLY'}, trial_readiness:{status:'READY'}};
+  assert.match(view.trialStopLink(), /自动试用已暂停。试用环境已就绪/);
+  assert.doesNotMatch(view.trialStopLink(), /16 轮/);
+  assert.match(view.trialControlRow(h), /不会试用或安装软件/);
+  assert.match(view.trialRunRow(h.autonomous_intelligence), /此前连续 16 轮/);
+  const paused = view.trialRunRow({...h.autonomous_intelligence,trial_status:'PAUSED'});
+  assert.doesNotMatch(paused, /warn|失败|无法判断/);
+  h.runtime_probes.trial_control.mode='AUTO';
+  assert.match(view.trialStopLink(), /当前环境已就绪/);
+  h.runtime_probes.trial_readiness.status='PARTIAL';
+  assert.doesNotMatch(view.trialStopLink(), /就绪/);
+});

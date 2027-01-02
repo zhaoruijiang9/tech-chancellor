@@ -110,3 +110,22 @@ persistent services, financial accounts or automatic trading.
 Generic tests: `python -m unittest discover -s tests -v`. Unit-test Docker mocks
 are not host-containment evidence. Keep real host and fresh-DB integration
 receipts separate from the unit-test result.
+
+<a id="trial-controls"></a>
+## 暂停试用和排查环境
+
+在项目根目录执行 `python run.py trial-check`。此命令只核对本机环境，不启动 Docker Desktop、不拉取镜像、不访问项目源码、不建立容器。`READY` 表示上次隔离验证仍适用，且命令行、Python、Node 三个指定镜像均能在本机找到。`PARTIAL` 表示仅有部分环境就绪。请展开 `runtimes` 看具体缺项。`BLOCKED` 时先检查本机的 Docker 引擎、验证记录和镜像存储方式。版本变化或验证失效时需要重新验证，不要手动修改校验值。所有检查都不能代替某个项目自己的试用结果。
+
+如需继续查找和评审项目，同时暂停新试用和安装，把以下内容保存到 `state/trial-control.local.json`。这个文件只留在本机。
+
+```json
+{
+  "version": 1,
+  "mode": "CHECK_ONLY",
+  "start_docker_when_needed": false
+}
+```
+
+- `CHECK_ONLY` 阻止后台试用、试用准备和安装入口，不中断已经开始的进程。界面会分别显示当前开关和上次运行结果。已有工具的手动使用不受此开关控制。
+- 明确要恢复后再改为 `AUTO`。文件缺失沿用原有处理方式，读取错误或字段无效时按暂停处理。恢复不会清除过去的试用记录、跳过评审或重跑已有执行记录。
+- `start_docker_when_needed` 默认关闭。仅在 `AUTO` 模式、存在合格且到期的任务、明确设为 `true`，并确认本机引擎已停止时，才尝试启动本机 Docker Desktop。这个动作可能唤起其他设置为自动重启的容器，不会修改开机启动设置或代替你接受协议。仍需通过原有隔离验证。等待启动有时间限制，失败时本轮停止，保留后续重试机会。

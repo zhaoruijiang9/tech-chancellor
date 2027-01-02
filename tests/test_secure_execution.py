@@ -158,6 +158,7 @@ class SecureExecutionTests(unittest.TestCase):
             popen.assert_not_called()
 
     def test_dashboard_compares_engine_to_receipt_without_starting_it(self):
+        from pti.runtime_probe import observed_execution_status
         with tempfile.TemporaryDirectory() as d, patch('subprocess.Popen') as process:
             root = Path(d).resolve()
             client = root / "docker.exe"
@@ -174,17 +175,17 @@ class SecureExecutionTests(unittest.TestCase):
 
             def report(**updates):
                 probe = {"status": "RUNNING", "engine": dict(info, **updates)}
-                return secure_execution_status(root, docker=probe)["runtime_health"]
+                return observed_execution_status(root, docker=probe)["runtime_health"]
 
-            with patch('pti.secure_execution.shutil.which', return_value=str(client)):
+            with patch('pti.runtime_probe.shutil.which', return_value=str(client)):
                 self.assertEqual(report(), "ENGINE_MATCH")
                 self.assertEqual(report(ServerVersion="30"), "BACKEND_CHANGED_REPEAT_CONTAINMENT_TEST")
                 self.assertEqual(report(KernelVersion="7-WSL2"), "BACKEND_CHANGED_REPEAT_CONTAINMENT_TEST")
                 self.assertEqual(report(OSType="windows"), "WSL2_LINUX_BACKEND_REQUIRED")
                 self.assertEqual(report(PidsLimit=False), "RESOURCE_LIMIT_SUPPORT_REQUIRED")
-                self.assertEqual(secure_execution_status(root, docker={"status": "RUNNING"})["runtime_health"],
+                self.assertEqual(observed_execution_status(root, docker={"status": "RUNNING"})["runtime_health"],
                                  "ENGINE_UNCONFIRMED")
-            with patch('pti.secure_execution.shutil.which', return_value=None):
+            with patch('pti.runtime_probe.shutil.which', return_value=None):
                 self.assertEqual(report(), "CLIENT_UNCONFIRMED")
             process.assert_not_called()
             self.assertFalse((root / 'state/secure_execution/docker-config').exists())

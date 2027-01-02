@@ -9,6 +9,7 @@ from .capability_trial import assess_trial, run_trial, record_trial, trial_facts
 from .common_runtime import prepare_trial_runtime, RuntimeUnavailable
 from .execution_adapter import load_execution_plan, plan_digest, evaluate_trial_result
 from .models import utc_now
+from .trial_control import paused_report, trial_policy
 from .opportunity_intelligence import list_opportunities, _digest
 from .protected_roots import check_target
 from .secure_execution import ExecutionContract, SandboxRejected, _tree_hashes
@@ -86,6 +87,9 @@ def automatic_trial_progress(root, op):
 def _run_auto_trial_one(root, db, now=None, *, activate=True, excluded=(), budget=None):
     """Called under the autonomous-cycle lock. No adoption or usage projection."""
     from .autonomous_intelligence import due
+    policy = trial_policy(root)
+    if policy["mode"] == "CHECK_ONLY":
+        return paused_report(policy)
     root, now = Path(root).absolute(), now or utc_now()
     report = {'status':'IDLE','trials_run':0,'items':[],'skipped':[]}
     # Quiet advice controls notifications, not eligibility: a useful small tool
@@ -108,6 +112,8 @@ def _run_auto_trial_one(root, db, now=None, *, activate=True, excluded=(), budge
         if review is None:
             from .trial_preparation import prepare_opportunity
             preparation=prepare_opportunity(root,db,op,now=now,budget=budget)
+            if preparation["status"] == "PAUSED":
+                return paused_report(trial_policy(root))
             report['preparation']=preparation
             repository_id, review = _prepared_review(root,op)
             if review is None:
@@ -141,14 +147,23 @@ def _run_auto_trial_one(root, db, now=None, *, activate=True, excluded=(), budge
                                           'reason':'ONE_SHOT_ALREADY_CLAIMED','status':prior.get('status')})
                 continue
             try:
+                from .trial_readiness import ensure_trial_engine
+                ensure_trial_engine(root, budget)
                 prepare_trial_runtime(root,spec)
-            except RuntimeUnavailable:
+            except RuntimeUnavailable as error:
+                if str(error) == "CHECK_ONLY":
+                    return paused_report(trial_policy(root))
+                if str(error) == "ACQUISITION_MODEL_OR_TIME_BUDGET_EXHAUSTED":
+                    return {**report, "status": "BUDGET_STOP"}
                 _write(root,claim,{'status':'RUNTIME_UNAVAILABLE','at':now,'opportunity_id':op['opportunity_id']})
                 report['status']='RUNTIME_UNAVAILABLE'
                 report['infrastructure_failure']=True
                 report['items'].append({'opportunity_id':op['opportunity_id'],'status':'RUNTIME_UNAVAILABLE',
-                                        'candidate_execution':False,'outcome':'UNKNOWN'})
+                                        'candidate_execution':False,'outcome':'UNKNOWN','reason':str(error)[:120]})
                 return report
+            policy = trial_policy(root)
+            if policy["mode"] != "AUTO":
+                return paused_report(policy)
             if prior:
                 # Only preparation failures may retry. Once candidate execution
                 # is claimed, crashes require reconciliation rather than rerun.
@@ -254,6 +269,9 @@ def _run_auto_trial_one(root, db, now=None, *, activate=True, excluded=(), budge
 
 def run_auto_trial(root, db, now=None, *, time_budget_seconds=600, max_trials=4, max_preparations=6, model_budget=12):
     """Reuse the one-shot worker sequentially; one failed recipe cannot starve all others."""
+    policy = trial_policy(root)
+    if policy["mode"] == "CHECK_ONLY":
+        return paused_report(policy)
     started=time.monotonic()
     report={'status':'IDLE','trials_run':0,'items':[],'skipped':[]}
     preparations=0

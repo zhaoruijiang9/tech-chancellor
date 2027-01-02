@@ -90,6 +90,9 @@ def trial_facts(db, repository_id):
 
 def run_trial(root, db, repository_id, gap_id, spec, review, source, input_text, run_id):
     """Execute one reviewed candidate without activation or usage writes."""
+    from .trial_control import trial_policy
+    if trial_policy(root)["mode"] == "CHECK_ONLY":
+        raise ValueError("TRIALS_PAUSED")
     from .protected_roots import check_writable
     from .secure_execution import DockerWSL2Backend, SandboxRejected
     from .tiered_execution import load_profile

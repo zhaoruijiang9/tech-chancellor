@@ -141,8 +141,16 @@ function finishedTrialsLink() {
 }
 function trialStopLink() {
   if(state.runtime!=='ok')return '';
-  const last=state.summary.health?.autonomous_intelligence;
+  const h=state.summary.health;
+  if (h?.runtime_probes?.trial_control?.mode==='CHECK_ONLY') {
+    const ready=h.runtime_probes.trial_readiness?.status==='READY';
+    return `<a class="trial-stop paused" href="#system">${icon('shield')}<span>自动试用已暂停。${ready?'试用环境已就绪。':''}<b>查看状态</b></span></a>`;
+  }
+  const last=h?.autonomous_intelligence;
   if (last?.trial_status!=='RUNTIME_UNAVAILABLE'||last.trials_run!==0||!last.completed_at)return '';
+  if (h?.runtime_probes?.trial_readiness?.status==='READY') {
+    return `<a class="trial-stop paused" href="#system">${icon('shield')}<span>上次试用没能开始，当前环境已就绪。<b>查看状态</b></span></a>`;
+  }
   const n=last.blocked_trial_runs;
   const note=Number.isInteger(n)&&n>1?'最近 '+n+' 轮自动试用都停在准备环境这一步。':'上次自动试用停在准备环境这一步。';
   return `<a class="trial-stop" href="#system">${icon('shield')}
@@ -769,6 +777,15 @@ function systemIssues(h){
   } else if(needsEngine&&isolationState(h)==='unknown'){
     list.push(['暂时无法确认试用环境',runner==='RUNNING'?'环境有响应，但无法和上一次的验证记录核对。':'当前连接情况不明。可以稍后点“重新检查”。']);
   }
+  const checks=h.runtime_probes?.trial_readiness;
+  if(h.runtime_probes?.trial_control?.reason==='INVALID_TRIAL_CONTROL'){
+    list.push(['暂停设置无法读取','为防止误运行，已暂停自动试用和安装。请检查本机的试用设置。']);
+  }
+  if(checks&&checks.status!=='READY'){
+    const missing=Object.entries(checks.runtimes||{}).filter(([,v])=>v!=='READY')
+      .map(([k])=>({CLI:'命令行',PYTHON:'Python',NODE:'Node'}[k])).filter(Boolean);
+    list.push(['试用环境还没备齐',missing.length?'需要重新检查'+missing.join('、')+' 环境。':'未能确认本机的试用环境，请稍后重新检查。']);
+  }
   const other=issues.filter(x=>!known.has(x));
   if(other.length)list.push(['还有 '+other.length+' 条运行提醒','展开下方的技术记录查看原因。']);
   return list;
@@ -788,24 +805,37 @@ function affectedProjects(sources) {
   return rows.length===1?`<div class="affected-projects">${links}</div>`:
     `<details class="affected-projects" data-remember="${key}" ${expanded?'open':''}><summary>查看涉及的项目 · ${rows.length}</summary>${links}</details>`;
 }
+function trialControlRow(h) {
+  const probes=h?.runtime_probes;
+  if (!probes?.trial_control) return '';
+  const paused=probes.trial_control.mode==='CHECK_ONLY';
+  const ready=probes.trial_readiness?.status==='READY';
+  const env=ready?'三种试用环境已就绪。':isolationState(h)==='ready'?'隔离环境有响应。':'';
+  const detail=paused?'仍会查找和评审项目，不会试用或安装软件。':
+    '只有通过安全检查的项目才会安排试用。';
+  return `<div class="event-row">${icon('shield')}<div><strong>自动试用</strong><p>${env}${detail}</p></div>
+    <span class="status-chip ${paused?'neutral':'ok'}">${paused?'已暂停':'已开启'}</span></div>`;
+}
 function trialRunRow(loop) {
   if (!loop?.completed_at || !Number.isInteger(loop.trials_run) || loop.trials_run<0) return '';
   const count=loop.trials_run, blocked=loop.blocked_trial_runs||0;
   const reasons={
-    RUNTIME_UNAVAILABLE:['环境未就绪',blocked>1?'最近 '+blocked+' 轮都没准备好试用环境。':'试用环境没准备好。'],
+    PAUSED:['已暂停','当时已暂停自动试用。'],
+    RUNTIME_UNAVAILABLE:['当时未就绪',blocked>1?'此前连续 '+blocked+' 轮没能准备好试用环境。':'当时没能准备好试用环境。'],
     PREPARATION_UNAVAILABLE:['没能备齐材料','准备试用材料时中断。'],
     NOT_AUTO_PREPARABLE:['需单独准备','已有办法无法自动试用这项软件。'],
     BUDGET_STOP:['本轮已暂停','本轮试用时间或次数已用完。'],
     IDLE:['没有试用','本轮没有安排软件试用。']
   };
   const reason=Object.hasOwn(reasons,loop.trial_status)?reasons[loop.trial_status]:null;
+  const warn=reason&&!['IDLE','PAUSED'].includes(loop.trial_status);
   const label=reason?reason[0]:count?'已运行':'没有试用';
   const explanation=reason?reason[1]:'';
   const detail=count?'这次实际运行 '+count+' 次。'+explanation:
-    explanation+(reason&&loop.trial_status!=='IDLE'?'这次没有运行软件，无法判断效果。':explanation?'':'没有找到运行软件的记录。');
-  return `<div class="event-row">${icon('shield')}<div><strong>自动试用软件</strong>
+    explanation+(warn?'这次没有运行软件，无法判断效果。':explanation?'':'没有找到运行软件的记录。');
+  return `<div class="event-row">${icon('shield')}<div><strong>上次试用情况</strong>
     <p>${esc(detail)}</p><small>${esc(date(loop.completed_at))}</small></div>
-    <span class="status-chip ${reason&&loop.trial_status!=='IDLE'?'warn':count?'ok':'neutral'}">${label}</span></div>`;
+    <span class="status-chip ${warn?'warn':count?'ok':'neutral'}">${label}</span></div>`;
 }
 function renderSystem(){
   if (state.runtime!=='ok') {
@@ -827,6 +857,7 @@ function renderSystem(){
   const title=issues.length?'有 '+issues.length+' 类运行提醒':h.status==='HEALTHY'?'后台运行正常':'后台状态待核实';
   app.innerHTML=`<div class="library-heading"><h1>运行状态</h1><button class="text-button" data-action="reload-status">${icon('refresh')} 重新检查</button></div>
     <div class="status-grid"><section class="surface panel"><h2>${title}</h2>
+      ${trialControlRow(h)}
       ${issues.map(([title,detail,sources])=>`<div class="notice-row"><strong>${esc(title)}</strong><p>${esc(detail)}</p>${affectedProjects(sources)}</div>`).join('')||'<p>目前没有新的运行提醒。</p>'}
     </section><section class="surface panel"><h2>最近一次运行</h2>
       ${statusRows.map(([symbol,title,row,info])=>`<div class="event-row">${icon(symbol)}<div><strong>${title}</strong>

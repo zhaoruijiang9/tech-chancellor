@@ -23,7 +23,7 @@ from pti import __version__
 
 
 ACTION_GROUPS = {
-    "Inspect": ("personal-profile", "health", "opportunities", "pending-count", "my-capabilities",
+    "Inspect": ("personal-profile", "health", "trial-check", "opportunities", "pending-count", "my-capabilities",
                 "search-capabilities", "dashboard", "prune"),
     "Observe": ("local-inventory", "official-release-watch", "official-skill-catalog", "official-skill-preview", "official-skill-package"),
     "Discover and review": ("scan", "autonomous-cycle", "stage-b", "host-review", "check-upstream",
@@ -160,6 +160,17 @@ def main(project_root: Path | None = None) -> int:
         result = refresh(root, force=True)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result['status'] == 'OBSERVED' else 1
+    if args.action == "trial-check":
+        from pti.trial_readiness import check_trials
+        result = check_trials(root)
+        print(json.dumps(result, indent=2))
+        return 0 if result["status"] == "READY" and not result["control"].get("reason") else 1
+    if args.action in {"activation-run", "gap-activate"}:
+        from pti.trial_control import paused_report, trial_policy
+        policy = trial_policy(root)
+        if policy["mode"] == "CHECK_ONLY":
+            print(json.dumps({**paused_report(policy), "selected": [], "results": []}, indent=2))
+            return 0 if "reason" not in policy else 1
     if args.action in {'route-task','use-task','record-use'}:
         from pti.capability_routing import read_task, route_task, execute_task, record_consumption
         if not args.evidence_file:

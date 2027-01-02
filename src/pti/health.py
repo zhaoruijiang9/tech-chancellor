@@ -506,8 +506,12 @@ def health_report(root: str | Path, *, cards=None, refresh_probes=False) -> dict
     probes = {"codex": cli, "docker": probe_docker(**options)}
     if probes["codex"].get("network") == "UNREACHABLE":
         issues.append("CODEX_NETWORK_UNREACHABLE")
-    from .secure_execution import secure_execution_status
-    probes["secure_execution"] = secure_execution_status(root, docker=probes["docker"])
+    from .runtime_probe import observed_execution_status, trial_readiness
+    probes["secure_execution"] = observed_execution_status(root, docker=probes["docker"])
+    from .trial_control import trial_policy
+    probes["trial_control"] = trial_policy(root)
+    if probes["secure_execution"].get("runtime_health") == "ENGINE_MATCH":
+        probes["trial_readiness"] = trial_readiness(root, **options)
     return {"status": status, "active_pending": active, "pipeline_stalled": stalled, "locks": locks, "tasks": tasks,
             'autonomous_intelligence':autonomous, 'reviewer': handoffs['reviewer'],
             'host_waiting': handoffs['waiting'], 'host_ready': handoffs['answer_present'],

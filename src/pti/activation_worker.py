@@ -542,6 +542,9 @@ def enqueue_selected_pilots(db, *, limit: int = 1) -> list[dict]:
 
 
 def run_activation_worker(root: str | Path, db, *, provider=None, limit: int = 3, repository_id: int | None = None) -> list[dict]:
+    from .trial_control import trial_policy
+    if trial_policy(root)["mode"] == "CHECK_ONLY":
+        return [{"status": "PAUSED"}]
     from .protected_roots import check_writable
     check_writable(root)
     for directory in ('state/activation_work', 'managed_capabilities', 'quarantine', 'state/activation_receipts'):
@@ -557,6 +560,9 @@ def run_activation_worker(root: str | Path, db, *, provider=None, limit: int = 3
                 if job["status"] in {"PENDING", "RETRYABLE", "PROCESSING"}
                 and (repository_id is None or job['repository_id'] == repository_id)][:max(0, limit)]
         for job in jobs:
+            if trial_policy(root)["mode"] == "CHECK_ONLY":
+                results.append({"status": "PAUSED"})
+                break
             if job["attempt_count"] >= 3:
                 db.complete_activation(job["id"], "FAILED_TERMINAL", "MAX_RETRIES_EXCEEDED")
                 results.append({"repository_id": job["repository_id"], "status": "FAILED_TERMINAL",
@@ -606,6 +612,9 @@ def run_activation_worker(root: str | Path, db, *, provider=None, limit: int = 3
 
 def activate_completed_trial(root,db,repository_id,review,receipt):
     """Stage a qualified completed trial in existing phases, without rerunning it."""
+    from .trial_control import trial_policy
+    if trial_policy(root)["mode"] == "CHECK_ONLY":
+        return {"status": "PAUSED"}
     from .protected_roots import check_target
     from .capability_trial import _opportunity_context,trial_facts
     from .autonomous_trial import automatic_admission
