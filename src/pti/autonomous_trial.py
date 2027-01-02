@@ -95,7 +95,15 @@ def _run_auto_trial_one(root, db, now=None, *, activate=True, excluded=(), budge
     # Quiet advice controls notifications, not eligibility: a useful small tool
     # must not need STRONG_POTENTIAL merely to receive a cheap bounded trial.
     opportunities = list_opportunities(root,500,include_no_action=True)['items']
-    opportunities.sort(key=lambda o:(o.get('capability_type')!='ADDITIVE',o['observed_at']),reverse=False)
+    # Alternate first attempts with retries. A dead download must not consume
+    # all preparation slots, and older failed sources must still get a turn.
+    retry_first = bool((budget or {}).get("retry_first"))
+    def order(op):
+        retry = op.get("next_action") in {"RUNTIME_UNAVAILABLE", "PREPARATION_UNAVAILABLE"}
+        last = (op.get("automatic_trial") or {}).get("at") if retry else None
+        return (retry != retry_first, str(last or "") if retry else "",
+                op.get("capability_type") != "ADDITIVE", op["observed_at"])
+    opportunities.sort(key=order)
     for op in opportunities:
         if op['opportunity_id'] in excluded:
             continue
@@ -277,12 +285,13 @@ def run_auto_trial(root, db, now=None, *, time_budget_seconds=600, max_trials=4,
     preparations=0
     excluded=set()
     budget={'remaining':max(0,int(model_budget)),'deadline':started+max(1,float(time_budget_seconds))}
-    for _ in range(max(1,min(int(max_trials)+int(max_preparations),16))):
+    for step in range(max(1,min(int(max_trials)+int(max_preparations),16))):
         if (time.monotonic()-started >= max(1,float(time_budget_seconds))
                 or report['trials_run'] >= max(1,min(int(max_trials),8))
                 or preparations >= max(1,min(int(max_preparations),8))):
             report['budget_stop']=True
             break
+        budget["retry_first"] = bool(step % 2)
         one=_run_auto_trial_one(root,db,now,activate=False,excluded=excluded,budget=budget)
         excluded.update(x['opportunity_id'] for x in [*one['items'],*one['skipped']] if x.get('opportunity_id'))
         report['trials_run'] += one['trials_run']
@@ -305,7 +314,7 @@ def run_auto_trial(root, db, now=None, *, time_budget_seconds=600, max_trials=4,
         if not one['trials_run'] and not (preparation and preparation.get('preparation_invoked')):
             break
     report['model_calls']=max(0,int(model_budget))-budget['remaining']
-    if not report.get('infrastructure_failure') and (report['trials_run'] or preparations):
+    if not report.get('infrastructure_failure') and report['trials_run']:
         report['status']='COMPLETED'
     for item in report['items']:
         pending=item.pop('_activation',None)

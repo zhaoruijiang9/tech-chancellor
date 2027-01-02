@@ -183,9 +183,15 @@ class DashboardServer:
             def _api(self, payload: object, status: int = 200) -> None:
                 self._send(status, _json_bytes(payload), "application/json; charset=utf-8")
 
+            def _local_dashboard(self) -> bool:
+                host, port = self.server.server_address[:2]
+                return (host == "127.0.0.1" and self.client_address[0] == host
+                        and self.headers.get("Host") in {f"{host}:{port}", f"localhost:{port}"}
+                        and self.headers.get("Sec-Fetch-Site") in {None, "same-origin", "none"})
+
             def do_POST(self) -> None:
                 parsed = urlparse(self.path)
-                if parsed.path != "/api/feedback":
+                if parsed.path not in {"/api/feedback", "/api/needs"}:
                     self._send(404, b"Not Found", "text/plain; charset=utf-8")
                     return
                 expected_origin = f"http://{self.server.server_address[0]}:{self.server.server_address[1]}"
@@ -199,6 +205,19 @@ class DashboardServer:
                     payload = json.loads(self.rfile.read(length).decode("utf-8"))
                     if not isinstance(payload, dict):
                         raise ValueError("feedback must be a JSON object")
+                    if parsed.path == "/api/needs":
+                        from .recent_needs import display_needs, update_needs
+                        if (not self._local_dashboard() or set(payload) - {"action", "id"}
+                                or not isinstance(payload.get("action"), str)):
+                            self._api({"error": "invalid local request"}, 400)
+                            return
+                        try:
+                            summary = update_needs(self.server.root, payload["action"], payload.get("id"))
+                            cards = model.workspace()["items"] if summary["active"] else []
+                            self._api(display_needs(summary, cards))
+                        except (ValueError, OSError, RuntimeError, sqlite3.Error, TypeError, KeyError):
+                            self._api({"error": "needs update unavailable"}, 400)
+                        return
                     repository = str(payload.get("repository", "")).strip()
                     label = str(payload.get("label", "")).strip()
                     note = str(payload.get("note", "")).strip()
@@ -226,7 +245,13 @@ class DashboardServer:
                             self._send(404, b"Not Found", "text/plain; charset=utf-8")
                         return
                     if path == "/api/workspace":
-                        self._api(model.workspace())
+                        data = model.workspace()
+                        if self._local_dashboard() and "summary" in data:
+                            from .recent_needs import display_needs, needs_summary
+                            needs = needs_summary(self.server.root)
+                            if needs["status"] != "DISABLED":
+                                data["summary"]["needs"] = display_needs(needs, data["items"])
+                        self._api(data)
                         return
                     if path == "/api/runtime":
                         refresh = parse_qs(parsed.query).get("refresh") == ["1"]
@@ -297,6 +322,10 @@ class DashboardServer:
 def serve_dashboard(root: str | Path, host: str = "127.0.0.1", port: int = 0,
                     open_browser: bool = True, desktop: bool = True,
                     open_obsidian: bool = False) -> int:
+    if host in {"127.0.0.1", "localhost"} and open_browser:
+        # Refresh on an explicit local dashboard launch, never on HTTP reads.
+        from .recent_needs import refresh_needs
+        refresh_needs(root)
     server = DashboardServer(root, host, port)
     _, url = server.start()
     if open_obsidian:

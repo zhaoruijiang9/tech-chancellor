@@ -88,11 +88,26 @@ def challenger_query(subject):
     return ' '.join(subject['name'].split()[:5])[:150]
 
 
+def _source_pin(evidence):
+    """Unusable remote metadata must not abort a collection or loosen the source check."""
+    commit = evidence.latest_commit
+    pin = commit.get("sha") if isinstance(commit, dict) else None
+    return pin if isinstance(pin, str) and re.fullmatch(r"[0-9a-f]{40}", pin) else None
+
+
+def _source_problem(evidence):
+    if (not isinstance(evidence.readme, str) or not evidence.readme or not evidence.latest_commit
+            or (evidence.release is not None and not isinstance(evidence.release, dict))):
+        return "SOURCE_EVIDENCE_UNAVAILABLE"
+    if not _source_pin(evidence):
+        return "FIXED_OPPORTUNITY_SOURCE_REQUIRED"
+    return None
+
+
 def _queue(root, db, record, evidence, snapshot, cycle, origin, workflow, checkpoint, *, subject=None, delta=None,
            discovery_provenance=None, new_entity=False, prior_review=None):
-    commit = evidence.latest_commit or {}
-    pin = commit.get('sha')
-    if not isinstance(pin,str) or not re.fullmatch('[0-9a-f]{40}',pin):
+    pin = _source_pin(evidence)
+    if not pin:
         raise ValueError('FIXED_OPPORTUNITY_SOURCE_REQUIRED')
     source_evidence = [{'url':record.url,'kind':'OFFICIAL_SOURCE',
                         'claim':f'Observed {record.stars} stars/{record.forks} forks; maintenance {record.pushed_at}; maturity signals, not local benefit'},
@@ -100,7 +115,7 @@ def _queue(root, db, record, evidence, snapshot, cycle, origin, workflow, checkp
                         'claim':'Bounded README was supplied; upstream claims, runtime value unproven'}]
     if evidence.release:
         release_url = evidence.release.get('html_url')
-        if release_url and release_url.startswith(record.url+'/releases/'):
+        if isinstance(release_url,str) and release_url.startswith(record.url+'/releases/'):
             source_evidence.append({'url':release_url,'kind':'OFFICIAL_RELEASE',
                                     'claim':str(evidence.release.get('tag_name'))+' '+str(evidence.release.get('published_at'))})
     for source in discovery_provenance or []:
@@ -144,7 +159,9 @@ def _queue(root, db, record, evidence, snapshot, cycle, origin, workflow, checkp
         bounded['release'] = {k:bounded['release'].get(k) for k in ('tag_name','html_url','published_at','name')}
         bounded['release']['body'] = str(evidence.release.get('body') or '')[:4000]
     if isinstance(bounded.get('latest_commit'),dict):
-        bounded['latest_commit'] = {'sha':pin,'commit':{'message':str(commit.get('commit',{}).get('message',''))[:1200]}}
+        commit = evidence.latest_commit.get('commit')
+        message = str(commit.get('message',''))[:1200] if isinstance(commit,dict) else ''
+        bounded['latest_commit'] = {'sha':pin,'commit':{'message':message}}
     packet = {'repository_identity':{'github_repository_id':record.github_repository_id,
                                      'canonical_owner_repo':record.canonical_owner_repo,'url':record.url},
               'status':'PENDING_CODEX_REVIEW','scan_run_id':cycle,'created_at':utc_now(),
@@ -202,7 +219,7 @@ def _queue_delta(root, db, store, client, snapshot, cycle, checkpoint):
         status['review_id'] = delta['id']
         owner, repository = record.canonical_owner_repo.split('/', 1)
         evidence = client.enrich_repository(owner, repository, 'STANDARD', text_limit=6000)
-        if not evidence.readme or not evidence.latest_commit:
+        if _source_problem(evidence):
             return {**status, 'reason': 'EVIDENCE_UNAVAILABLE'}
         if (evidence.latest_commit.get('sha') != delta['new_head_sha']
                 or (evidence.release or {}).get('tag_name') != delta['new_release_tag']):
@@ -251,6 +268,10 @@ def collect(root, db, checkpoint, now, cycle):
         selected_queries += [mature[(cursor+i)%len(mature)] for i in range(count-frontier_count)]
     else:
         selected_queries = [queries[(cursor+i)%len(queries)] for i in range(count)]
+    from .recent_needs import include_direction, need_rank, needs_summary
+    active = needs_summary(root, now)["active"]
+    need_cursor = int(checkpoint.get("needs_cursor", 0))
+    selected_queries, regular = include_direction(selected_queries, active, need_cursor)
     groups = []
     for domain, original, sort, lane, recency in selected_queries:
         previous_query = watermarks.get(original)
@@ -281,7 +302,7 @@ def collect(root, db, checkpoint, now, cycle):
         seen = checkpoint.setdefault('source_fingerprints',{})
         from .review_queue import select_discovery_samples
         ordered = select_discovery_samples([x for x in radar.decisions
-            if str(x.candidate.github_repository_id) not in seen], len(radar.decisions))
+            if str(x.candidate.github_repository_id) not in seen], len(radar.decisions), rank_key=need_rank(active))
         ordered += [x for x in radar.decisions if x not in ordered]
         # Preserve one broad frontier inspection alongside AI/tool discovery.
         general = next((x for x in ordered if getattr(x,'primary_route',None)=='GENERAL'
@@ -305,8 +326,8 @@ def collect(root, db, checkpoint, now, cycle):
             except BudgetExceeded:
                 result['budget_stop']=True
                 break
-            if not evidence.readme or not evidence.latest_commit:
-                result['failures'].append({'stage':'SOURCE','code':'SOURCE_EVIDENCE_UNAVAILABLE'})
+            if problem := _source_problem(evidence):
+                result['failures'].append({'stage':'SOURCE','code':problem,'source':record.canonical_owner_repo})
                 continue
             if _queue(root,db,record,evidence,snapshot,cycle,'DISCOVERY',
                       '技术机会：'+record.canonical_owner_repo,checkpoint,
@@ -346,11 +367,12 @@ def collect(root, db, checkpoint, now, cycle):
                         db.upsert_repository(record)
                     owner, repository = record.canonical_owner_repo.split('/',1)
                     evidence = client.enrich_repository(owner,repository,'STANDARD',text_limit=6000)
-                    if evidence.readme and evidence.latest_commit:
+                    problem = _source_problem(evidence)
+                    if not problem:
                         result['queued'] += int(_queue(root,db,record,evidence,snapshot,cycle,'RENEWAL',
                                   '续新比较：'+subject['name'],checkpoint,subject=subject))
                     else:
-                        result['failures'].append({'stage':'RENEWAL_SOURCE','code':'SOURCE_EVIDENCE_UNAVAILABLE'})
+                        result['failures'].append({'stage':'RENEWAL_SOURCE','code':problem,'source':record.canonical_owner_repo})
                 else:
                     result['renewal_search_assessment'] = 'NO_CHALLENGER_EVIDENCE; KEEP_CURRENT; superiority UNKNOWN'
                     last[subject['id']] = {'at':now,'profile_digest':_digest(snapshot),
@@ -378,9 +400,11 @@ def collect(root, db, checkpoint, now, cycle):
         result['requests'] = client.budget.used + monitor['request_count'] + result['exploration'].get('community_requests',0)
         result['github_requests'] = client.budget.used + monitor['request_count']
         # A failing query/feed must not pin every later domain behind it.
-        checkpoint['query_cursor'] = query_cursor+len(selected_queries)
+        checkpoint['query_cursor'] = query_cursor+len(regular)
+        if len(regular) < len(selected_queries):
+            checkpoint['needs_cursor'] = need_cursor+1
         if frontier:
-            checkpoint['frontier_query_cursor'] = frontier_cursor+sum(q[3] == 'FRONTIER' for q in selected_queries)
+            checkpoint['frontier_query_cursor'] = frontier_cursor+sum(q[3] == 'FRONTIER' for q in regular)
         failed_queries = {x.get('query') for x in radar.failures}
         for (_,original,_,_,_),group in zip(selected_queries,groups):
             if group['queries'][0] not in failed_queries:
@@ -452,10 +476,15 @@ def queue_observed_backlog(root, db, checkpoint, cycle, capacity, budget):
             packet=json.loads(path.read_text(encoding='utf-8'))
             if packet.get('autonomous_opportunity',{}).get('source_pin')!=op['source']['revision']: continue
             evidence=EnrichmentEvidence(**packet['repository_evidence'])
+            if problem := _source_problem(evidence):
+                result['failures'].append({'repository':record.canonical_owner_repo,'code':problem})
+                continue
             if _queue(root,db,record,evidence,snapshot,cycle,'DISCOVERY',op['workflow'],checkpoint):
                 result['queued']+=1;capacity-=1;active.add(record.github_repository_id)
             break
     reconsidered=checkpoint.setdefault('history_reconsiderations',{}).setdefault(REVIEW_POLICY,{})
+    from .recent_needs import needs_summary, relevance as need_relevance
+    directions = needs_summary(root)["active"]
     fresh,history=[],[]
     for record in db.list_repositories():
         identity=record.github_repository_id
@@ -473,6 +502,7 @@ def queue_observed_backlog(root, db, checkpoint, cycle, capacity, budget):
         relevance=sum(bool(re.search(term,text,re.I)) for term in
                       (r'markdown|document|pdf',r'code search|repository|codebase|context',
                        r'extract|convert|compress|offline|local',r'research|paper|diagram|workflow'))
+        relevance += need_relevance(directions, record.canonical_owner_repo+" "+text)
         if not relevance:
             continue
         if identity not in reviewed and identity in observed:
@@ -501,8 +531,8 @@ def queue_observed_backlog(root, db, checkpoint, cycle, capacity, budget):
         try:
             owner,name=record.canonical_owner_repo.split('/',1)
             evidence=client.enrich_repository(owner,name,'STANDARD',text_limit=6000)
-            if not evidence.readme or not evidence.latest_commit:
-                result['failures'].append({'repository':record.canonical_owner_repo,'code':'SOURCE_EVIDENCE_UNAVAILABLE'})
+            if problem := _source_problem(evidence):
+                result['failures'].append({'repository':record.canonical_owner_repo,'code':problem})
                 continue
             added=_queue(root,db,record,evidence,snapshot,cycle,'HISTORY_RECONSIDERATION' if prior else 'DISCOVERY',
                          '代表性能力验证：'+record.canonical_owner_repo,checkpoint,new_entity=not prior,
@@ -564,6 +594,9 @@ def run_cycle(root, limit=None, now=None, *, collect_new=True):
             raise ValueError('AUTONOMOUS_DATABASE_LINK_REJECTED')
         db.initialize()
         checkpoint = json.loads(checkpoint_path.read_text(encoding='utf-8')) if checkpoint_path.exists() else {}
+        if collect_new:
+            from .recent_needs import refresh_needs
+            refresh_needs(root, now)
         # Local maintenance is inexpensive, independent of network/model availability.
         # Its result is advisory and cannot activate or retire a capability.
         from .local_inventory import refresh as refresh_local_inventory

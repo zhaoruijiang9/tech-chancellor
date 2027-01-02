@@ -242,9 +242,15 @@ def run_discovery(config: dict[str, Any], client: Any, db: Database, capability_
                          "enrichment_level": None, "enrichment_failures": []})
 
     rank = discovery_rank
+    if capability_root and not config.get("discovery_intent"):
+        from .recent_needs import need_rank, needs_summary
+        active = needs_summary(capability_root)["active"]
+        if active:
+            tags = {x["record"].github_repository_id: x["record"].topics for x in prepared}
+            rank = need_rank(active, tags)
     reserve = max(0, min(int(exploration.get('new_entity_reserve', 0)), total_cap))
     fresh = [item['evaluation'] for item in prepared if item['historical'] is None and item['evaluation'].intent_relevant]
-    selected_evaluations = select_discovery_samples(fresh, reserve)
+    selected_evaluations = select_discovery_samples(fresh, reserve, rank_key=rank)
     broad = sorted([item for item in fresh if item.primary_route == 'GENERAL'], key=rank)
     if broad and selected_evaluations and broad[0] not in selected_evaluations:
         # Preserve frontier representation when making room for general tech.
@@ -254,14 +260,14 @@ def run_discovery(config: dict[str, Any], client: Any, db: Database, capability_
         if replace is not None:
             selected_evaluations[replace] = broad[0]
     selected_evaluations += select_discovery_samples([item['evaluation'] for item in prepared
-        if item['evaluation'] not in selected_evaluations], total_cap-len(selected_evaluations))
+        if item['evaluation'] not in selected_evaluations], total_cap-len(selected_evaluations), rank_key=rank)
     selected = [item for evaluation in selected_evaluations for item in prepared if item["evaluation"] is evaluation]
     selected_ids = {item["record"].github_repository_id for item in selected}
     result.exploration['new_entities_selected'] = sum(item['historical'] is None for item in selected)
     enrich_eligible = [item for item in selected if item['evaluation'].intent_relevant
                        and item["evaluation"].priority in {"HIGH_PRIORITY", "SECONDARY"}]
     enrich_ids = {item.candidate.github_repository_id for item in
-                  select_discovery_samples([item["evaluation"] for item in enrich_eligible], enrichment_cap)}
+                  select_discovery_samples([item["evaluation"] for item in enrich_eligible], enrichment_cap, rank_key=rank)}
     for item in selected:
         record = item["record"]
         evaluation = item["evaluation"]

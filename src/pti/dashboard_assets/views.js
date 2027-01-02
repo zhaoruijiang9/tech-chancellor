@@ -200,6 +200,54 @@ function gettingStarted() {
     </ol>
   </section>`;
 }
+function needsPanel() {
+  const n=state.summary?.needs;
+  if(!n||n.status==='DISABLED')return '';
+  const action=(verb,title,extra='')=>`<button class="text-button" data-need-action="${verb}" ${extra}>${title}</button>`;
+  if(n.status!=='ACTIVE'){
+    const paused=n.status==='PAUSED';
+    const details={PAUSED:'已暂停读取对话，找项目时也不再参考这些方向。',STALE:'之前的方向已过期。',
+      WAITING:'还没有整理最近的对话。',UNAVAILABLE:'暂时无法读取本机设置或对话记录。'};
+    return `<div class="needs-header"><h2>近期关注</h2><p>${details[n.status]||'暂时没有记录。'}</p>
+      ${paused?action('resume','恢复识别'):action('refresh','重新检查')}</div>`;
+  }
+  const selected=n.active.find(x=>x.id===state.needOpen);
+  const manage=state.needOpen==='manage';
+  const unavailable=n.codex?.status==='UNAVAILABLE';
+  const coverage=unavailable?'本机对话暂时不可用。':
+    `本次检查了 ${n.codex?.sessions||0} 个本机 Codex 会话。${n.codex?.status==='PARTIAL'?'部分记录不完整，只参考了能读取的内容。':''}`;
+  const summary=unavailable?'本机对话暂时无法读取':`根据最近 ${n.window_days} 天的对话自动调整${n.codex?.status==='PARTIAL'?' · 部分记录可用':''}`;
+  const header=`<div class="needs-header">
+    <h2>近期关注</h2><p>${summary}</p>
+    <div>${action('refresh',icon('refresh')+'更新方向')}
+      ${action('manage',manage?'收起设置':'管理',`aria-expanded="${manage}" aria-controls="needs-info"`)}</div>
+    </div>`;
+  const picks=n.active.map(item=>`<button class="need-choice" data-need-action="show"
+    data-need-id="${esc(item.id)}" aria-expanded="${selected===item}" aria-controls="needs-info">
+    ${esc(item.title)}${icon('chevron')}</button>`).join('');
+  let body='';
+  if(manage){
+    const ignored=(n.ignored||[]).map(x=>`<div class="need-match"><span>${esc(x.title)}</span>
+      ${action('restore','恢复关注',`data-need-id="${esc(x.id)}" aria-label="恢复关注${esc(x.title)}"`)}</div>`).join('');
+    body=`<div class="needs-detail"><h3>这些方向怎么来的？</h3>
+      <p>只参考你提出的任务。明确提出一次，或多次提到同一件事，就会优先找相关工具。超过 ${n.window_days} 天没再提到的需求会自动移出。</p>
+      <p>找项目时只用预先写好的公开关键词，不发送对话原文。关注一个方向不会批准试用或安装。</p>
+      <p>${coverage}更新于 ${esc(date(n.checked_at))}。${n.chatgpt_at?'另有一次 ChatGPT 话题汇总，读取于 '+esc(date(n.chatgpt_at))+'，不会自动同步。':''}</p>
+      ${ignored?`<h3>不再关注</h3>${ignored}`:''}
+      ${action('pause','暂停识别对话')}</div>`;
+  } else if(selected){
+    const matches=(selected.matches||[]).map(sourceFor).filter(Boolean);
+    const why=selected.requests>1?`近 ${n.window_days} 天提到 ${selected.requests} 次`:'最近明确提出过这项需求';
+    const effect=selected.search?'会优先查找和评审相关项目。':'会优先查看已找到的相关项目。';
+    body=`<div class="needs-detail">
+      <div class="needs-reason"><p>${why}，${effect}</p>${action('ignore','不再关注',`data-need-id="${esc(selected.id)}" aria-label="不再关注${esc(selected.title)}"`)}</div>
+      ${matches.length?`<h3>以前看过的相关项目</h3>${matches.map(card=>`<a class="need-match" href="${entityRoute(card)}"><span>${esc(entityName(card))}</span><small>${esc(OUTCOMES[card.brief.outcome]||'查看记录')}</small>${icon('arrow')}</a>`).join('')}`:
+        '<p>还没找到合适的项目，下次查找时会继续留意。</p>'}
+      </div>`;
+  }
+  return header+(picks?`<div class="needs-choices">${picks}</div>`:'<p class="needs-empty">近期还没有明确的新方向。你仍可以随时搜索工具。</p>')+
+    `<div id="needs-info" ${body?'':'hidden'}>${body}</div>`;
+}
 function renderHome() {
   const s=state.summary, pending=libraryItems('pending'), scans=s.recent_scans;
   const blank=!scans.length&&!s.counts.total&&!s.reviews.projects.length&&!s.capability_entities.length&&!s.method_entities.length;
@@ -225,6 +273,7 @@ function renderHome() {
       ${waiting || quietState('目前不用做决定','有需要你选择的项目时，会列在这里。','check')}
       ${permission || extra ? `<a class="todo-more" href="#capabilities/pending">${icon('shield')}<span>${permission?'另有 '+permission+' 项权限受限，不会运行':''}${extra?'　其他待办 '+extra+' 项':''}</span>${icon('arrow')}</a>` : ''}
     </section>`}
+    ${s.needs&&s.needs.status!=='DISABLED'?`<section class="surface needs-panel" id="needs-panel" aria-label="近期关注">${needsPanel()}</section>`:''}
     <div class="home-column">
       <section class="surface panel" id="review-panel">${reviewPanel(state.period || 'recent')}</section>
       ${ideas.length ? `<section class="surface panel recommendations">
@@ -741,7 +790,8 @@ function systemIssues(h){
   const last=h.autonomous_intelligence||{};
   const limitedSearch=last.collection_failures?.some(x=>String(x.code).startsWith('RATE_LIMIT'));
   const missingRegion=last.frontier_source?.failures?.some(x=>x.code==='FRONTIER_REGION_UNAVAILABLE');
-  const causes=[limitedSearch?'查找新项目时达到了网站的查询上限。':'',
+  const invalidVersion=last.collection_failures?.some(x=>x.code==='FIXED_OPPORTUNITY_SOURCE_REQUIRED');
+  const causes=[invalidVersion?'有项目缺少可核对的版本号，已单独跳过。':'',limitedSearch?'查找新项目时达到了网站的查询上限。':'',
     missingRegion?'有个资料来源在当前地区无法访问。':''].join('');
   add(['SCHEDULER_NATURAL_VALIDATION_FAILED','TASK_LAST_RESULT_NONZERO','AUTONOMOUS_LOOP_PARTIAL_FAILURE'],
     '上次后台任务只完成了一部分',causes||'已有结果已保留。没有查到的部分，不能当作没有更新。');
@@ -827,12 +877,14 @@ function trialRunRow(loop) {
     BUDGET_STOP:['本轮已暂停','本轮试用时间或次数已用完。'],
     IDLE:['没有试用','本轮没有安排软件试用。']
   };
-  const reason=Object.hasOwn(reasons,loop.trial_status)?reasons[loop.trial_status]:null;
+  const interrupted=!loop.trial_status&&loop.collection_failures?.some(x=>x.stage==='LOOP');
+  const reason=interrupted?['未开始','后台任务提前中断，没进入试用。']:
+    Object.hasOwn(reasons,loop.trial_status)?reasons[loop.trial_status]:null;
   const warn=reason&&!['IDLE','PAUSED'].includes(loop.trial_status);
   const label=reason?reason[0]:count?'已运行':'没有试用';
   const explanation=reason?reason[1]:'';
   const detail=count?'这次实际运行 '+count+' 次。'+explanation:
-    explanation+(warn?'这次没有运行软件，无法判断效果。':explanation?'':'没有找到运行软件的记录。');
+    explanation+(warn&&!interrupted?'这次没有运行软件，无法判断效果。':explanation?'':'没有找到运行软件的记录。');
   return `<div class="event-row">${icon('shield')}<div><strong>上次试用情况</strong>
     <p>${esc(detail)}</p><small>${esc(date(loop.completed_at))}</small></div>
     <span class="status-chip ${warn?'warn':count?'ok':'neutral'}">${label}</span></div>`;

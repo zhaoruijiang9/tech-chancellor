@@ -52,6 +52,9 @@ def run_once(root: str | Path, config_path: str | Path, profile_path: str | Path
         try:
             config = json.loads(Path(config_path).read_text(encoding="utf-8"))
             profile = json.loads(Path(profile_path).read_text(encoding="utf-8"))
+            if not config.get("discovery_intent"):
+                from .recent_needs import refresh_needs
+                refresh_needs(root)
             client = GitHubClient(budget=RequestBudget(int(config.get("request_budget", 8))))
             bindings_path = root / "config" / "capability_consumers.json"
             bindings = json.loads(bindings_path.read_text(encoding="utf-8")).get("bindings", []) if bindings_path.is_file() else []

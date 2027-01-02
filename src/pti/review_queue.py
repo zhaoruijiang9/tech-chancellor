@@ -107,7 +107,7 @@ def discovery_rank(item):
             item.candidate.name, item.candidate.github_repository_id)
 
 
-def select_discovery_samples(items, limit):
+def select_discovery_samples(items, limit, *, rank_key=discovery_rank):
     """Mix available evidence paths, then use the remaining shared capacity.
 
     No fixed percentage or star threshold; an absent lane consumes no slot.
@@ -118,9 +118,9 @@ def select_discovery_samples(items, limit):
     relevant = [x for x in items if x.intent_relevant]
     selected = []
     for lane in ('FRONTIER', 'MATURE'):
-        pool = sorted([x for x in relevant if discovery_lane(x) == lane], key=discovery_rank)
+        pool = sorted([x for x in relevant if discovery_lane(x) == lane], key=rank_key)
         if pool and len(selected) < limit:
             selected.append(pool[0])
     selected += select_source_diverse([x for x in items if x not in selected],
-                                     limit-len(selected), discovery_rank)
+                                     limit-len(selected), rank_key)
     return selected

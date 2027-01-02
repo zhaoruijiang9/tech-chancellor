@@ -1,5 +1,6 @@
 """Candidate-specific bounded preparation on the existing Python/Node executor."""
 import hashlib
+from http.client import IncompleteRead
 import io
 import json
 from pathlib import Path, PurePosixPath
@@ -310,6 +311,8 @@ def prepare_opportunity(root,db,op,now=None,*,budget=None):
     except urllib.error.URLError as error:
         result={'status':'PREPARATION_UNAVAILABLE','reason':
                 'HTTP_'+str(error.code)+'_PINNED_SOURCE_UNAVAILABLE' if isinstance(error,urllib.error.HTTPError) else type(error).__name__}
+    except (TimeoutError, ConnectionError, IncompleteRead) as error:
+        result={'status':'PREPARATION_UNAVAILABLE','reason':type(error).__name__}
     except (ValueError,KeyError,TypeError,zipfile.BadZipFile) as error:
         result={'status':'NOT_AUTO_PREPARABLE','reason':str(error)[:200]}
     result.update(at=now,opportunity_id=op['opportunity_id'],preparation_invoked=True)

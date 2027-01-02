@@ -148,7 +148,7 @@ PURPOSES = (
 SUGGESTIONS = {
     "METHOD_TRIAL_RECOMMENDED": ("method", "建议试试的做法", "可以先拿一份公开资料做对比，不用安装软件。"),
     "PREPARATION_UNAVAILABLE": ("materials", "没能取到材料", "上次没能备齐试用材料，暂时不知道实际效果。"),
-    "RUNTIME_UNAVAILABLE": ("environment", "试用环境没准备好", "用来安全测试的环境暂时不可用，工具本身还没有结论。"),
+    "RUNTIME_UNAVAILABLE": ("environment", "上次没能开始试用", "上次检查时试用环境没准备好，这个工具的实际效果还不清楚。"),
     "NOT_AUTO_PREPARABLE": ("manual", "需要单独准备", "现有的自动测试办法不适合这个项目，需要另找试用办法。"),
     "ACTIVATION_RECOMMENDED": ("tested", "试用有帮助", "小范围试用有改善，还没有加入日常工具。"),
     "REVIEW_TRIAL_RESULT": ("check", "结果还不能确定", "有试用记录，但还不能确定它能解决问题。"),

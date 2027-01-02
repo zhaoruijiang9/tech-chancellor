@@ -186,3 +186,31 @@ test('current pause and verified local images are distinct from the last failed 
   h.runtime_probes.trial_readiness.status='PARTIAL';
   assert.doesNotMatch(view.trialStopLink(), /就绪/);
 });
+
+test('needs panel explains the scope and separates interest from installation', () => {
+  const view = dashboard();
+  assert.equal(view.needsPanel(), '');
+  const n = {status:'ACTIVE', codex:{status:'PARTIAL',sessions:2},active:[
+    {id:'documents', title:'整理文档',requests:3,matches:[],search:true}],
+    window_days:21, ignored:[{id:'video',title:'制作视频'}]};
+  view.state.summary.needs=n;
+  assert.match(view.needsPanel(), /部分记录可用/);
+  view.state.needOpen='documents';
+  const open=view.needsPanel();
+  assert.match(open,/近 21 天提到 3 次/);
+  assert.match(open,/还没找到合适的项目/);
+  assert.match(open,/aria-expanded="true"/);
+  view.state.needOpen='manage';
+  assert.match(view.needsPanel(), /不会批准试用或安装/);
+  assert.match(view.needsPanel(), /恢复关注制作视频/);
+  n.status='PAUSED';
+  assert.match(view.needsPanel(), /已暂停读取对话/);
+  assert.doesNotMatch(view.needsPanel(), /整理文档/);
+});
+
+test('a failed collection before the trial step never implies a failed trial', () => {
+  const view = dashboard();
+  const loop = {completed_at:'2026-06-02T02:00:00Z', trials_run:0, collection_failures:[{stage:'LOOP'}]};
+  assert.match(view.trialRunRow(loop), /没进入试用/);
+  assert.doesNotMatch(view.trialRunRow(loop), /环境未就绪|试用失败/);
+});

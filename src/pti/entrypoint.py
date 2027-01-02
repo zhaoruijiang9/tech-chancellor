@@ -23,9 +23,9 @@ from pti import __version__
 
 
 ACTION_GROUPS = {
-    "Inspect": ("personal-profile", "health", "trial-check", "opportunities", "pending-count", "my-capabilities",
+    "Inspect": ("personal-profile", "health", "trial-check", "needs", "opportunities", "pending-count", "my-capabilities",
                 "search-capabilities", "dashboard", "prune"),
-    "Observe": ("local-inventory", "official-release-watch", "official-skill-catalog", "official-skill-preview", "official-skill-package"),
+    "Observe": ("needs-refresh", "local-inventory", "official-release-watch", "official-skill-catalog", "official-skill-preview", "official-skill-package"),
     "Discover and review": ("scan", "autonomous-cycle", "stage-b", "host-review", "check-upstream",
                             "review-upstream", "review-delta", "opportunity-record", "repair-stranded-candidates"),
     "Work with tasks": ("route-task", "use-task", "record-use", "transform-text", "extract-code",
@@ -160,6 +160,11 @@ def main(project_root: Path | None = None) -> int:
         result = refresh(root, force=True)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result['status'] == 'OBSERVED' else 1
+    if args.action in {"needs", "needs-refresh"}:
+        from pti.recent_needs import needs_summary, refresh_needs
+        result = (refresh_needs if args.action == "needs-refresh" else needs_summary)(root)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return int(result["status"] == "UNAVAILABLE")
     if args.action == "trial-check":
         from pti.trial_readiness import check_trials
         result = check_trials(root)

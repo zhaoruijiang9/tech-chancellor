@@ -66,6 +66,41 @@ class AutonomousTests(unittest.TestCase):
         self.assertTrue((self.root/'chancellor_pending/000-known.json').exists())
         self.assertEqual(personal_snapshot(self.root)['capabilities']['capabilities'],[])
 
+    def test_unpinned_source_is_skipped_and_does_not_block_the_next_review(self):
+        from pti.autonomous_intelligence import collect
+        from pti.models import EnrichmentEvidence
+        (self.root/'config/discovery.json').write_text(json.dumps({
+            'query_groups':[{'domain':'GENERAL','lane':'MATURE','queries':['tools','editor']},
+                            {'domain':'GENERAL','lane':'FRONTIER','queries':['fresh']}],
+            'exploration':{'queries_per_cycle':3}}))
+        self.db.upsert_repository(RepositoryRecord(8,'example/next','https://github.com/example/next'))
+        self.db.upsert_repository(RepositoryRecord(9,'example/later','https://github.com/example/later'))
+        rows = [SimpleNamespace(candidate=SimpleNamespace(github_repository_id=rid), intent_relevant=False)
+                for rid in (7, 8, 9)]
+        radar = SimpleNamespace(decisions=rows, failures=[], exploration={})
+        client = SimpleNamespace(budget=SimpleNamespace(used=2))
+        def enrich(owner, name, level, text_limit):
+            version = {'tool':{'sha':'short'},'next':{'unexpected':'shape'},
+                       'later':{'sha':'a'*40,'commit':None}}[name]
+            return EnrichmentEvidence(level=level, readme='Example', latest_commit=version)
+        client.enrich_repository = enrich
+        checkpoint = {}
+        with patch('pti.github_api.GitHubClient',return_value=client), \
+             patch('pti.discovery.run_discovery',return_value=radar), \
+             patch('pti.review_queue.select_discovery_samples',return_value=list(rows)), \
+             patch('pti.autonomous_intelligence.renewal_subjects',return_value=[]), \
+             patch('pti.recent_needs.needs_summary',return_value={'active':[{'id':'voice'}]}):
+            result = collect(self.root,self.db,checkpoint,'2026-10-13T00:00:00Z','mixed')
+        self.assertEqual([x['code'] for x in result['failures']], ['FIXED_OPPORTUNITY_SOURCE_REQUIRED']*2)
+        self.assertEqual(len(result['discovery_queries']), 3)
+        self.assertIn('speech transcription offline', result['discovery_queries'][-1])
+        self.assertEqual(checkpoint['needs_cursor'], 1)
+        self.assertEqual(checkpoint['query_cursor'], 2)
+        self.assertEqual(set(checkpoint['source_fingerprints']), {'9'})
+        self.assertEqual(result['queued'], 1)
+        packet, = list((self.root/'chancellor_pending').glob('*.json'))
+        self.assertEqual(json.loads(packet.read_text(encoding='utf-8'))['autonomous_opportunity']['source_pin'], 'a'*40)
+
     def test_exploration_rotates_multiple_queries_with_independent_failure_watermarks(self):
         from pti.autonomous_intelligence import collect
         (self.root/'config/discovery.json').write_text(json.dumps({'query_groups':[

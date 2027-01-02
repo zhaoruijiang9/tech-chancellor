@@ -20,7 +20,7 @@ const paths = {
   grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   list:'M4 5h1M4 12h1M4 19h1M9 5h11M9 12h11M9 19h11',
   arrow:'M4 12h15M13 5l7 7-7 7',
-  up:'M12 20V4M5 11l7-7 7 7',
+  up:'M12 20V4M5 11l7-7 7 7', chevron:'M6 15l6-6 6 6',
   branch:'M6 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5v8 M6 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5 M18 10a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5c0 6-12 2-12 6',
   file:'M5 3h10l4 4v14H5zM14 3v5h5M9 12h6M9 16h5',
   layers:'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
@@ -472,9 +472,54 @@ async function copyText(button){
     announce('浏览器没能自动复制。已选中文字，可以手动复制。',true);
   }
 }
+function paintNeeds(focusId, fallback='manage') {
+  const panel=app.querySelector('#needs-panel');
+  if(!panel)return;
+  panel.innerHTML=needsPanel();
+  const buttons=[...panel.querySelectorAll('button')];
+  const next=(focusId&&buttons.find(b=>b.dataset.needId===focusId))||
+    buttons.find(b=>b.dataset.needAction===fallback)||buttons[0];
+  next?.focus({preventScroll:true});
+}
+async function manageNeeds(button) {
+  if(state.loading||state.saving.has('needs'))return;
+  const {needId:id,needAction:action}=button.dataset;
+  if(action==='show'||action==='manage'){
+    const key=action==='show'?id:'manage';
+    state.needOpen=state.needOpen===key?null:key;
+    paintNeeds(id);
+    return;
+  }
+  const label={pause:'已暂停识别对话',resume:'已恢复识别对话',ignore:'已移出，随时可在管理里恢复',
+    restore:'已恢复关注',refresh:'已更新近期方向'};
+  if(!Object.hasOwn(label,action))return;
+  const panel=button.closest('#needs-panel');
+  state.saving.add('needs');
+  panel.setAttribute('aria-busy','true');
+  button.setAttribute('aria-disabled','true');
+  const before=button.innerHTML;
+  button.textContent=action==='refresh'?'正在更新…':'正在保存…';
+  try {
+    const result=await postJSON('/api/needs',{action,id});
+    if(!result?.status||!Array.isArray(result.active))throw new Error('missing directions');
+    state.summary.needs=result;
+    state.needOpen=action==='ignore'?'manage':action==='restore'?id:null;
+    if(panel.isConnected)paintNeeds(action==='restore'?id:null,action==='refresh'?'refresh':'manage');
+    if(result.status==='UNAVAILABLE')announce('未能更新方向，请检查本机设置。',true);
+    else announce(label[action]);
+  } catch(_) {
+    button.innerHTML=before;
+    button.removeAttribute('aria-disabled');
+    announce('没能确认修改结果，请刷新页面核对。',true);
+  } finally {
+    panel.removeAttribute('aria-busy');
+    state.saving.delete('needs');
+  }
+}
 function handleButton(button) {
   if(button.disabled)return;
   const d=button.dataset;
+  if(d.needAction){manageNeeds(button);return;}
   if(d.feedbackLabel){submitFeedback(button);return;}
   if(d.copy){copyText(button);return;}
   if(d.mode){

@@ -75,6 +75,12 @@ keeps discovery independent of the first real-use validation.
 
 A **source** is where evidence comes from; an **implementation** is one way to deliver it; a **capability** is what you can do. One repository may provide several capabilities, and several repositories may implement the same capability. A bookmark is not proof of ownership or usefulness.
 
+## Recent needs
+
+Opt in locally to [prioritize recent tasks](docs/RECENT_NEEDS.md) from your own Codex messages. This changes discovery and review order within existing limits. Only fixed public search templates are eligible for external queries. The local dashboard lets you inspect, dismiss, restore or pause these priorities. They cannot authorize software execution.
+
+Use `python run.py trial-check` to check the local isolation receipts and installed images without starting a trial. The [local pause switch](docs/SECURE_EXECUTION.md#trial-controls) also stops scheduled installation.
+
 ## Maintenance
 
 The System view shows scheduler results, review backlog and runtime health.

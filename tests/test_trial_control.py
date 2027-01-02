@@ -116,11 +116,27 @@ class TrialControlTests(unittest.TestCase):
         self.assertNotIn("do-not-log", str(result))
         start.assert_not_called()
 
+    def test_new_and_waiting_sources_take_turns_and_download_errors_are_not_completed_trials(self):
+        rows = [{"opportunity_id": key, "next_action": "PREPARATION_UNAVAILABLE" if retry else "TRIAL_RECOMMENDED",
+                 "observed_at": day, "source":{"type":"OTHER"}, "risk":{"tier":1},
+                 "automatic_trial":{"at":day} if retry else None}
+                for key, day, retry in (("retry2","02",True),("new2","06",False),
+                                        ("retry1","01",True),("new1","05",False))]
+        unavailable = {"status":"PREPARATION_UNAVAILABLE","reason":"TIMEOUT","preparation_invoked":True}
+        with patch("pti.autonomous_trial.list_opportunities", return_value={"items":rows}), \
+             patch("pti.autonomous_trial._prepared_review", return_value=(None,None)), \
+             patch("pti.trial_preparation.prepare_opportunity", return_value=unavailable) as prepare:
+            report = run_auto_trial(self.root, None, max_preparations=4)
+        self.assertEqual([c.args[2]["opportunity_id"] for c in prepare.call_args_list],
+                         ["new1","retry1","new2","retry2"])
+        self.assertEqual(report["trials_run"], 0)
+        self.assertEqual(report["status"], "PREPARATION_UNAVAILABLE")
+
     def test_prior_failed_preparation_does_not_block_every_other_project(self):
         from test_proactive_trial_renewal import ProactiveTrialTests
         fixture = ProactiveTrialTests()
         fixture.setUp()
-        self.addCleanup(fixture.tearDown)
+        self.addCleanup(fixture.doCleanups)
         with patch("pti.trial_preparation._prepare", side_effect=RuntimeUnavailable("ENGINE_UNREACHABLE")) as prepare:
             first = prepare_opportunity(fixture.root, fixture.db, fixture.op, now="2026-01-01T00:00:00Z")
             waiting = prepare_opportunity(fixture.root, fixture.db, fixture.op, now="2026-01-01T01:00:00Z")

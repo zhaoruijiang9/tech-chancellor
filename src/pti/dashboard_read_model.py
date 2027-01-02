@@ -91,7 +91,7 @@ SUGGESTION_LABELS = {
     "RECOMPARE": "需重新比较",
     "NOT_AUTO_PREPARABLE": "需另定试用方案",
     "PREPARATION_UNAVAILABLE": "准备条件不足",
-    "RUNTIME_UNAVAILABLE": "运行环境未就绪",
+    "RUNTIME_UNAVAILABLE": "上次试用时环境未就绪",
     "REVIEW_TRIAL_RESULT": "需核对试用结果",
     "ACTIVATION_RECOMMENDED": "建议评估接入",
 }
